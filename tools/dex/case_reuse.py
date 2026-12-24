@@ -91,9 +91,20 @@ def install():
         if type(file) is str and (r := rel(file)):
             cases[current[0]]['files' if current[0] else 'imports'].add(r)
 
+    def startup_probe():
+        frame = sys._getframe(1)
+        while frame is not None:
+            if frame.f_code.co_name in ('execsitecustomize', 'execusercustomize') and \
+                    frame.f_code.co_filename in ('<frozen site>', getattr(sys.modules.get('site'), '__file__', None)):
+                return True
+            frame = frame.f_back
+        return False
+
     def remember_failed_lookup(name):
         if type(name) is not str or not name:
             raise ValueError('missing import name unavailable')
+        if name in ('sitecustomize', 'usercustomize') and startup_probe():
+            return  # site's own interpreter startup probe, not an import the check made.
         locations = sys.path
         parts = name.split('.')
         # For a missing child, Python searches the existing parent package,
