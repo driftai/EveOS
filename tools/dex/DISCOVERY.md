@@ -74,8 +74,9 @@ analyzer code. Constellation's retained fallback appears on both raw peers. Bulk
 Move's completed consolidation appears as separate `duplicate-remediation` evidence
 on the callers and shared renderer, without reintroducing a duplicate or changing
 raw counts. Both point to the reviewed revision and maintained browser tests.
-An edit to a reviewed source, replacement, or test reopens the decision, including
-a change then revert. Missing or non-continuous history leaves it unresolved.
+An edit to a reviewed source, replacement, test, or explicitly named shared
+implementation dependency reopens the decision, including a change then revert.
+Missing inputs or non-continuous history leave it unresolved.
 These notes bind only the named review inputs, not the full runtime dependency
 closure. They are not fresh test results, whole-cell scores, or removal authority.
 Unreviewed peers remain leads.
@@ -446,8 +447,12 @@ The text preview shows the gate selections first and bounds review details; JSON
 the full candidate set. Neither plan is a test run. Gate selection uses the running tool's qualification rules, not
 historical executable code. Separately, `testDiscovery` suggests exact test paths for the requested
 sources at the current endpoint. It distinguishes retained behavioral reviews (including their
-input continuity), registered fixture scopes and static candidates. An explicit npm registration
+input continuity), registered fixture scopes and static candidates. Impact
+can also expose the historical test for a named review dependency. An explicit npm registration
 makes a test runnable through that lane, not verified for the requested behavior.
+When the requested path is a test itself, its direct npm registration is reported
+as "WRITTEN_TEST_SUBJECT_REGISTRATION" even without a separate source-test edge.
+This is a written lane hint and does not change native gate selection.
 `registeredTestReferences` lists other registered tests that mention or import a test lead;
 the reference neither registers that lead directly nor proves a runner invokes it.
 Impact also lists `documentedTestReferences` for exact documentation links to those

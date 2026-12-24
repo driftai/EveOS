@@ -144,7 +144,8 @@ def test_discovery(repo, commit, graph, paths):
     if subjects:
         raw = committed_text(repo, by_path.get(DUPLICATE_REVIEW_DATA))
         for review, _, _ in review_contexts(repo, commit, by_path.keys(), raw, subjects=subjects):
-            scope = sorted(subjects.intersection(review['sources'] + [review.get('replacement')]))
+            scope = sorted(subjects.intersection(review['sources'] + [review.get('replacement')]
+                                                + review.get('dependencies', [])))
             for path in review['tests']:
                 matches[path].append(dict(basis='HISTORICAL_BEHAVIORAL_REVIEW', subjects=scope,
                                           reviewState=review['state'], reviewedAt=review['reviewedAt'],
@@ -162,7 +163,8 @@ def test_discovery(repo, commit, graph, paths):
                                                           fixture=name, contract=policy.get('scope')))
 
     scripts = defaultdict(set)
-    if matches:
+    test_subjects = {path for path in subjects if by_path[path]['category'] == 'test-candidate'}
+    if matches or test_subjects:
         manifest = by_path.get('package.json')
         raw = committed_text(repo, manifest)
         if raw:
@@ -174,6 +176,12 @@ def test_discovery(repo, commit, graph, paths):
                 for name, entry in capture_fixtures:
                     scripts[entry].update(script for script, command in commands.items() if SCRIPT.fullmatch(script)
                                           and fixture_gate_command(command, entry, name, True) == 'literal-capture-entry')
+
+    # A changed test may have no incoming code-test edge: its own literal npm
+    # registration is still a runnable lead, not coverage or affected gate credit.
+    for path in sorted(test_subjects & scripts.keys()):
+        if scripts[path]:
+            matches[path].append(dict(basis='WRITTEN_TEST_SUBJECT_REGISTRATION', subjects=[path]))
 
     registered_references = registered_test_references(graph['edges'], nodes, matches,
                                                        lambda path: scripts.get(path, ()))

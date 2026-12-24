@@ -66,10 +66,10 @@ class LeadOverlapSummary(unittest.TestCase):
         from unittest.mock import patch
         from duplicate_reviews import review_contexts
         review = dict(sources=['a.js','b.js'], replacement='shared.js', tests=['smoke.js'],
-                      beforeCommit='a'*40, reviewedAt='b'*40,
+                      dependencies=['input.js'], beforeCommit='a'*40, reviewedAt='b'*40,
                       disposition='avoidable-duplication', contract='Preserve shared behavior')
         raw = json.dumps(dict(schema='eveos.dex.duplicate-review-context.v1', reviews=[review]))
-        tracked = {'a.js','b.js','shared.js'}
+        tracked = {'a.js','b.js','shared.js','input.js'}
         def read(changes):
             with patch('historical_qualification_evidence.linear_changes', return_value=changes):
                 return next(review_contexts(None, 'c'*40, tracked, raw))[0]
@@ -84,6 +84,16 @@ class LeadOverlapSummary(unittest.TestCase):
         tracked.add('smoke.js')
         self.assertEqual(read(set())['state'], 'REVIEWED_CONSOLIDATION')
         self.assertEqual(read({'smoke.js'})['changedBoundPaths'], ['smoke.js'])
+        dependency_change = read({'input.js'})
+        self.assertEqual(dependency_change['state'], 'REASSESS_CHANGED_INPUTS')
+        self.assertEqual(dependency_change['changedBoundPaths'], ['input.js'])
+        self.assertEqual(read({'other.js'})['state'], 'REVIEWED_CONSOLIDATION')
+        with patch('historical_qualification_evidence.linear_changes', return_value=set()):
+            self.assertEqual(len(list(review_contexts(None, 'c'*40, tracked, raw, subjects={'input.js'}))), 1)
+            self.assertEqual(list(review_contexts(None, 'c'*40, tracked, raw, subjects={'other.js'})), [])
+        tracked.remove('input.js')
+        self.assertEqual(read(set())['missingBoundPaths'], ['input.js'])
+        self.assertEqual(read(set())['state'], 'REASSESS_CHANGED_INPUTS')
 
     def test_visible_candidates_and_historical_repairs_are_distinct_and_scoped(self):
         from leads import overlap_summary

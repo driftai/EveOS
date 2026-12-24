@@ -39,12 +39,18 @@ def review_contexts(repo, commit, tracked, raw, *, rows=None, subjects=None):
         require(isinstance(roles, dict) and (not roles or not repair)
                 and set(roles) <= set(sources) and all(role == 'contains-fallback' for role in roles.values()),
                 'Invalid retained role context')
-        bound = set(sources + tests + extra)
+        dependencies = review.get('dependencies', [])
+        require(isinstance(dependencies, list) and len(dependencies) <= 8
+                and all(isinstance(path, str) and path for path in dependencies)
+                and len(set(dependencies)) == len(dependencies)
+                and not set(dependencies).intersection(sources + tests + extra),
+                'Invalid retained review dependencies')
+        bound = set(sources + tests + extra + dependencies)
         pair = frozenset(sources)
         require(all(isinstance(path, str) for path in bound) and len(pair) == 2 and pair not in seen,
                 'Repeated or invalid duplicate review pair')
         seen.add(pair)
-        if subjects is not None and not subjects.intersection(sources + extra):
+        if subjects is not None and not subjects.intersection(sources + extra + dependencies):
             continue
         a, b = sources
         matches = [peer for path, other in ((a, b), (b, a))
@@ -66,7 +72,7 @@ def review_contexts(repo, commit, tracked, raw, *, rows=None, subjects=None):
         context = dict(review, state=state, disposition=disposition if state.startswith('REVIEWED_') else 'unresolved',
                        changedBoundPaths=None if changed is None else sorted(bound & changed),
                        missingBoundPaths=sorted(bound - tracked),
-                       basis='RETAINED_FIXTURE_REVIEW; reviewed sources and tests only, not a fresh test or full dependency proof')
+                       basis='RETAINED_FIXTURE_REVIEW; named sources, tests and dependencies only, not a fresh test or full dependency proof')
         yield context, matches, repair
 
 

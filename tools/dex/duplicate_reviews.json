@@ -13,8 +13,14 @@
       "roles": {
         "js/modules/features/constellation-map/constellation-map.graph.js": "contains-fallback"
       },
-      "reviewedAt": "3e51588291926a05525b477e4f19f39d423148eb",
-      "contract": "On Nexus projection rejection or a synchronous failure after partial rendering, rebuild the selected folder and its nested bookmarks from raw data, without projected nodes or the outside root bookmark."
+      "dependencies": [
+        "js/modules/features/constellation-map/constellation-map.graph.builders.js",
+        "js/modules/features/constellation-map/constellation-map.shared.js",
+        "js/modules/features/constellation-map/constellation-map.shared.geometry.js",
+        "js/modules/features/constellation-map/constellation-map.shared.state.config.js"
+      ],
+      "reviewedAt": "c7a1217220ce514be473c917b1b46906da1e0a3b",
+      "contract": "On Nexus projection rejection or synchronous failure after partial rendering, rebuild the selected folder and nested bookmarks from raw data, without projected nodes or the outside root bookmark; retain one tag edge through the shared linker."
     },
     {
       "disposition": "avoidable-duplication",

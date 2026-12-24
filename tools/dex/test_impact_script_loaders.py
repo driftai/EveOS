@@ -254,6 +254,12 @@ class WorkerScriptTests(unittest.TestCase):
         }])
         self.assertNotIn(fixture, result['gateInputPaths'])
         self.assertEqual(result['testDiscovery']['currentCoverage'], 'NOT_VERIFIED')
+        changed_test = impact.report(repo, paths=[fixture])['testDiscovery']
+        self.assertEqual(changed_test['currentCoverage'], 'NOT_VERIFIED')
+        row, = changed_test['tests']
+        self.assertEqual((row['path'], row['registeredScripts']), (fixture, ['smoke:contract']))
+        self.assertIn('WRITTEN_TEST_SUBJECT_REGISTRATION', {e['basis'] for e in row['evidence']})
+        self.assertEqual(impact.report(repo, paths=['tools/smoke/nearby_smoke.js'])['testDiscovery']['state'], 'UNKNOWN')
         # Competing writes do not establish a unique owner.
         (repo / 'js/other.js').write_text('window.runContract = replacement;\n', encoding='utf-8')
         commit()
