@@ -18,7 +18,8 @@ repository-wide accuracy or calibrate a dead-code false-negative rate from it.
 The 24 retained paths have 1,755 eligible statement sites, 510 observed and zero
 verified useful or directly unreachable in this particular capture. All 1,755
 remain unknown for statement necessity. The unresolved legacy migration
-replace_paths.py remains UNKNOWN despite a thin 20% estimate. The historical
+replace_paths.py remained UNKNOWN despite a thin 20% estimate (retired 2026-12-23 with Drift's
+approval: no consumer beyond this note). The historical
 labels establish qualitative engineering roles, never exact freshness percentages.
 
 On-demand role verification at fab35d5c: the documented World Book recovery
@@ -561,6 +562,9 @@ run and its diagnostic controls are separate from this written relationship.
 The 32 cells hand-labeled on 2026-12-20 (85290aba labels and a5fcab3e low-estimate review) were
 re-read against the estimate at 2284180e. 8 labeled DEAD have since been retired. Of the 24 still
 present, 23 agree at band level (DEAD as PRACTICALLY_DEAD; CORRECT, COMPAT and MANUAL as
-MAINTAINABLE) and 1 stays UNSURE (`tools/legacy/migration/replace_paths.py`). These labels shaped
+MAINTAINABLE) and 1 stayed UNSURE (`tools/legacy/migration/replace_paths.py`, since retired with
+Drift's approval alongside the orphaned `tools/fixtures/storage/detached-card-intent-browser.cjs`,
+whose only runner was removed as rot in 3b0f1ed1; the card-intent unit contract in
+`tests/dex_store_native_connection_identity.test.cjs` stays). These labels shaped
 the current priors, so the agreement is in-sample: it shows the priors match the review, not an
 independent error rate.
