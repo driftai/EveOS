@@ -27,6 +27,17 @@ def arguments(sub):
     p.add_argument('--json', action='store_true')
 
 
+def overlap_evidence(snap, peers=None):
+    """Join retained context to the existing duplicate analyzer, optionally reusing its rows."""
+    peers = duplicates(snap) if peers is None else peers
+    repairs = duplicate_review_evidence(snap, peers)
+    findings = defaultdict(dict)
+    for path, row in peers.items():
+        findings[path]['duplicates'] = row
+    for path, row in repairs.items():
+        findings[path]['duplicate-remediation'] = row
+    return findings
+
 def lead_evidence(repo, ref, kind, *, prefix=None):
     """Read only the analyzer evidence used by the selected lead families."""
     snap = Snapshot(repo, ref)
@@ -34,12 +45,7 @@ def lead_evidence(repo, ref, kind, *, prefix=None):
         raise ValueError('Expected a tracked file or directory at the requested snapshot')
     findings = defaultdict(dict)
     if kind in (None, 'duplicate-overlap'):
-        peers = duplicates(snap)
-        repairs = duplicate_review_evidence(snap, peers)
-        for path, row in peers.items():
-            findings[path]['duplicates'] = row
-        for path, row in repairs.items():
-            findings[path]['duplicate-remediation'] = row
+        findings.update(overlap_evidence(snap))
     if kind in (None, 'test-lane-gap', 'python-symbol'):
         occurrences = token_index(snap)
         if kind in (None, 'test-lane-gap'):

@@ -169,6 +169,13 @@ def render(query, summary):
         for group in summary['sharedWriters']:
             writers = ', '.join(f"{w['path']}:{w['sites'][0]['line']}" for w in group['writers'])
             lines.append(f"   {group['family']} shared key, {group['writerCount']} candidate writers | {group['coordination']} | {writers}")
+        if written := summary.get('writtenOverlap'):
+            for row in written['leads'] + written['reviewed']:
+                peer = next(p for p in row['paths'] if p != summary['anchor']['path'])
+                lines.append(f"   Written overlap: {peer} | {row['sharedWindows']} windows | {row['status']}")
+                lines.append(f"      {row['nextStep']}")
+            if written['omitted'] or written['reviewedOmitted']:
+                lines.append("   More written overlap leads or reviews omitted (see --json).")
         lines.append(f"{summary['verdict']} | {summary['matches']} operation peers")
         return '\n'.join(lines)
     for number, row in enumerate(summary['rows'], 1):
@@ -187,6 +194,25 @@ def render(query, summary):
     lines.append(f'Afterwards: dex find "{query}" --record reuse|extend|create [--path FILE]')
     return '\n'.join(lines)
 
+
+def written_overlap_fallback(repo, view, path, limit, *, unlinked=False):
+    """Reuse the existing bounded overlap leads only when operations give no lead."""
+    from advisory_candidates import dependency_edges
+    from leads import candidates, details, lead_evidence, rank
+    snap, evidence = lead_evidence(repo, view.commit, 'duplicate-overlap', prefix=path)
+    if (snap.commit, snap.tree) != (view.commit, view.tree):
+        raise ValueError('Overlap and operation sources must describe the same snapshot')
+    linked = dependency_edges(view, view.paths[path]) if unlinked else {}
+    rows = [row for row in candidates(snap, evidence)
+            if path in row['paths'] and all(p in view.paths for p in row['paths'])
+            and not any(view.paths[p] in linked for p in row['paths'] if p != path)]
+    rows.sort(key=lambda row: rank(row, view))
+    active = [row for row in rows if row['status'] != 'PREVIOUSLY_REVIEWED']
+    reviewed = [row for row in rows if row['status'] == 'PREVIOUSLY_REVIEWED']
+    return dict(basis='EXACT_NORMALIZED_WINDOWS; not semantic redundancy',
+                leads=[details(row, view, snap) for row in active[:limit]],
+                reviewed=[details(row, view, snap) for row in reviewed[:limit]],
+                omitted=max(0, len(active)-limit), reviewedOmitted=max(0, len(reviewed)-limit))
 
 def operation_search(repo, args):
     from advisory_candidates import (annotated_data_moves, annotated_routes, entry_contexts,
@@ -236,6 +262,11 @@ def operation_search(repo, args):
                        rows=rows, matches=total, unlinkedOnly=args.unlinked,
                        supersessionScope=dict(recognition='ANNOTATED_GUARDED_ROUTES_ONLY', absenceEstablished=False),
                        verdict='INVESTIGATE' if leads else 'UNKNOWN', definitions=[], terms=[])
+        if not leads and view.rows[origin]['category'] in ('source-candidate', 'test-candidate'):
+            overlap = written_overlap_fallback(repo, view, path, args.limit, unlinked=args.unlinked)
+            summary['writtenOverlap'] = overlap
+            if overlap['leads']:
+                summary['verdict'] = 'INVESTIGATE'
     else:
         result = view.search(args.query, limit=max(10, args.limit * 3))
         for row in result['results']:
@@ -286,6 +317,10 @@ def cli(args):
                            commit=result['commit'], preferred=[row['path'] for row in result['results']])
         summary = summarize(result, defs, args.limit)
     if not args.no_log:
+        top = [row['path'] for row in summary['rows']]
+        if not top and (written := summary.get('writtenOverlap')):
+            origin = summary['anchor']['path']
+            top = [next(p for p in row['paths'] if p != origin) for row in written['leads']]
         log(repo, dict(kind='query', query=args.query or args.like, head=summary['commit'], verdict=summary['verdict'],
-                       seconds=round(time.monotonic() - started, 2), top=[row['path'] for row in summary['rows']]))
+                       seconds=round(time.monotonic() - started, 2), top=top))
     print(json.dumps(summary, sort_keys=True) if args.json else render(args.query or args.like, summary))

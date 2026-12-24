@@ -102,6 +102,40 @@ class OperationSearch(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.query('--like','missing.js')
 
+    def test_like_reuses_written_overlap_when_no_operation_matches(self):
+        body = 'def gather():\n' + ''.join(f'    value_{i} = {i}\n' for i in range(25))
+        self.write(**{'base.py': body, 'peer.py': body,
+                      'linked.py': 'from base import gather\n' + body,
+                      'unrelated.py': 'def other():\n    return None\n'})
+        doc = self.query('--like', 'base.py')
+        self.assertEqual((doc['verdict'], doc['matches']), ('INVESTIGATE', 0))
+        self.assertFalse(doc['semanticEquivalenceEstablished'])
+        self.assertFalse(doc['measurementCredit'])
+        self.assertEqual({p for row in doc['writtenOverlap']['leads'] for p in row['paths']},
+                         {'base.py', 'peer.py', 'linked.py'})
+        self.assertTrue(all(row['sharedWindows'] >= 8 for row in doc['writtenOverlap']['leads']))
+        unlinked = self.query('--like', 'base.py', '--unlinked')
+        self.assertEqual({p for row in unlinked['writtenOverlap']['leads'] for p in row['paths']},
+                         {'base.py', 'peer.py'})
+        negative = self.query('--like', 'unrelated.py')
+        self.assertEqual(negative['verdict'], 'UNKNOWN')
+        self.assertFalse(negative['writtenOverlap']['leads'])
+    def test_written_overlap_keeps_retained_distinct_contract_out_of_active_leads(self):
+        body = 'def gather():\n' + ''.join(f'    value_{i} = {i}\n' for i in range(25))
+        self.write(**{'a.py': body, 'b.py': body, 'tests/test_contract.py': 'assert True'})
+        reviewed = git(self.repo, 'rev-parse', 'HEAD').decode().strip()
+        self.write(**{'tools/dex/duplicate_reviews.json': json.dumps({
+            'schema': 'eveos.dex.duplicate-review-context.v1', 'reviews': [{
+                'sources': ['a.py', 'b.py'], 'tests': ['tests/test_contract.py'],
+                'reviewedAt': reviewed, 'disposition': 'intentional-redundancy',
+                'contract': 'Separate recovery boundary requires an independent implementation.'
+            }]
+        })})
+        doc = self.query('--like', 'a.py')
+        self.assertEqual(doc['writtenOverlap']['leads'], [])
+        row, = doc['writtenOverlap']['reviewed']
+        self.assertEqual(row['status'], 'PREVIOUSLY_REVIEWED')
+        self.assertEqual(doc['verdict'], 'UNKNOWN')
     def test_review_preserves_each_literal_key_and_separates_populations(self):
         self.write(**{'a.js':"localStorage.setItem('first', 1); localStorage.setItem('second', 2); localStorage.setItem(k, 3);",
                       'b.js':"localStorage.setItem('first', 2); localStorage.setItem('second', 1);",

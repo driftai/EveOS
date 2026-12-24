@@ -381,11 +381,18 @@ evidence). It runs nothing new, and it rebuilds only when the commit, the observ
 footprints or probe files change, so asking again is free and the report follows new test runs.
 It also prints `DEX_DEXTERITY`: the plain mean of Life (freshness, site-weighted; referenced CSS,
 JSON and HTML use the referenced prior), Probabilistic (line-weighted share not in exact
-duplicate blocks or unused top-level definitions; a lower bound on duplication) and Test
-Vitality (guarded share), always printed with its three parts. Columns `outdated` (compat alias
+duplicate blocks or unused top-level definition candidates; a proxy, not a semantic redundancy
+measurement) and Test Vitality (guarded share), always printed with its three parts. Columns `outdated` (compat alias
 or legacy path) and `spread` (one block copied into two or more peers) are flags, not scores.
 Estimates are advisory; hand-label agreement is in CALIBRATION.md; unknown is never dead;
 unreferenced data files and other file types stay `UNSCORED`.
+The JSON overlapEvidence and concise DEX_OVERLAP summary reuse the already computed
+duplicate rows and the exact retained-review states from dex leads. Visible normalized
+pairs, reviewed distinct contracts, and historical consolidation reviews stay separate;
+semantic redundancy burden remains unknown and the existing score formula is unchanged.
+Probe evidence reports local historical sampled kills/survivors and the existing Wilson
+sample interval, not independent calibration or an interval for the Dexterity Score.
+Without local behavioral probe evidence, Test Vitality and Dexterity are unmeasured.
 
 ## Checks no lane runs (Test Vitality for tests)
 ```bash
@@ -540,7 +547,11 @@ The first query adds parsed operations to normal capability ranking. The second 
 committed file to other files in its population, isolating test candidates. Look at both
 source positions and revisions. Each pair shows one representative per operation, preferring
 matching literal key hashes. `--limit` bounds files and the examples per file. A missing peer
-yields UNKNOWN. Discovery uses the existing source budget and at most 128 sites per parsed
+yields UNKNOWN unless a separate written overlap lead is found. For source and test cells
+with no operation or ownership leads, the existing duplicate analyzer and retained reviews
+provide a bounded "writtenOverlap" fallback. These are exact normalized windows, not semantic
+equivalence; retained distinct contracts stay separate, and --unlinked filters direct dependency
+links. Operation peer counts remain unchanged. Discovery uses the existing source budget and at most 128 sites per parsed
 script. `operationCoverage` distinguishes parsed inputs, unavailable parses and omitted sites.
 
 - Single-expression returns preserve parameter positions, member names, operand order, literals

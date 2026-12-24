@@ -239,13 +239,18 @@ def entry_contexts(view, cid, limit):
     return dict(entryContexts=labels[:limit],entryContextCount=len(labels))
 
 
-def operation_peers(view, origin, limit, *, unlinked=False):
-    """Match named parameter flow, fixed intervals and codec/storage direction."""
+def dependency_edges(view, origin):
     edges = defaultdict(set)
     for direction, adjacent, endpoint in [('outgoing',view.outgoing,'target'),('incoming',view.incoming,'source')]:
         for edge in adjacent[origin]:
             if edge['kind'] in view.dependency_kinds:
                 edges[edge[endpoint]].add((direction,edge['kind']))
+    return edges
+
+
+def operation_peers(view, origin, limit, *, unlinked=False):
+    """Match named parameter flow, fixed intervals and codec/storage direction."""
+    edges = dependency_edges(view, origin)
     row = view.rows[origin]
     anchors = defaultdict(list)
     for site in row['advisory'].get('operations', ()):

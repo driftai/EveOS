@@ -26,20 +26,23 @@ ASSETS = ('.css', '.json', '.html', '.bat', '.cmd', '.ps1', '.sh', '.vbs', '.txt
 
 def catch_rates(repo):
     """Per-area share of probed statements a check caught, shrunk toward the overall rate."""
-    from usefulness import area
+    from usefulness import area, wilson
     seen, killed, total = set(), defaultdict(int), defaultdict(int)
     for path in sorted((repo / PROBES).glob('*.jsonl')):
-        for row in map(json.loads, path.open()):
-            key = (row['path'], row['ordinal'])
-            if row['verdict'] in ('KILLED', 'SURVIVED') and key not in seen:
-                seen.add(key)
-                killed[row['area']] += row['verdict'] == 'KILLED'
-                total[row['area']] += 1
-    n = sum(total.values())
+        with path.open() as handle:
+            for row in map(json.loads, handle):
+                key = (row['path'], row['ordinal'])
+                if row['verdict'] in ('KILLED', 'SURVIVED') and key not in seen:
+                    seen.add(key)
+                    killed[row['area']] += row['verdict'] == 'KILLED'
+                    total[row['area']] += 1
+    n, k = sum(total.values()), sum(killed.values())
+    sample = dict(scope='LOCAL_HISTORICAL_PROBE_PRIOR', measured=n, killed=k, survived=n-k,
+                  sampleInterval=wilson(k, n), independentCalibration=False)
     if not n:
-        return None, 0
-    overall = sum(killed.values()) / n
-    return (lambda path: (killed[area(path)] + 5 * overall) / (total[area(path)] + 5)), n
+        return None, sample
+    overall = k / n
+    return (lambda path: (killed[area(path)] + 5 * overall) / (total[area(path)] + 5)), sample
 
 
 def fingerprint(repo, commit):
@@ -80,6 +83,12 @@ def probabilistic(r, text, dup):
                 probabilistic_pct=round(100 * (1 - dup_share) * (1 - unused_share), 1))
 
 
+def overlap_reading(snap, dups):
+    """Reuse the exact analyzer rows and the same review states as dex leads."""
+    from leads import candidates, overlap_evidence, overlap_summary
+    evidence = overlap_evidence(snap, dups)
+    return overlap_summary(list(candidates(snap, evidence)), evidence, None, limit=3)
+
 def build(repo, ref, parser_path):
     from analyzer_evidence import duplicates
     from freshness import Snapshot, report
@@ -92,7 +101,8 @@ def build(repo, ref, parser_path):
     dups = duplicates(snap)
     retired = [r['path'] for r in json.loads(snap.text.get('tools/dex/retirements.json', '{}')).get('retired', [])]
     docs = measure_all(repo, [p for p in snap.by_path if p.endswith('.md')], snap.text, list(snap.by_path), retired)
-    rate, probes = catch_rates(repo)
+    rate, probe_sample = catch_rates(repo)
+    overlap = overlap_reading(snap, dups)
     rows = []
     for r in fresh['rows']:
         e, d = r.get('estimate') or {}, dups.get(r['path'], {})
@@ -127,7 +137,8 @@ def build(repo, ref, parser_path):
         bands[r['band']] += 1
     parts = dict(life=life, probabilistic=prob, testVitality=guarded)
     summary = dict(schema='eveos.dex.cells.v2', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
-                   scored=len(scored), fresh=life, ran=by_sites('ran_pct'), guarded=guarded, probes=probes,
+                   scored=len(scored), fresh=life, ran=by_sites('ran_pct'), guarded=guarded,
+                   probes=probe_sample['measured'], probeEvidence=probe_sample, overlapEvidence=overlap,
                    bands=dict(sorted(bands.items())), dupCells=sum(1 for r in rows if r.get('dup_lines') not in ('', None)),
                    outdatedCells=sum(1 for r in rows if r.get('outdated')), spreadCells=sum(1 for r in rows if r.get('spread')),
                    docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
@@ -174,6 +185,16 @@ def cli(args):
     print(f"DEX_CELLS cells={summary['cells']} scored={summary['scored']} ran={summary['ran']}% "
           f"dupCells={summary['dupCells']} spreadCells={summary['spreadCells']} outdatedCells={summary['outdatedCells']} "
           f"bands={summary['bands']} csv={out}")
+
+    sample = summary['probeEvidence']
+    if sample['measured']:
+        print(f"DEX_PROBE_SAMPLE killed={sample['killed']}/{sample['measured']} "
+              f"sampleInterval={sample['sampleInterval']} (local historical prior; not score confidence)")
+    else:
+        print('DEX_PROBE_SAMPLE UNMEASURED (no local behavioral probe sample)')
+    overlap = summary['overlapEvidence']
+    print(f"DEX_OVERLAP visiblePairs={overlap['currentVisiblePairs']} states={overlap['currentStates']} "
+          f"historicalReviews={overlap['historicalConsolidationContexts']} semanticBurden=UNKNOWN")
 
 
 COMMAND = 'cells'
