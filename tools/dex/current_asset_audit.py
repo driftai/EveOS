@@ -54,7 +54,7 @@ _CONVERGED = {**_PREVIOUS,
 
 _CELL_ADVISORY = {**_CONVERGED, 'tools/qualification/eveos_affected_selection.py': '2efde3e4ec4e245492135e2916241298a16162c7'}
 _EXTERNAL_ISSUANCE = {**_CELL_ADVISORY, 'tools/qualification/eveos_affected_selection.py': 'bdcb435e497cdac24461d664a68fab9f17caee26'}
-OWNERS = {**_EXTERNAL_ISSUANCE, 'tools/qualification/eveos_affected_selection.py': '35353dd3c2fb675448d0110634bb17bbd4740557'}
+OWNERS = {**_EXTERNAL_ISSUANCE, 'tools/qualification/eveos_affected_selection.py': 'f67de461213c491360d4faef1d92fe0f68f6b1d3'}
 
 
 def asset_owner_generation(objects):

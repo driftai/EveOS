@@ -112,8 +112,8 @@ DEX_PATHS = (frozenset('tools/dex/'+name+'.py' for name in DEX_TOOLS)
              | {'tools/dex/js_ast_sensor.cjs','tools/dex/js_callable_analysis.cjs','tools/dex/flow_sensor.cjs','tools/dex/runtime_js_runner.cjs','tools/dex/test_cache_renewal.cjs',
                 'tools/smoke/quick_pins_live_first_context_smoke.js','tools/qualification/eveos_named_unittest.py',
                 'tools/qualification/eveos_qualification_owned_reports.py'})
-DEX_ROOT = 'tools/dex/'  # Discovery runs every DEX test, so any DEX change schedules it; unlisted files also take the fallback.
-def dex_path(path): return path in DEX_PATHS or (path.startswith(DEX_ROOT) and path.endswith(('.py', '.cjs')))
+DEX_ROOT = 'tools/dex/'  # Discovery runs every DEX test, so any DEX change schedules it (unlisted files also take the fallback; the markdown renderer keeps its own gate).
+def dex_path(path): return path in DEX_PATHS or (path.startswith(DEX_ROOT) and path.endswith(('.py', '.cjs')) and 'markdown_renderer' not in path)
 def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
     """Augment existing selection with exact, independently pinned DEX graph impacts."""
     if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest):
