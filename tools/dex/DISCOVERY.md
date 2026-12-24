@@ -371,6 +371,15 @@ cache adapter also uses one prior row for its decision and report.
 Empty carried-case dependency sets return immediately without loading the cache. A capture
 containing only suite/setup observations also avoids a no-op case-cache write.
 
+## Per-cell report (`dex cells`)
+`python -B tools/dex/dex.py cells` writes `data/runtime/dex-cells/cells.csv`: one advisory row per
+cell with the freshness estimate and band (from `freshness`), the share of its sites recorded
+checks ran, a rough guarded share (ran x the area's catch rate from `dex useful` probe files in
+`data/runtime/dex-useful/`, shrunk toward the overall rate) and duplicated lines (analyzer
+evidence). It runs nothing new, and it rebuilds only when the commit, the observation store,
+footprints or probe files change, so asking again is free and the report follows new test runs.
+Estimates are uncalibrated; unknown is never dead; unsupported file types stay `UNSCORED`.
+
 ## Checks no lane runs (Test Vitality for tests)
 ```bash
 python -B tools/dex/dex.py lanes                       # global counts, then non-LANED checks
