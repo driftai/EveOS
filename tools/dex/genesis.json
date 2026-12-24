@@ -1,0 +1,33 @@
+{
+ "authorization": "Drift lifted the Genesis, issuance and enforcement holds 2026-12-24 07:05 EST; sealed by Vera at the guardrail-qualified commit cd3cd6c3",
+ "cellReport": {
+  "advisory": "ADVISORY_ONLY",
+  "bands": {
+   "MAINTAINABLE": 4690,
+   "UNSCORED": 521
+  },
+  "calibration": "band-level agreement with hand labels is recorded in CALIBRATION.md; estimates, not proofs",
+  "cells": 5211,
+  "commit": "cd3cd6c38144e98fcd0464d0b676d90a8d824c97",
+  "dexterity": 62.7,
+  "dupCells": 72,
+  "fresh": 79.5,
+  "guarded": 9.1,
+  "outdatedCells": 3,
+  "parts": {
+   "life": 79.5,
+   "probabilistic": 99.6,
+   "testVitality": 9.1
+  },
+  "probes": 286,
+  "ran": 36.2,
+  "schema": "eveos.dex.cells.v2",
+  "scored": 4690,
+  "spreadCells": 18
+ },
+ "cells": 5564,
+ "commit": "cd3cd6c38144e98fcd0464d0b676d90a8d824c97",
+ "digest": "cebf3cb2d05444f48ec4fdba4f275b9e369c6e0a6731a24a80f42c702c283aa6",
+ "schema": "eveos.dex.genesis.v1",
+ "tree": "266d591d1264835278056025a205f265ccaa7527"
+}
