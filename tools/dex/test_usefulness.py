@@ -56,7 +56,9 @@ class Usefulness(unittest.TestCase):
             args = argparse.Namespace(repo=tmp, worktree=str(worktree), out=str(out), per_area=10, budget=90,
                                        timeout=10, max_seconds=60, seed=1, flow_parser='', report_only=False,
                                        timings='', max_checks=6, group=1)
-            with patch.object(usefulness, 'candidates', return_value=rows), \
+            with patch.object(usefulness, 'probe_context', return_value={'sourceWitness': 'fixture'}), \
+                    patch.object(usefulness, 'restore'), \
+                    patch.object(usefulness, 'candidates', return_value=rows), \
                     patch.object(usefulness, 'run_check', side_effect=fake_run_check), \
                     patch('js_measurement.verified_flow_parser', return_value=None):
                 usefulness.cli(args)
@@ -85,7 +87,9 @@ class Usefulness(unittest.TestCase):
             args = argparse.Namespace(repo=tmp, worktree=str(worktree), out=str(out), per_area=10, budget=90,
                                        timeout=10, max_seconds=60, seed=1, flow_parser='', report_only=False,
                                        timings='', max_checks=6, group=1)
-            with patch.object(usefulness, 'candidates', return_value=rows), \
+            with patch.object(usefulness, 'probe_context', return_value={'sourceWitness': 'fixture'}), \
+                    patch.object(usefulness, 'restore'), \
+                    patch.object(usefulness, 'candidates', return_value=rows), \
                     patch.object(usefulness, 'run_check', side_effect=rebuilding_check), \
                     patch('js_measurement.verified_flow_parser', return_value=None):
                 usefulness.cli(args)
@@ -113,7 +117,9 @@ class Usefulness(unittest.TestCase):
             args = argparse.Namespace(repo=tmp, worktree=str(worktree), out=str(out), per_area=10, budget=90,
                                        timeout=10, max_seconds=60, seed=1, flow_parser='', report_only=False,
                                        timings='', max_checks=6, group=8)
-            with patch.object(usefulness, 'candidates', return_value=rows), \
+            with patch.object(usefulness, 'probe_context', return_value={'sourceWitness': 'fixture'}), \
+                    patch.object(usefulness, 'restore'), \
+                    patch.object(usefulness, 'candidates', return_value=rows), \
                     patch.object(usefulness, 'run_check', side_effect=shared_check), \
                     patch('js_measurement.verified_flow_parser', return_value=None):
                 usefulness.cli(args)
@@ -122,6 +128,145 @@ class Usefulness(unittest.TestCase):
             self.assertLess(len(runs), len(names) + 2)  # One at a time: baseline + 8 probes + 1 control.
             for name in names:
                 self.assertEqual((worktree / f'{name}.py').read_text(encoding='utf-8'), 'x = 1\n')
+
+    def test_clean_worktree_and_exact_crlf_probe_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, worktree = Path(tmp)/'repo', Path(tmp)/'worktree'
+            root.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git','-C',str(root),*a],stderr=subprocess.PIPE).decode().strip()
+            git('init','-q')
+            (root/'.gitattributes').write_bytes(b'code.js text eol=crlf\n')
+            source = b'let a = 1;\nlet b = 2;\n'
+            (root/'code.js').write_bytes(source)
+            git('add','--','.gitattributes','code.js')
+            git('-c','user.name=t','-c','user.email=t@t','-c','core.hooksPath=.fixture-hooks','commit','-qm','base')
+            git('worktree','add','--detach',str(worktree),'HEAD')
+            target = worktree/'code.js'
+            raw = source.replace(b'\n',b'\r\n')
+            self.assertEqual(target.read_bytes(), raw)
+            with patch('check_reuse.context', return_value={'node':'fixture'}), \
+                    patch('check_reuse.source_witness', return_value='witness'):
+                origin = usefulness.probe_context(root,worktree)
+                self.assertEqual(origin['commit'],git('rev-parse','HEAD'))
+                self.assertEqual(origin['tree'],git('rev-parse','HEAD^{tree}'))
+                self.assertEqual(len(origin['environmentSha256']),64)
+                with self.assertRaisesRegex(ValueError,'separate'):
+                    usefulness.probe_context(root,root)
+            oid = git('rev-parse','HEAD:code.js')
+            self.assertNotEqual(usefulness.blob(target),oid)
+            self.assertEqual(usefulness.probe_source(worktree,'code.js',oid),(raw,source))
+            probe = dict(crlfCheckout=True)
+            self.assertEqual(usefulness.probe_bytes(probe,';\nlet b = 2;\n'),b';\r\nlet b = 2;\r\n')
+            target.write_bytes(raw.replace(b'1',b'9'))
+            self.assertIsNone(usefulness.probe_source(worktree,'code.js',oid))
+            with self.assertRaisesRegex(ValueError,'clean separate'):
+                usefulness.probe_context(root,worktree)
+            self.assertIn(b'9',target.read_bytes())  # Preflight did not reset somebody else's edits.
+
+    def test_real_crlf_npm_probe_with_bound_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, worktree = Path(tmp)/'repo', Path(tmp)/'worktree'
+            root.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git','-C',str(root),*a],stderr=subprocess.PIPE).decode().strip()
+            git('init','-q')
+            (root/'.gitattributes').write_bytes(b'code.js text eol=crlf\n')
+            statement=b'exports.answer = 42;'
+            source=statement+b'\nexports.other = true;\n'
+            (root/'code.js').write_bytes(source)
+            (root/'verify.cjs').write_bytes(b"require('node:assert/strict').equal(require('./code.js').answer,42);\n")
+            (root/'package.json').write_text(json.dumps(dict(scripts={'smoke:fixture':'node verify.cjs'})))
+            git('add','--','.gitattributes','code.js','verify.cjs','package.json')
+            git('-c','user.name=t','-c','user.email=t@t','-c','core.hooksPath=.fixture-hooks','commit','-qm','base')
+            git('worktree','add','--detach',str(worktree),'HEAD')
+            oid=git('rev-parse','HEAD:code.js')
+            row=dict(path='code.js',oid=oid,area='fixture',unit=dict(start=0,end=len(statement),line=1,
+                    kind='ExpressionStatement',ordinal=1),checks=['npm run --silent smoke:fixture'])
+            out=Path(tmp)/'results.jsonl'
+            args=argparse.Namespace(repo=str(root),worktree=str(worktree),out=str(out),per_area=2,
+                                    budget=90,timeout=20,max_seconds=60,seed=1,flow_parser='',
+                                    report_only=False,timings='',max_checks=6,group=1)
+            with patch.object(usefulness,'candidates',return_value=[row]), \
+                    patch('js_measurement.verified_flow_parser',return_value=None):
+                usefulness.cli(args)
+                saved=out.read_bytes()
+                result=json.loads(saved)
+                self.assertEqual(result['verdict'],'KILLED')
+                self.assertEqual(result['blob'],oid)
+                self.assertEqual(result['origin']['commit'],git('rev-parse','HEAD'))
+                self.assertTrue(result['origin']['sourceWitness'])
+                self.assertEqual((worktree/'code.js').read_bytes(),source.replace(b'\n',b'\r\n'))
+                with patch.object(usefulness,'run_check',side_effect=AssertionError('settled probe rerun')):
+                    usefulness.cli(args)
+                self.assertEqual(out.read_bytes(),saved)
+                out.write_text(json.dumps(dict(path='code.js',ordinal=1,verdict='KILLED'))+'\n')
+                with patch.object(usefulness,'candidates',side_effect=AssertionError('unbound output scanned')):
+                    with self.assertRaisesRegex(ValueError,'unknown provenance'):
+                        usefulness.cli(args)
+
+    def test_report_only_uses_saved_historical_rows_without_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/'legacy.jsonl'
+            out.write_text(json.dumps(dict(area='fixture',verdict='KILLED'))+'\n')
+            with patch('js_measurement.verified_flow_parser',side_effect=AssertionError('not needed')), \
+                    patch.object(usefulness,'probe_context',side_effect=AssertionError('not needed')):
+                parser=argparse.ArgumentParser()
+                usefulness.arguments(parser.add_subparsers(dest='command'))
+                args=parser.parse_args(['useful','--repo',tmp,'--out',str(out),'--report-only'])
+                usefulness.cli(args)
+
+    def test_probe_candidates_reuse_attributed_hits_and_deduplicate_logical_routes(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            store=root/usefulness.STORE
+            store.mkdir(parents=True)
+            files={'source.py':{'blob':'a'},'ambiguous.py':{'blob':'a'}}
+            entry=dict(exit=0,seconds=1,files=files)
+            (store/'footprints.json').write_text(json.dumps({'checks':{
+                'npm run --silent smoke:fixture':entry,'npm.cmd run --silent smoke:fixture':entry}}))
+            snap=SimpleNamespace(by_path={p:SimpleNamespace(oid='a') for p in files})
+            unit=dict(ordinal=1,kind='Assign',line=1,endLine=1)
+            def measurements(_snap, paths, _parser):
+                self.assertEqual(paths,['source.py'])
+                return [('source.py',{'units':[unit]})]
+            with patch('freshness.Snapshot',return_value=snap), \
+                    patch('execution_observations.hits_for',return_value={'source.py':{1}}), \
+                    patch('freshness.measurements',side_effect=measurements):
+                rows=usefulness.candidates(root,None,90)
+            self.assertEqual(len(rows),1)
+            self.assertEqual(rows[0]['checks'],['npm run --silent smoke:fixture'])
+
+    def test_windows_npm_footprint_routes(self):
+        self.assertEqual(usefulness.runner('npm.cmd run --silent smoke:fixture'),'npm run --silent smoke:fixture')
+        with patch.object(usefulness.os,'name','nt'):
+            self.assertEqual(usefulness.command_of('npm run --silent smoke:fixture',{})[0],
+                             ['npm.cmd','run','--silent','smoke:fixture'])
+        self.assertEqual(usefulness.command_of('node --test path with space.js',{})[0],
+                         ['node','--test','path with space.js'])
+
+    def test_timeout_and_all_previously_pinned_checks_are_inconclusive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)/'probe.py'; original=b'x = 1\n'; target.write_bytes(original)
+            row = dict(path='probe.py', oid=usefulness.blob(target), area='fixture',
+                       unit=dict(line=1,endLine=1,column=0,endColumn=5,kind='Assign',ordinal=1))
+            probe = dict(row=row,target=target,original=original,source=original.decode(),
+                         mutant=b'pass\n',crlfCheckout=False)
+            out=Path(tmp)/'out.jsonl'
+            ctx=dict(args=argparse.Namespace(worktree=tmp,timeout=5),env={},pins={},out=out,
+                     origin={'sourceWitness':'fixture'})
+            with patch.object(usefulness,'restore'), patch.object(usefulness,'run_check',return_value='timeout') as check:
+                usefulness.probe_one(ctx,['fixture'],probe)
+                self.assertEqual(check.call_count,1)
+                ctx['pins']['probe.py']={'fixture'}
+                usefulness.probe_one(ctx,['fixture'],probe)
+                self.assertEqual(check.call_count,1)
+            rows=[json.loads(line) for line in out.read_text().splitlines()]
+            self.assertEqual([r['verdict'] for r in rows],['INCONCLUSIVE','PINNED_ONLY'])
+            self.assertEqual(rows[0]['blob'],row['oid'])
+            self.assertEqual(rows[0]['origin'],ctx['origin'])
+            self.assertEqual(target.read_bytes(),original)
 
     def test_restore_undoes_tracked_files_a_check_regenerated(self):
         with tempfile.TemporaryDirectory() as tmp:

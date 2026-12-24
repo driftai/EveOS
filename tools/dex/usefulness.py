@@ -7,8 +7,9 @@ passing checks whose footprints include that file. KILLED = some check failed; S
 still passed (observed but unverified, or an equivalent mutant: deleting it changed nothing). Rates are
 reported per area with Wilson 95% intervals. Evidence, not a verdict: a survivor is a lead to read.
 """
-import argparse, hashlib, json, math, os, random, subprocess, sys, time
+import argparse, hashlib, json, math, os, platform, random, subprocess, sys, time
 from pathlib import Path
+from repin import blob_id, revision_bytes
 
 HERE = Path(__file__).resolve().parent
 STORE = Path('data/runtime/dex-observations')
@@ -42,13 +43,56 @@ def wilson(k, n, z=1.96):
 
 
 def blob(path):
-    raw = Path(path).read_bytes()
-    return hashlib.sha1(b'blob %d\0' % len(raw) + raw).hexdigest()
+    return blob_id(Path(path).read_bytes())
+
+
+def probe_source(worktree, path, oid):
+    # Use the same exact clean-filter witness as repin; never mutate a different blob.
+    target = Path(worktree).resolve()/path
+    try:
+        if not target.is_file() or target.resolve(strict=True) != target:
+            return None
+        raw = target.read_bytes()
+    except OSError:
+        return None
+    if blob_id(raw) == oid:
+        return raw, raw
+    source = revision_bytes(worktree, None, path)
+    if (source is not None and blob_id(source) == oid and b'\r' not in source
+            and raw == source.replace(b'\n', b'\r\n')):
+        return raw, source
+    return None
+
+
+def probe_bytes(probe, text):
+    data = text.encode('utf-8')
+    return data.replace(b'\n', b'\r\n') if probe['crlfCheckout'] else data
+
+
+def probe_context(root, worktree):
+    from snapshot import git, commit_coordinates
+    from check_reuse import context, source_witness
+    root, worktree = Path(root).resolve(), Path(worktree).resolve()
+    if root == worktree or any(Path(git(p, 'rev-parse', '--show-toplevel').decode().strip()).resolve() != p
+                               for p in (root, worktree)):
+        raise ValueError('Use a separate Git worktree root for usefulness probes')
+    commit, tree = commit_coordinates(root)
+    if commit_coordinates(worktree) != (commit, tree) or git(worktree, 'status', '--porcelain=v1', '-z', '--untracked-files=all'):
+        raise ValueError('Use a clean separate worktree at the same commit and tree')
+    # Record only a digest, never the raw settings or paths. This is local historical evidence,
+    # not proof that outside inputs or another machine are equivalent.
+    material = dict(settings=context(worktree, [], dex=True), system=platform.system(),
+                    machine=platform.machine(), host=platform.node(), worktree=str(worktree))
+    digest = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+    return dict(commit=commit, tree=tree, sourceWitness=source_witness(worktree),
+                environmentSha256=digest, scope='LOCAL_HISTORICAL_PROBE')
 
 
 def runner(key):
     """How to rerun one footprinted check alone: an npm script, one unittest case, one node test file."""
     if ' :: ' not in key:
+        if key.startswith('npm.cmd run --silent '):
+            key = 'npm ' + key[len('npm.cmd '):]
         return key if key.startswith('npm run --silent ') else None
     command, case = key.split(' :: ', 1)
     if case.startswith('node:'):
@@ -63,39 +107,46 @@ def command_of(probe, env):
     if probe.startswith('unittest '):
         _, folder, case = probe.split(' ', 2)
         return [sys.executable, '-B', '-m', 'unittest', case], dict(env, PYTHONPATH=folder)
-    return probe.split(), env
+    if probe.startswith('node --test '):
+        return ['node', '--test', probe[len('node --test '):]], env
+    argv = probe.split()
+    if os.name == 'nt' and argv[0] == 'npm':
+        argv[0] = 'npm.cmd'
+    return argv, env
 
 
 def candidates(root, parser, budget, timings=None, max_checks=6):
     """Observed statements of product files whose covering passing checks fit the time budget."""
     sys.path.insert(0, str(HERE))
     from freshness import Snapshot, measurements
-    store = json.loads((Path(root) / STORE / 'store.json').read_text())['blobs']
+    from execution_observations import hits_for
     checks = json.loads((Path(root) / STORE / 'footprints.json').read_text())['checks']
     snap = Snapshot(root, 'HEAD')
+    observed = hits_for(root, snap)
     covering = {}
     for key, entry in checks.items():
         probe = runner(key)
         if probe is None or entry['exit'] != 0:
             continue
-        name = key[len('npm run --silent '):]
+        name = key.removeprefix('npm run --silent ').removeprefix('npm.cmd run --silent ')
         seconds = entry.get('seconds') or (timings or {}).get(name) or (2 if ' :: ' in key else 60)
         for path, row in entry['files'].items():  # Narrow checks first: a whole-page smoke rarely targets one statement.
-            covering.setdefault((path, row['blob']), []).append((len(entry['files']), seconds, probe))
+            routes = covering.setdefault((path, row['blob']), {})
+            candidate = (len(entry['files']), seconds, probe)
+            routes[probe] = min(routes.get(probe, candidate), candidate)
     rows = []
-    paths = sorted(r['path'] for oid, r in store.items() if r['path'] in snap.by_path
-                   and snap.by_path[r['path']].oid == oid and not is_test(r['path']))
+    paths = sorted(path for path in observed if not is_test(path))
     for path, data in measurements(snap, paths, parser):
         oid = snap.by_path[path].oid
         runs, spent = [], 0  # Narrowest, then fastest, as many as fit the budget: kills are a lower bound.
-        for _, seconds, probe in sorted(covering.get((path, oid), []))[:max_checks]:
+        for _, seconds, probe in sorted(covering.get((path, oid), {}).values())[:max_checks]:
             if spent + seconds > budget:
                 break
             runs.append((seconds, probe))
             spent += seconds
         if not runs:
             continue
-        hits = set(store[oid]['hits'])
+        hits = observed[path]
         for unit in data.get('units', []):
             size = unit.get('end', 0) - unit.get('start', 0) if 'start' in unit else unit['endLine'] - unit['line']
             if unit['ordinal'] in hits and unit['kind'] in KINDS and size < (1500 if 'start' in unit else 25):
@@ -159,7 +210,7 @@ def run_check(worktree, key, env, timeout):
 
 def restore(worktree):
     """Checks may regenerate tracked files; put every tracked file back before the next probe."""
-    changed = subprocess.run(['git', '-C', worktree, 'diff', '--name-only', '-z'], capture_output=True).stdout
+    changed = subprocess.run(['git', '-C', worktree, 'diff', '--name-only', '-z'], capture_output=True, check=True).stdout
     names = [n for n in changed.decode().split('\0') if n]
     if names:
         subprocess.run(['git', '-C', worktree, 'checkout', '--', *names], check=True)
@@ -169,10 +220,18 @@ def restore(worktree):
 def cli(args):
     root = os.path.realpath(args.repo)
     sys.path.insert(0, str(HERE))
-    from js_measurement import verified_flow_parser
-    parser = verified_flow_parser(args.flow_parser or os.environ.get('DEX_TEST_PARSER', ''))
     if args.report_only:
         return report(args.out)
+    if not args.worktree:
+        raise ValueError('A clean separate --worktree is required for probes')
+    from js_measurement import verified_flow_parser
+    parser = verified_flow_parser(args.flow_parser or os.environ.get('DEX_TEST_PARSER', ''))
+    origin = probe_context(root, args.worktree)
+    out = Path(args.out)
+    prior = [json.loads(line) for line in out.read_text(encoding='utf-8').splitlines()] if out.exists() else []
+    if prior and (not origin['sourceWitness'] or any(r.get('origin') != origin for r in prior)):
+        raise ValueError('Existing probe results have different or unknown provenance; use a new output file')
+    done = {(r['path'], r['ordinal'], r.get('blob')) for r in prior}
     timings = {}
     if args.timings:  # script<TAB>exit<TAB>seconds, from an earlier per-check run
         for line in Path(args.timings).read_text().splitlines():
@@ -185,35 +244,36 @@ def cli(args):
         by_area.setdefault(row['area'], []).append(row)
     sample = [rows[i] for i in range(args.per_area) for rows in by_area.values() if i < len(rows)]
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
-    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = {json.dumps([r['path'], r['ordinal']]) for r in map(json.loads, out.open())} if out.exists() else set()
-    cache = out.with_suffix('.baseline.json')  # Unmutated check results at this worktree commit, kept across chunks.
-    baseline, pins = (json.loads(cache.read_text()) if cache.exists() else {}), {}
+    # Previous baseline booleans have no independent ignored-input witness. Establish current
+    # unmutated controls once per invocation, shared by all probes using the same check.
+    baseline, pins = {}, {}
     started = time.time()
-    restore(args.worktree)
     ready = {}  # Probes that share the same passing checks, so one run can answer many of them.
     for row in sample:
-        if json.dumps([row['path'], row['unit']['ordinal']]) in done:
+        if (row['path'], row['unit']['ordinal'], row['oid']) in done:
             continue
         target = Path(args.worktree) / row['path']
-        if blob(target) != row['oid']:
+        source = probe_source(args.worktree, row['path'], row['oid'])
+        if source is None:
             continue  # The worktree must hold exactly the observed blob.
-        original = target.read_text(encoding='utf-8')
-        mutant = mutate(original, row['unit'])
+        raw, committed = source
+        probe = dict(row=row, target=target, original=raw, source=committed.decode('utf-8'),
+                     crlfCheckout=raw != committed)
+        mutant = mutate(probe['source'], row['unit'])
         if mutant is None or not valid(row['path'], mutant):
             continue
+        probe['mutant'] = probe_bytes(probe, mutant)
         for key in row['checks']:
             if key not in baseline:
                 baseline[key] = run_check(args.worktree, key, env, args.timeout) == 0
-                cache.write_text(json.dumps(baseline))
                 restore(args.worktree)
         checks = tuple(k for k in row['checks'] if baseline[k])
         if checks:
-            ready.setdefault(checks, []).append(dict(row=row, target=target, original=original, mutant=mutant))
+            ready.setdefault(checks, []).append(probe)
         if time.time() - started > args.max_seconds:
             break
-    ctx = dict(args=args, env=env, pins=pins, out=out)
+    ctx = dict(args=args, env=env, pins=pins, out=out, origin=origin)
     for checks, probes in ready.items():
         while probes and time.time() - started <= args.max_seconds:
             batch, seen = [], set()
@@ -223,15 +283,20 @@ def cli(args):
                     seen.add(probe['row']['path'])
                     probes.remove(probe)
             probe_group(ctx, list(checks), batch)
-    report(out)
+    if out.exists():
+        report(out)
+    else:
+        print('DEX_USEFUL no eligible probes completed; no rate established')
 
 
 def record(ctx, probe, checks, verdict, caught=None, pinned=()):
     row = probe['row']
-    with ctx['out'].open('a') as fh:
+    with ctx['out'].open('a', encoding='utf-8') as fh:
         fh.write(json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
                                  line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
-                                 caught=caught, pinned=list(pinned), checks=len(checks))) + '\n')
+                                 caught=caught, pinned=list(pinned), checks=len(checks),
+                                 blob=row['oid'], origin=ctx['origin'],
+                                 checkSetSha256=hashlib.sha256(json.dumps(sorted(checks)).encode()).hexdigest())) + '\n')
 
 
 def probe_group(ctx, checks, batch):
@@ -243,10 +308,10 @@ def probe_group(ctx, checks, batch):
     failed = rebuilt = None
     try:
         for probe in batch:
-            probe['target'].write_text(probe['mutant'], encoding='utf-8')
+            probe['target'].write_bytes(probe['mutant'])
         for key in checks:
             status = run_check(args.worktree, key, env, args.timeout)
-            if any(p['target'].read_text(encoding='utf-8') != p['mutant'] for p in batch):
+            if any(p['target'].read_bytes() != p['mutant'] for p in batch):
                 rebuilt = key
                 break
             if status != 0:
@@ -254,7 +319,7 @@ def probe_group(ctx, checks, batch):
                 break
     finally:
         for probe in batch:
-            probe['target'].write_text(probe['original'], encoding='utf-8')
+            probe['target'].write_bytes(probe['original'])
         restore(args.worktree)
     if rebuilt or failed:
         suspect = rebuilt or failed  # Try the check that failed first: halves fail fast.
@@ -270,46 +335,62 @@ def probe_one(ctx, checks, probe):
     args, env, pins = ctx['args'], ctx['env'], ctx['pins']
     row, target, original, mutant = probe['row'], probe['target'], probe['original'], probe['mutant']
     verdict, caught, pinned = 'SURVIVED', None, []
+    passed, inconclusive = False, False
     try:
-        target.write_text(mutant, encoding='utf-8')
+        target.write_bytes(mutant)
         for key in checks:
             if key in pins.get(row['path'], ()):
                 continue
             status = run_check(args.worktree, key, env, args.timeout)
-            if target.read_text(encoding='utf-8') != mutant:  # The check rebuilt the file: not measured.
+            if target.read_bytes() != mutant:  # The check rebuilt the file: not measured.
                 verdict = 'REGENERATED'
                 break
             if status == 0:
+                passed = True
                 continue
-            control = neutral(original, row['unit'])
-            if control is not None and valid(row['path'], control):
-                target.write_text(control, encoding='utf-8')
-                still = run_check(args.worktree, key, env, args.timeout)
-                target.write_text(mutant, encoding='utf-8')
-                if still != 0:  # Fails on any byte change: a text pin, not behavior.
-                    pins.setdefault(row['path'], set()).add(key)
-                    pinned.append(key)
-                    continue
+            if status == 'timeout':
+                inconclusive = True
+                continue
+            control = neutral(probe['source'], row['unit'])
+            if control is None or not valid(row['path'], control):
+                inconclusive = True
+                continue
+            target.write_bytes(probe_bytes(probe, control))
+            still = run_check(args.worktree, key, env, args.timeout)
+            control_unchanged = target.read_bytes() == probe_bytes(probe, control)
+            target.write_bytes(mutant)
+            if still == 'timeout' or not control_unchanged:
+                inconclusive = True
+                continue
+            if still != 0:  # Fails on any byte change: a text pin, not behavior.
+                pins.setdefault(row['path'], set()).add(key)
+                pinned.append(key)
+                continue
             verdict, caught = 'KILLED', key
             break
-        if verdict == 'SURVIVED' and pinned and len(pinned) + len(pins.get(row['path'], ())) >= len(checks):
-            verdict = 'PINNED_ONLY'
+        if verdict == 'SURVIVED':
+            verdict = 'INCONCLUSIVE' if inconclusive else 'SURVIVED' if passed else 'PINNED_ONLY'
     finally:
-        target.write_text(original, encoding='utf-8')
+        target.write_bytes(original)
         restore(args.worktree)
     record(ctx, probe, checks, verdict, caught, pinned)
 
 
 def report(out):
-    rows = [json.loads(line) for line in Path(out).open()]
+    with Path(out).open(encoding='utf-8') as handle:
+        rows = [json.loads(line) for line in handle]
     areas = {}
+    stamped = sum(bool(r.get('blob') and isinstance(r.get('origin'), dict)
+                       and r['origin'].get('sourceWitness')) for r in rows)
+    print(f'DEX_USEFUL origin-stamped {stamped}/{len(rows)} (historical sample, no qualification credit)')
     pinned_only = sum(r['verdict'] == 'PINNED_ONLY' for r in rows)
     regenerated = sum(r['verdict'] == 'REGENERATED' for r in rows)
     for r in rows:  # A text pin or a rebuilt file: behavior unmeasured, not survived.
-        if r['verdict'] not in ('PINNED_ONLY', 'REGENERATED'):
+        if r['verdict'] in ('KILLED', 'SURVIVED'):
             areas.setdefault(r['area'], []).append(r['verdict'] == 'KILLED')
     print(f'DEX_USEFUL pinned-only (excluded): {pinned_only}')
     print(f'DEX_USEFUL regenerated by a check (excluded): {regenerated}')
+    print(f'DEX_USEFUL inconclusive (excluded): {sum(r["verdict"] == "INCONCLUSIVE" for r in rows)}')
     total = [k for v in areas.values() for k in v]
     for name, kills in sorted(areas.items()) + [('ALL', total)]:
         print(f"DEX_USEFUL {name}: killed {sum(kills)}/{len(kills)} interval {wilson(sum(kills), len(kills))}")
@@ -318,7 +399,7 @@ def report(out):
 def arguments(sub):
     p = sub.add_parser('useful', help='sampled statement-removal probes: observed vs verified')
     p.add_argument('--repo', default='.')
-    p.add_argument('--worktree', required=True, help='a separate Git worktree at the same commit')
+    p.add_argument('--worktree', help='a clean separate Git worktree at the same commit (required for probes)')
     p.add_argument('--out', required=True)
     p.add_argument('--per-area', type=int, default=8)
     p.add_argument('--budget', type=float, default=90, help='max seconds of covering checks per statement')

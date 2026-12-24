@@ -397,6 +397,21 @@ semantic redundancy burden remains unknown and the existing score formula is unc
 Probe evidence reports local historical sampled kills/survivors and the existing Wilson
 sample interval, not independent calibration or an interval for the Dexterity Score.
 Without local behavioral probe evidence, Test Vitality and Dexterity are unmeasured.
+
+Usefulness probes must run in a clean separate Git worktree at the same commit and
+tree. Exact Git LF/Windows CRLF mapping is checked before mutation; the original
+working bytes are restored. The runner reuses attributable observation hits and
+deduplicates logical npm/npm.cmd routes. An unmutated check is established once
+per invocation before testing its mutations; unbound legacy baseline booleans
+are not current evidence. Timeout, text-pinned, regenerated, and inconclusive
+probes are excluded, never treated as behavioral kills or survivors.
+
+New probe rows bind commit/tree, Git blob, source witness, hashed local
+environment, and the check-set hash. They remain historical advisory samples,
+not portable qualification receipts. Resume only the same exact bound output;
+keep legacy or mismatched outputs for report-only use (no parser or worktree
+needed), and use a new output for current probes. Do not promote a cross-machine
+sample to current health or qualification solely because its file was copied.
 Documentation Vitality measures only checkable written references, not documentation accuracy.
 Its denominator is printed as measured Markdown documents and checkable references;
 checkout-local ignored runtime/output paths are excluded using Git's byte-exact NUL protocol.
