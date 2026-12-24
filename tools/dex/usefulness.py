@@ -80,15 +80,15 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
             continue
         name = key[len('npm run --silent '):]
         seconds = entry.get('seconds') or (timings or {}).get(name) or (2 if ' :: ' in key else 60)
-        for path, row in entry['files'].items():
-            covering.setdefault((path, row['blob']), []).append((seconds, probe))
+        for path, row in entry['files'].items():  # Narrow checks first: a whole-page smoke rarely targets one statement.
+            covering.setdefault((path, row['blob']), []).append((len(entry['files']), seconds, probe))
     rows = []
     paths = sorted(r['path'] for oid, r in store.items() if r['path'] in snap.by_path
                    and snap.by_path[r['path']].oid == oid and not is_test(r['path']))
     for path, data in measurements(snap, paths, parser):
         oid = snap.by_path[path].oid
-        runs, spent = [], 0  # Fastest first, as many as fit the budget: kills are a lower bound.
-        for seconds, probe in sorted(covering.get((path, oid), []))[:max_checks]:
+        runs, spent = [], 0  # Narrowest, then fastest, as many as fit the budget: kills are a lower bound.
+        for _, seconds, probe in sorted(covering.get((path, oid), []))[:max_checks]:
             if spent + seconds > budget:
                 break
             runs.append((seconds, probe))
