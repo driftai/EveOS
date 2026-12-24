@@ -21,6 +21,13 @@ Reduce structural maintenance debt during ordinary engineering. When a routine c
 - Preserve meaningful independent integrity checks, regression coverage, and protected safety boundaries. For example, a deliberate integrity check can catch an accidentally dropped gate; copying the same count into several files adds maintenance, not assurance.
 - Treat DEX findings as leads, not verdicts. Verify them and fix confirmed issues incrementally within authorized work, without a separate campaign, a new framework, or extra mandatory push checks.
 
+## Existing Capability First (ECF)
+
+- Treat existing tools, infrastructure, measurements and retained evidence as investments: compose and reuse them to solve complex tasks before pursuing new routes.
+- Prefer the simplest adequate solution. Justify expensive new measurement or implementation by a concrete unmet requirement and practical benefit relative to machine time, model usage and maintenance cost. Avoid speculative tangents, redundant infrastructure and exhaustive campaigns when existing capabilities suffice.
+- Preserve correctness, meaningful verification and protected boundaries; label estimates as estimates. Stop when the intended result is satisfied. This is an engineering principle, not a new framework, gate or approval process.
+- For example, combine existing DEX freshness, coverage and duplication outputs for advisory cellular reporting rather than defaulting to exhaustive statement-removal probes.
+
 ## Branch hygiene and exact-state qualification
 
 - Default to `main` plus **one** active development/qualification branch. An additional temporary branch must have a named purpose and a cleanup checkpoint; do not accumulate abandoned qualification branches.
