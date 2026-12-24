@@ -26,6 +26,22 @@ test('pre-commit executes size and growth checks before admitting commits', () =
     assert.match(hook, /exit 1/);
 });
 
+test('mandatory DEX admission refuses an unavailable interpreter', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-admission-shell-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hook = read('tools/hooks/pre-commit');
+    const start = hook.indexOf('dex_py='), end = hook.indexOf('# Refresh exact source pins');
+    assert.ok(start >= 0 && end > start, 'Admission block missing');
+    const block = hook.slice(start, end).replace(/\r\n/g, '\n');
+    const shell = process.platform === 'win32'
+        ? execFileSync('git', ['var', 'GIT_SHELL_PATH'], { encoding: 'utf8' }).trim()
+        : '/bin/sh';
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'path'));
+    env.PATH = dir;
+    const outcome = spawnSync(shell, ['-c', block], { cwd: dir, env, encoding: 'utf8', windowsHide: true });
+    assert.equal(outcome.status, 1, outcome.stderr);
+    assert.match(outcome.stderr, /Python is required for mandatory DEX admission/);
+});
 test('privacy guard rejects private paths and partially staged personal Markdown', (t) => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-privacy-index-'));
     t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));

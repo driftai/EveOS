@@ -90,3 +90,62 @@ test('pre-commit wires both staged snapshot gates', () => {
     assert.match(hook, /first_party_file_size_smoke\.js --staged/);
     assert.match(hook, /first_party_file_growth_guard\.js --staged/);
 });
+
+function sealedPublicationFixture(t) {
+    const { root, target } = makeFixture(t, 1);
+    const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-sealed-origin-'));
+    t.after(() => fs.rmSync(origin, { recursive: true, force: true }));
+    const branch = 'eve/nexus-machine-spaces';
+    git(root, 'config', 'core.hooksPath', '.git/hooks');
+    git(root, 'branch', '-M', branch);
+    git(root, 'init', '--bare', '-q', origin);
+    git(root, 'remote', 'add', 'origin', origin);
+    // Unrelated checks are doubles in this disposable repo; the actual hook decides the push.
+    function write(file, body) {
+        const dest = path.join(root, file);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, body, 'utf8');
+    }
+    write('tools/qualification/eveos_publication_scope.py', 'print("FIXTURE_PUBLICATION_OK")\n');
+    write('tools/dex/dex.py', 'print("FIXTURE_GENESIS_OK")\n');
+    const seal = 'tools/dex/genesis.json', original = '{"fixture":"sealed"}\n';
+    write(seal, original);
+    function commit() {
+        git(root, 'add', '-A');
+        git(root, 'commit', '-qm', 'fixture change');
+    }
+    commit();
+    git(root, 'push', '-u', 'origin', branch);
+    const hook = path.join(root, '.git', 'hooks', 'pre-push');
+    fs.copyFileSync(path.join(repo, 'tools', 'hooks', 'pre-push'), hook);
+    fs.chmodSync(hook, 0o755);
+    function push() { return run(root, 'git', ['push', 'origin', branch]); }
+    return { root, target, seal, original, write, commit, push };
+}
+
+test('published Genesis is immutable across outgoing history, including restored bytes', (t) => {
+    const f = sealedPublicationFixture(t);
+    writeLines(f.target, 2);
+    f.commit();
+    const allowed = f.push();
+    assert.equal(allowed.status, 0, allowed.stderr);
+    f.write(f.seal, '{"fixture":"replaced"}\n');
+    f.commit();
+    const changed = f.push();
+    assert.notEqual(changed.status, 0);
+    assert.match(changed.stderr, /published DEX Genesis changed in outgoing history/);
+    f.write(f.seal, f.original);
+    f.commit();
+    const restored = f.push();
+    assert.notEqual(restored.status, 0);
+    assert.match(restored.stderr, /published DEX Genesis changed in outgoing history/);
+});
+
+test('published Genesis cannot disappear from a push candidate', (t) => {
+    const f = sealedPublicationFixture(t);
+    git(f.root, 'rm', f.seal);
+    f.commit();
+    const removed = f.push();
+    assert.notEqual(removed.status, 0);
+    assert.match(removed.stderr, /published DEX Genesis changed in outgoing history/);
+});

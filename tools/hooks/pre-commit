@@ -79,17 +79,16 @@ fi
 # Mandatory DEX admission (owner-authorized 2026-12-24): sealed Genesis, lineage decisions,
 # approved check retirements and laned new checks. Reads the staged index only.
 dex_py=$(command -v python || command -v python3)
-if [ -n "$dex_py" ] && ! "$dex_py" -B tools/dex/dex.py admit; then
+if [ -z "$dex_py" ]; then
+    echo "COMMIT BLOCKED: Python is required for mandatory DEX admission." >&2
+    exit 1
+fi
+if ! "$dex_py" -B tools/dex/dex.py admit; then
     echo "COMMIT BLOCKED: DEX admission refused the staged change (see DEX_ADMIT_BLOCKED above)." >&2
     exit 1
 fi
 
 # Refresh exact source pins this commit made stale (following chains) and stage them, so pulls arrive current.
-for py in python python3; do
-    if command -v "$py" >/dev/null 2>&1; then
-        "$py" -B tools/dex/repin.py --stage --quiet || true
-        break
-    fi
-done
+"$dex_py" -B tools/dex/repin.py --stage --quiet || true
 
 exit 0

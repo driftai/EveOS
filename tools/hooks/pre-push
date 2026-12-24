@@ -35,6 +35,15 @@ fi
 # override cwd and would point fixture repositories created by tests at this clone.
 unset $(git rev-parse --local-env-vars)
 
+# The existing sealed record is immutable across the entire outgoing history.
+if git cat-file -e "$base_oid:tools/dex/genesis.json" 2>/dev/null; then
+    if ! seal_changes=$(git log --format=%H --full-history "$base_oid..$candidate_oid" -- tools/dex/genesis.json) ||
+       [ -n "$seal_changes" ]; then
+        echo "PUSH BLOCKED: published DEX Genesis changed in outgoing history." >&2
+        exit 1
+    fi
+fi
+
 # Fresh shared checks and any affected feature guardrails on the exact push range.
 if ! python -B tools/qualification/eveos_publication_scope.py --base "$base_oid"; then
     echo "PUSH BLOCKED: mandatory EveOS repository guardrails are RED." >&2
