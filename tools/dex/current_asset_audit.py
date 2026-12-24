@@ -61,7 +61,10 @@ _PROPORTIONAL = {**_BEFORE_PROPORTIONAL,
     'tools/qualification/eveos_timed_qualification.py': '0e98771963953c096a7ea9f5ae3b5da003a3456c',
     'tools/qualification/eveos_affected_selection.py': '62e774614668fd0d9ae47001b91d08d25ae5a3ea',
 }
-OWNERS = _PROPORTIONAL
+# Owner-retired pin (Drift 2026-12-24): the selector is verified against Git at the audited head, not by a
+# pinned blob, so selector edits need no successor generation. Every other producer stays pinned.
+DERIVED = frozenset({'tools/qualification/eveos_affected_selection.py'})
+OWNERS = {p: oid for p, oid in _PROPORTIONAL.items() if p not in DERIVED}
 
 
 def asset_owner_generation(objects):
@@ -141,7 +144,8 @@ def _proof(root, head, path, report):
             not git(root,'status','--porcelain','-z','--untracked-files=all') and
             all(row.startswith(b'H ') for row in git(root,'ls-files','-v','-z').split(b'\0') if row),
             'Asset reader or source generation differs from Git')
-    for p in (*OWNERS, READER):
+    require(all(p in objects for p in DERIVED), 'Derived asset owner missing')
+    for p in (*OWNERS, *DERIVED, READER):
         require(read_bounded(root/p).replace(b'\r\n',b'\n')==git(root,'show',head+':'+p).replace(b'\r\n',b'\n'), 'Asset owner differs from Git')
     scripts = json.loads(git(root,'show',head+':package.json'),object_pairs_hook=unique_fields)['scripts']
     require(scripts['test:guardrails'].split(' && ').count('npm run --silent test:guardrails:shared')==1 and
@@ -152,7 +156,7 @@ def _proof(root, head, path, report):
     phase = checked_vm_evaluation(raw,objects,git(root,'show',head+':'+ENTRY_PAGE).decode('utf-8-sig').splitlines())
     require(phase is not None,'Missing exact VM audit marker')
     return entries,objects,count,phase,dict(auditBinding='OWNED_FRESH_FAST_ASSET_CHILD_V1',logSha256=gate['logSha256'],auditReceiptSha256=pin,timingSha256=timing_pin,
-        auditOutputSha256=row['outputSha256'],ownedRun=run,inputs={**OWNERS,READER:objects[READER]},commandAttestation='BOUND_EXECUTED_ARGV')
+        auditOutputSha256=row['outputSha256'],ownedRun=run,inputs={**OWNERS,**{p:objects[p] for p in DERIVED},READER:objects[READER]},commandAttestation='BOUND_EXECUTED_ARGV')
 
 
 def enrich_fast_asset(repo, head, path, report, evidence):
@@ -182,7 +186,9 @@ def matches_current_asset_binding(audit):
     """Prospective owned child only; do not broaden historical pinned tuples."""
     raw = Path(__file__).read_bytes().replace(b'\r\n',b'\n')
     reader = sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
-    return (audit.get('inputs')=={**OWNERS,READER:reader} and audit.get('auditBinding')=='OWNED_FRESH_FAST_ASSET_CHILD_V1'
+    inputs = audit.get('inputs') if isinstance(audit.get('inputs'), dict) else {}
+    derived = {p: inputs.get(p) for p in DERIVED}
+    return (inputs=={**OWNERS,**derived,READER:reader} and all(isinstance(o,str) and re.fullmatch(r'[0-9a-f]{40}',o) for o in derived.values()) and audit.get('auditBinding')=='OWNED_FRESH_FAST_ASSET_CHILD_V1'
             and all(isinstance(audit.get(k),str) and HEX.fullmatch(audit[k]) for k in
                     ('auditReceiptSha256','timingSha256','auditOutputSha256','logSha256'))
             and isinstance(audit.get('ownedRun'),str) and re.fullmatch(r'affected-[0-9]{8}T[0-9]{12}Z:'+UUID,audit['ownedRun']))

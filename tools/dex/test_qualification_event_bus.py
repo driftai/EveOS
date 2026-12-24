@@ -58,15 +58,20 @@ class CrossReaderGenerationTests(unittest.TestCase):
         selector = 'tools/qualification/eveos_affected_selection.py'
         selector_raw = (root/selector).read_bytes().replace(b'\r\n',b'\n')
         selector_blob = sha1(b'blob '+str(len(selector_raw)).encode()+b'\0'+selector_raw).hexdigest()
-        self.assertEqual(a.OWNERS[selector], selector_blob)
-        self.assertNotEqual(a._CONVERGED[selector], selector_blob)
+        # Owner-retired selector pin (2026-12-24): verified against Git at the audited head, never by blob.
+        self.assertNotIn(selector, a.OWNERS)
+        self.assertEqual(a.DERIVED, frozenset({selector}))
+        self.assertEqual(a._PROPORTIONAL[selector], '62e774614668fd0d9ae47001b91d08d25ae5a3ea')
+        self.assertEqual({p: o for p, o in a._PROPORTIONAL.items() if p != selector}, a.OWNERS)
+        self.assertTrue(a.asset_owner_generation({**a._PROPORTIONAL, selector: selector_blob}))
+        self.assertTrue(a.asset_owner_generation({**a._PROPORTIONAL, selector: 'f'*40}))
         self.assertTrue(a.asset_owner_generation(a._CONVERGED))
         self.assertTrue(a.asset_owner_generation(a.OWNERS))
         self.assertTrue(a.asset_owner_generation(a._BEFORE_PROPORTIONAL))
         self.assertTrue(a.asset_owner_generation(a._PROPORTIONAL))
         changed = {p for p in a._PROPORTIONAL if a._PROPORTIONAL[p] != a._BEFORE_PROPORTIONAL[p]}
         self.assertEqual(changed, {'package.json','tools/qualification/eveos_timed_qualification.py',selector})
-        for p in changed:
+        for p in changed - a.DERIVED:
             self.assertFalse(a.asset_owner_generation({**a._PROPORTIONAL,p:a._BEFORE_PROPORTIONAL[p]}))
         # Verify the complete current tuple, not only the selector/log-reader subset.
         from repin import revision_bytes, blob_id

@@ -26,7 +26,9 @@ existing stronger affected route. Existing owner classifications and publication
 checks are unchanged; do not treat all DEX files as advisory.
 
 Changes to the affected selector itself or the current asset-owner evidence reader
-require fresh FAST and full DEX contracts. The existing repinner reports the
+require fresh FAST and full DEX contracts. The selector itself is verified
+against Git at the audited head rather than pinned by blob (owner-retired
+2026-12-24), so a selector-only edit needs no successor generation. The existing repinner reports the
 complete current asset-owner tuple's stale bindings on related modifications,
 including pins that were already stale before the diff. It prepares diagnostics
 only; independently review an exact successor, preserve prior tuples and require

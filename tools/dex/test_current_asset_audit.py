@@ -26,7 +26,7 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         cls.root = root = Path(cls.temp.name).resolve()
         source = Path(__file__).resolve().parents[2]
         for p in ('tools/audit/sync-runtime-asset-versions.js','tools/audit/owned-asset-audit-receipt.js',
-                  'tools/audit/runtime-asset-graph.js','tools/smoke/helpers/quiet_child_suite.js',audit.FAST[1],audit.READER):
+                  'tools/audit/runtime-asset-graph.js','tools/smoke/helpers/quiet_child_suite.js',audit.FAST[1],audit.READER,*audit.DERIVED):
             (root/p).parent.mkdir(parents=True,exist_ok=True)
             if p == audit.READER:
                 # The fixture disables autocrlf; match the reader's committed LF identity.
@@ -265,6 +265,13 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         self.assertEqual(advisory_boot_declaration(view,row,entries)['state'],'NO_BOUND_SHARED_VERSION_AUDIT')
         self.assertEqual(manifest_vm_file_uses({'d'*64:gate}),{})
         invalid=deepcopy(receipt);invalid['inputs']['package.json']='f'*40
+        self.assertFalse(audit.matches_current_asset_binding(invalid))
+        selector,=audit.DERIVED
+        self.assertEqual(receipt['inputs'][selector],self.objects[selector])  # bound to the audited head
+        for wrong in (None,'',  'F'*40,'f'*39):
+            invalid=deepcopy(receipt);invalid['inputs'][selector]=wrong
+            self.assertFalse(audit.matches_current_asset_binding(invalid))
+        invalid=deepcopy(receipt);invalid['inputs'].pop(selector)
         self.assertFalse(audit.matches_current_asset_binding(invalid))
         self.healthy()
 
