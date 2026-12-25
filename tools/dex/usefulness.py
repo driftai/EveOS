@@ -139,9 +139,11 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
         seconds = entry.get('seconds') or (timings or {}).get(name) or (2 if ' :: ' in key else 60)
         nfiles = len(entry['files'])
         for path, row in entry['files'].items():
-            routes = covering.setdefault((path, row['blob']), {})
             rel = relevance(path, probe)
-            candidate = (0 if rel else (1 if nfiles <= 50 else 2), -rel, nfiles, seconds, probe)
+            if not rel and nfiles > 100: continue
+            tier = 0 if (rel and nfiles <= 150) else (1 if nfiles <= 50 else (2 if rel else 3))
+            candidate = (tier, -rel, nfiles, seconds, probe)
+            routes = covering.setdefault((path, row['blob']), {})
             routes[probe] = min(routes.get(probe, candidate), candidate)
     rows = []
     paths = sorted(path for path in observed if not is_test(path))
