@@ -79,11 +79,65 @@ function safeUnlinkLinks(links) {
 
 function linkOrCopyFile(src, dest) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (fs.existsSync(dest)) {
+        try {
+            const a = fs.statSync(src), b = fs.statSync(dest);
+            if (a.ino && a.ino === b.ino && a.dev === b.dev) return;
+        } catch { /* Replace below. */ }
+        fs.rmSync(dest, { force: true });
+    }
     try {
         fs.linkSync(src, dest);
     } catch {
         fs.copyFileSync(src, dest);
     }
+}
+
+function isReusableShadow(shadowDir, mainRoot) {
+    try {
+        if (!fs.existsSync(path.join(shadowDir, '.git'))) return false;
+        const altFile = path.join(shadowDir, '.git', 'objects', 'info', 'alternates');
+        if (!fs.existsSync(altFile)) return false;
+        const commonDir = mustGit(mainRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], 'common git dir');
+        const expectedObj = path.resolve(commonDir, 'objects').toLowerCase();
+        const alternates = fs.readFileSync(altFile, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        if (!alternates.some((entry) => path.resolve(entry).toLowerCase() === expectedObj)) return false;
+        return runGit(shadowDir, ['rev-parse', '--is-inside-work-tree']).status === 0;
+    } catch {
+        return false;
+    }
+}
+
+function prepareShadowCheckout(mainRoot, shadowDir, { branch, head, base, remote, remoteUrl, trackingRef, flowParser }) {
+    const nmLink = path.join(shadowDir, 'node_modules');
+    let reused = false;
+    if (isReusableShadow(shadowDir, mainRoot)) {
+        safeUnlinkLinks([nmLink]);
+        try {
+            mustGit(shadowDir, ['remote', 'set-url', remote, remoteUrl], 'set shadow remote url');
+            mustGit(shadowDir, ['update-ref', trackingRef, base], 'pin shadow tracking ref');
+            mustGit(shadowDir, ['-c', 'checkout.workers=0', '-c', 'core.fscache=true', 'checkout', '--force', '--quiet', '-B', branch, head], 'sync shadow HEAD');
+            mustGit(shadowDir, ['clean', '-ffdxq', '-e', 'data/runtime/dex-observations'], 'clean shadow checkout');
+            const shadowHead = mustGit(shadowDir, ['rev-parse', 'HEAD'], 'verify shadow HEAD');
+            const shadowDirty = mustGit(shadowDir, ['status', '--porcelain=v1', '--untracked-files=normal'], 'verify shadow clean');
+            if (shadowHead === head && !shadowDirty) reused = true;
+        } catch {
+            reused = false;
+        }
+    }
+    if (!reused) {
+        safeUnlinkLinks([nmLink]);
+        fs.rmSync(shadowDir, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(shadowDir), { recursive: true });
+        mustGit(path.dirname(shadowDir), ['-c', 'checkout.workers=0', '-c', 'core.fscache=true', 'clone', '--local', '--shared', '--no-hardlinks', '--quiet', '--branch', branch, mainRoot, shadowDir], 'shared shadow clone');
+        mustGit(shadowDir, ['remote', 'set-url', remote, remoteUrl], 'set remote url');
+        mustGit(shadowDir, ['update-ref', trackingRef, base], 'pin tracking ref');
+    }
+    mustGit(shadowDir, ['config', '--local', 'core.hooksPath', 'tools/hooks'], 'enable hooks');
+    if (flowParser) {
+        mustGit(shadowDir, ['config', '--local', 'eveos.dexFlowParser', flowParser], 'propagate parser config');
+    }
+    return reused;
 }
 
 function prunePublishFootprints(fpPath) {
@@ -122,6 +176,8 @@ function seedReuseCache(mainRoot, workdir) {
     const fpSource = fs.existsSync(pubFp) ? srcPub : srcObs;
     if (!fs.existsSync(srcObs) && !fs.existsSync(srcPub)) return null;
     fs.mkdirSync(dstObs, { recursive: true });
+    // Clear any stale per-push delta store.json before this run records fresh observations.
+    fs.rmSync(path.join(dstObs, 'store.json'), { force: true });
     let fpSeed = null;
     const srcFp = path.join(fpSource, 'footprints.json');
     if (fs.existsSync(srcFp)) {
@@ -177,6 +233,7 @@ function syncBackReuseCache(workdir, mainRoot, fpSeed) {
         spawnSync(py, ['-B', path.join(mainRoot, 'tools', 'dex', 'dex.py'), 'observe', '--repo', mainRoot, '--import-store', srcStore], {
             cwd: mainRoot, stdio: 'ignore', windowsHide: true, env: cleanGitEnv()
         });
+        fs.rmSync(srcStore, { force: true });
     }
 }
 
@@ -233,26 +290,27 @@ export function publishLane({
     const remoteUrl = mustGit(root, ['remote', 'get-url', remote], 'remote url');
     const parserRes = runGit(root, ['config', '--local', '--get', 'eveos.dexFlowParser']);
     const flowParser = parserRes.status === 0 ? String(parserRes.stdout || '').trim() : '';
-
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-publish-'));
-    const workdir = path.join(tempRoot, 'checkout');
+    const ephemeral = (extraEnv.EVEOS_PUBLISH_EPHEMERAL ?? process.env.EVEOS_PUBLISH_EPHEMERAL ?? '0') === '1';
+    const tempRoot = ephemeral ? fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-publish-')) : null;
+    const workdir = ephemeral
+        ? path.join(tempRoot, 'checkout')
+        : path.join(root, 'data', 'runtime', 'dex-publish-cache', 'shadow');
     const createdLinks = [];
     let pushAttempted = false;
     let fpSeed = null;
+    let shadowState = ephemeral ? 'ephemeral' : 'created';
     try {
         console.log(`EVEOS_PUBLISH_ISOLATE head=${head.slice(0, 12)} base=${base.slice(0, 12)} preservedWip=${dirtyCount}`);
-        mustGit(tempRoot, ['-c', 'checkout.workers=0', '-c', 'core.fscache=true', 'clone', '--local', '--shared', '--no-hardlinks', '--quiet', '--branch', branch, root, workdir], 'shared clone');
-        mustGit(workdir, ['remote', 'set-url', remote, remoteUrl], 'set remote url');
-        mustGit(workdir, ['update-ref', trackingRef, base], 'pin tracking ref');
-        mustGit(workdir, ['config', '--local', 'core.hooksPath', 'tools/hooks'], 'enable hooks');
-        if (flowParser) {
-            mustGit(workdir, ['config', '--local', 'eveos.dexFlowParser', flowParser], 'propagate parser config');
-        }
+        const reusedShadow = prepareShadowCheckout(root, workdir, {
+            branch, head, base, remote, remoteUrl, trackingRef, flowParser
+        });
+        if (!ephemeral) shadowState = reusedShadow ? 'reused' : 'created';
 
         // Share node_modules via a zero-copy junction; keep data/runtime real and omit .venv so venv-identity tests stay isolated.
         for (const rel of ['node_modules']) {
             const target = path.join(root, rel);
             const linkPath = path.join(workdir, rel);
+            safeUnlinkLinks([linkPath]);
             if (createLink(target, linkPath)) {
                 createdLinks.push(linkPath);
             }
@@ -272,15 +330,15 @@ export function publishLane({
             try { syncBackReuseCache(workdir, root, fpSeed); } catch { /* Best-effort cache preservation. */ }
         }
         safeUnlinkLinks(createdLinks);
-        fs.rmSync(tempRoot, { recursive: true, force: true });
+        if (tempRoot) fs.rmSync(tempRoot, { recursive: true, force: true });
     }
 
     const dirtyAfter = snapshotDirtyFiles(root);
     if (JSON.stringify(dirtyBefore) !== JSON.stringify(dirtyAfter)) {
         throw new Error('PRESERVED_WIP_DRIFT: local uncommitted files changed during isolated publication');
     }
-    console.log(`EVEOS_PUBLISH_OK mode=isolated-shared branch=${branch} head=${head.slice(0, 12)} preservedWip=${dirtyCount}`);
-    return { mode: 'isolated-shared', head, base, preservedCount: dirtyCount };
+    console.log(`EVEOS_PUBLISH_OK mode=isolated-shared shadow=${shadowState} branch=${branch} head=${head.slice(0, 12)} preservedWip=${dirtyCount}`);
+    return { mode: 'isolated-shared', shadow: shadowState, head, base, preservedCount: dirtyCount };
 }
 
 function main() {

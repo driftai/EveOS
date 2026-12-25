@@ -55,11 +55,11 @@ if (READS) {
     const full = path.resolve(file instanceof URL ? require('url').fileURLToPath(file) : file);
     return full.startsWith(prefix) ? full.slice(prefix.length).split(path.sep).join('/') : null; } catch (_) { return null; } };
   const note = (file) => { const r = rel(file); if (r) seen.add(r); };
-  for (const name of ['readFileSync', 'readFile', 'createReadStream', 'openSync', 'open']) {
+  for (const name of ['readFileSync', 'readFile', 'createReadStream', 'openSync', 'open', 'copyFileSync', 'copyFile']) {
     const original = fs[name]; if (typeof original !== 'function') continue;
     fs[name] = function (file, ...rest) { note(file); return original.call(this, file, ...rest); };
   }
-  for (const name of ['readFile', 'open']) {
+  for (const name of ['readFile', 'open', 'copyFile']) {
     const original = fs.promises[name];
     fs.promises[name] = function (file, ...rest) { note(file); return original.call(this, file, ...rest); };
   }
@@ -73,11 +73,32 @@ if (READS) {
   const readdir = fs.promises.readdir;
   fs.promises.readdir = function (dir, ...rest) { listed(dir); return readdir.call(this, dir, ...rest); };
   const cp = require('child_process');
+  const rootNorm = path.resolve(ROOT);
+  const normCase = (v) => (process.platform === 'win32' ? v.toLowerCase() : v);
+  const rootKey = normCase(rootNorm);
+  const inRoot = (p) => { try { if (!p) return false; const k = normCase(path.resolve(String(p)));
+    return k === rootKey || k.startsWith(rootKey + path.sep); } catch (_) { return true; } };
+  const gitHitsRoot = (command, rest) => { try {
+    const opts = rest.find((a) => a && typeof a === 'object' && !Array.isArray(a)) || {};
+    const toks = (Array.isArray(rest[0]) ? rest[0] : String(command || '').split(/\s+/).slice(1)).map(String);
+    const sig = toks.join(' ');
+    if (sig === '--version' || sig === 'var GIT_SHELL_PATH' || sig === 'rev-parse --local-env-vars') return false;
+    const cwdRaw = opts.cwd instanceof URL ? require('url').fileURLToPath(opts.cwd) : opts.cwd;
+    let cur = cwdRaw ? path.resolve(String(cwdRaw)) : process.cwd(), i = 0;
+    while (i + 1 < toks.length && toks[i] === '-C') { cur = path.resolve(cur, toks[i + 1]); i += 2; }
+    if (inRoot(cur)) return true;
+    const env = opts.env || process.env;
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) if (env[k] && inRoot(env[k])) return true;
+    for (const t of toks.slice(i)) {
+      const v = /^--(?:git-dir|work-tree)=/.test(t) ? t.slice(t.indexOf('=') + 1) : t;
+      if (v && !v.startsWith('-') && (normCase(v.replace(/\//g, path.sep)).includes(rootKey) || inRoot(path.resolve(cur, v)))) return true; }
+    return false;
+  } catch (_) { return true; } };
   for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync']) {
     const original = cp[name];
     const wrapped = function (command, ...rest) {
       const words = [command, ...(Array.isArray(rest[0]) ? rest[0] : [])].join(' ');
-      if (/(^|[\\/\s])git(\.exe)?(\s|$)/.test(words)) seen.add('git:');
+      if (/(^|[\\/\s])git(\.exe)?(\s|$)/.test(words) && gitHitsRoot(command, rest)) seen.add('git:');
       return original.call(this, command, ...rest); };
     for (const key of Object.getOwnPropertySymbols(original)) wrapped[key] = original[key];  // promisify.custom
     cp[name] = wrapped;

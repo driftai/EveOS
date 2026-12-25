@@ -161,6 +161,7 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
             spent += seconds
         if not runs:
             continue
+        runs.sort()  # Execute fastest selected checks first so kills fail fast without altering the check set.
         hits, crit = observed[path], criticality(path)
         for unit in data.get('units', []):
             size = unit.get('end', 0) - unit.get('start', 0) if 'start' in unit else unit['endLine'] - unit['line']
@@ -229,8 +230,9 @@ def restore(worktree):
 
 
 def open_auto_worktree(root):
+    from usefulness_fast import fast_worktree_add
     wt = Path(tempfile.mkdtemp(prefix='dex-useful-wt-'))
-    subprocess.run(['git', '-C', root, 'worktree', 'add', '--detach', '--quiet', str(wt), 'HEAD'], check=True)
+    fast_worktree_add(root, wt)
     nm = Path(root) / 'node_modules'
     if nm.is_dir():
         (subprocess.run(['cmd', '/c', 'mklink', '/J', str(wt / 'node_modules'), str(nm)], capture_output=True)
@@ -252,13 +254,13 @@ def cli(args):
     auto_wt = None if args.worktree else open_auto_worktree(root)
     worktree = args.worktree or auto_wt
     try:
-        return _run_probes(args, root, worktree)
+        return _run_probes(args, root, worktree, auto_managed=bool(auto_wt))
     finally:
         if auto_wt:
             close_auto_worktree(root, auto_wt)
 
 
-def _run_probes(args, root, worktree):
+def _run_probes(args, root, worktree, *, auto_managed=False):
     from js_measurement import verified_flow_parser
     configured = (args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
         ['git', '-C', root, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
@@ -286,8 +288,9 @@ def _run_probes(args, root, worktree):
         by_area.setdefault(row['area'], []).append(row)
     sample = [rows[i] for i in range(args.per_area) for rows in by_area.values() if i < len(rows)]
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
+    from usefulness_fast import batch_valid, run_probe_groups
     out.parent.mkdir(parents=True, exist_ok=True)
-    baseline, pins, started, ready = {}, {}, time.time(), {}
+    started, ready, staged = time.time(), {}, []
     for row in sample:
         if (row['path'], row['unit']['ordinal'], row['oid']) in done:
             continue
@@ -297,37 +300,32 @@ def _run_probes(args, root, worktree):
         raw, committed = source
         probe = dict(row=row, target=target, original=raw, source=committed.decode('utf-8'), crlfCheckout=raw != committed)
         mutant = mutate(probe['source'], row['unit'])
-        if mutant is None or not valid(row['path'], mutant):
-            continue
-        probe['mutant'] = probe_bytes(probe, mutant)
-        ready.setdefault(tuple(row['checks']), []).append(probe)
-    args = argparse.Namespace(**{**vars(args), 'worktree': worktree})
-    ctx = dict(args=args, env=env, pins=pins, out=out, origin=origin)
-    for raw_checks, probes in ready.items():
-        if time.time() - started > args.max_seconds:
-            break
-        for key in raw_checks:
-            if key not in baseline:
-                baseline[key] = run_check(worktree, key, env, args.timeout) == 0
-                restore(worktree)
-        checks = [k for k in raw_checks if baseline[k]]
-        while checks and probes and time.time() - started <= args.max_seconds:
-            batch, seen = [], set()
-            for probe in list(probes):
-                if probe['row']['path'] not in seen and len(batch) < args.group:
-                    batch.append(probe); seen.add(probe['row']['path']); probes.remove(probe)
-            probe_group(ctx, checks, batch)
+        if mutant is not None:
+            staged.append((probe, mutant))
+    for (probe, mutant), ok in zip(staged, batch_valid([(p['row']['path'], m) for p, m in staged], valid)):
+        if ok:
+            probe['mutant'] = probe_bytes(probe, mutant)
+            ready.setdefault(tuple(probe['row']['checks']), []).append(probe)
+    req_jobs = getattr(args, 'jobs', 1)
+    jobs = (min(4, max(1, len(ready))) if req_jobs == 0 else max(1, req_jobs)) if auto_managed else 1
+    run_probe_groups(root, worktree, args, env, origin, out, ready, started,
+                     open_auto_worktree, close_auto_worktree, run_check, restore, probe_group, jobs=jobs)
     report(out) if out.exists() else print('DEX_USEFUL no eligible probes completed; no rate established')
 
 
 def record(ctx, probe, checks, verdict, caught=None, pinned=()):
     row = probe['row']
-    with ctx['out'].open('a', encoding='utf-8') as fh:
-        fh.write(json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
-                                 line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
-                                 caught=caught, pinned=list(pinned), checks=len(checks),
-                                 blob=row['oid'], origin=ctx['origin'],
-                                 checkSetSha256=hashlib.sha256(json.dumps(sorted(checks)).encode()).hexdigest())) + '\n')
+    line = json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
+                           line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
+                           caught=caught, pinned=list(pinned), checks=len(checks),
+                           blob=row['oid'], origin=ctx['origin'],
+                           checkSetSha256=hashlib.sha256(json.dumps(sorted(checks)).encode()).hexdigest())) + '\n'
+    lock = ctx.get('write_lock')
+    def append():
+        with ctx['out'].open('a', encoding='utf-8') as fh: fh.write(line)
+    if lock is not None:
+        with lock: append()
+    else: append()
 
 
 def probe_group(ctx, checks, batch):
@@ -434,6 +432,7 @@ def arguments(sub):
     p.add_argument('--report-only', action='store_true'); p.add_argument('--timings', default='')
     p.add_argument('--max-checks', type=int, default=6)
     p.add_argument('--group', type=int, default=4, help='statements removed together per run (1 = one at a time)')
+    p.add_argument('--jobs', type=int, default=0, help='parallel auto-worktree workers (0 = auto up to 4 when auto-worktree is used)')
     p.add_argument('--criticality', choices=('CRITICAL', 'HIGH', 'STANDARD', 'LOW'), help='focus probes on one criticality tier')
     p.add_argument('--area', action='append', help='focus probes on one or more subsystem areas (repeatable)')
 

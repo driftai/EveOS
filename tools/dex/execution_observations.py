@@ -22,30 +22,40 @@ HERE = Path(__file__).resolve().parent
 COMPOUND = {'If', 'For', 'AsyncFor', 'While', 'With', 'AsyncWith', 'Try', 'TryStar', 'FunctionDef',
             'AsyncFunctionDef', 'ClassDef', 'Match'}
 SITECUSTOMIZE = '''import atexit, json, os, shlex, sys
-_root = os.environ['DEX_OBSERVE_ROOT']; _seen = {}; _reads = set()
+_root = os.environ['DEX_OBSERVE_ROOT']; _rn = os.path.normcase(_root); _seen = {}; _reads = set()
+def _in_root(p):
+    if not p: return False
+    full = os.path.normcase(os.path.abspath(str(p)))
+    return full == _rn or full.startswith(_rn + os.sep)
+def _git_hits_root(argv, cwd, env):
+    try:
+        toks = [str(t) for t in argv[1:]]
+        if toks in (['--version'], ['var', 'GIT_SHELL_PATH'], ['rev-parse', '--local-env-vars']): return False
+        cur, i = os.getcwd() if cwd is None else str(cwd), 0
+        while i < len(toks) and toks[i] == '-C' and i + 1 < len(toks): cur = os.path.join(cur, toks[i + 1]); i += 2
+        if _in_root(cur) or (env is not None and not isinstance(env, dict)): return True
+        e = os.environ if env is None else env
+        if any(e.get(k) and _in_root(e[k]) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')): return True
+        return any(val and not val.startswith('-') and (_rn in os.path.normcase(val.replace('/', os.sep)) or _in_root(os.path.join(cur, val)))
+                   for val in (t.split('=', 1)[1] if t.startswith(('--git-dir=', '--work-tree=')) else t for t in toks[i:]))
+    except Exception: return True
 def _note(path, kind=''):
     full = os.path.abspath(path)
-    if full == _root or full.startswith(_root + os.sep):
-        _reads.add(kind + full[len(_root) + 1:].replace(os.sep, '/'))
+    if full == _root or full.startswith(_root + os.sep): _reads.add(kind + full[len(_root) + 1:].replace(os.sep, '/'))
 def _audit(event, args):
     try:
-        if event == 'open' and isinstance(args[0], str):
-            _note(args[0])
+        if event == 'open' and isinstance(args[0], str): _note(args[0])
         elif event in ('os.listdir', 'os.scandir') and isinstance(args[0], str):
-            if 'importlib' not in sys._getframe(1).f_code.co_filename:  # import path caches are not inputs
-                _note(args[0], 'dir:')
-        elif event == 'glob.glob' and isinstance(args[0], str):
-            _note(os.path.dirname(args[0].split('*')[0]) or '.', 'dir:')
+            if 'importlib' not in sys._getframe(1).f_code.co_filename: _note(args[0], 'dir:')
+        elif event == 'glob.glob' and isinstance(args[0], str): _note(os.path.dirname(args[0].split('*')[0]) or '.', 'dir:')
         elif event == 'subprocess.Popen':
             argv = args[1] if isinstance(args[1], (list, tuple)) else shlex.split(str(args[1]), posix=os.name != 'nt')
             words = [str(args[0]), *map(str, argv[:1])]
             if any(os.path.basename(w.strip(chr(34))).lower().split('.')[0] == 'git' for w in words):
-                _reads.add('git:')
+                if _git_hits_root(argv, args[2] if len(args) > 2 else None, args[3] if len(args) > 3 else None): _reads.add('git:')
         elif event == 'socket.connect' and isinstance(args[1], tuple) and isinstance(args[1][0], str):
-            if not (args[1][0] in ('localhost', '::1', '0.0.0.0') or args[1][0].startswith('127.')):
-                _reads.add('net:' + args[1][0])
-    except Exception:
-        pass
+            if not (args[1][0] in ('localhost', '::1', '0.0.0.0') or args[1][0].startswith('127.')): _reads.add('net:' + args[1][0])
+    except Exception: pass
 sys.addaudithook(_audit)
 if os.environ.get('DEX_CASE_STATE'):
     try:  # Loaded by path so tools/dex never shadows the check's own modules.
@@ -86,19 +96,16 @@ def load(root):
     path = Path(root) / STORE
     if path.exists():
         data = json.loads(path.read_text(encoding='utf-8'))
-        if data.get('schema') == SCHEMA:
-            return data
+        if data.get('schema') == SCHEMA: return data
     return dict(schema=SCHEMA, blobs={})
 
 
 def save(root, data):
-    path = Path(root) / STORE
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = Path(root) / STORE; path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'store.{os.getpid()}.tmp')
     tmp.write_text(json.dumps(data, sort_keys=True) + '\n', encoding='utf-8')
     for attempt in range(6):
-        try:
-            os.replace(tmp, path); return
+        try: os.replace(tmp, path); return
         except PermissionError as error:
             if getattr(error, 'winerror', None) not in (5, 32) or attempt == 5: raise
             time.sleep(0.05 * (attempt + 1))
@@ -145,8 +152,7 @@ def hits_for(root, snap, *, ambiguous=None):
 def python_lines(folder):
     lines = {}
     for name in glob.glob(os.path.join(folder, 'py-*.json')):
-        for path, numbers in json.loads(Path(name).read_text()).items():
-            lines.setdefault(path, set()).update(numbers)
+        for path, numbers in json.loads(Path(name).read_text()).items(): lines.setdefault(path, set()).update(numbers)
     return lines
 
 
@@ -158,13 +164,10 @@ def js_ranges(root, folders):
                 url = script.get('url') or ''
                 if url.startswith('file://'):
                     parts = urlsplit(url)
-                    if parts.netloc not in ('', 'localhost'):
-                        continue
+                    if parts.netloc not in ('', 'localhost'): continue
                     url = url2pathname(parts.path)
-                try:
-                    path = Path(url).relative_to(root).as_posix()
-                except ValueError:
-                    continue
+                try: path = Path(url).relative_to(root).as_posix()
+                except ValueError: continue
                 spans = ranges.setdefault(path, [])
                 for fn in script['functions']:
                     spans.extend((r['startOffset'], r['endOffset'], r['count']) for r in fn['ranges'])

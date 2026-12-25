@@ -136,16 +136,33 @@ def _node_version():
     return subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
 
 
-def context(root, argv, dex=False, case=False):
+def context(root, argv, dex=False, case=False, *, cache=None):
     node = _node_version()
     env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
+    def get_blob(path):
+        if cache is None: return blob(root, path)
+        key = (path, False)
+        if key not in cache: cache[key] = blob(root, path)
+        return cache[key]
+    if cache is None:
+        ports = port_overrides(root)
+    else:
+        pk = ('__port_overrides__', False)
+        if pk not in cache: cache[pk] = port_overrides(root)
+        ports = cache[pk]
     found = dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
-                 lock=blob(root, 'package-lock.json'), argv=argv, env=env, portOverrides=port_overrides(root),
+                 lock=get_blob('package-lock.json'), argv=argv, env=env, portOverrides=ports,
                  browser=browser_context())
     if dex or case or os.name == 'nt':
-        found['observer'] = {p: blob(root, p) for p in (*OBSERVER, 'tools/dex/execution_observations.py',
-                                                        'tools/dex/check_reuse.py', 'tools/dex/check_reuse_store.py')}
+        found['observer'] = {p: get_blob(p) for p in (*OBSERVER, 'tools/dex/execution_observations.py',
+                                                      'tools/dex/check_reuse.py', 'tools/dex/check_reuse_store.py')}
     return found
+
+
+@lru_cache(maxsize=4)
+def _validated_manifest(manifest_bytes, pkg_bytes):
+    from eveos_qualification_manifest import validate_manifest
+    return validate_manifest(json.loads(manifest_bytes), json.loads(pkg_bytes))
 
 
 def source_witness(root):
@@ -154,13 +171,11 @@ def source_witness(root):
     folder = str(Path(__file__).resolve().parents[1] / 'qualification')
     sys.path.insert(0, folder)
     try:
-        from eveos_qualification_manifest import source_fingerprint, validate_manifest
+        from eveos_qualification_manifest import source_fingerprint
         manifest = root / 'tools/qualification/eveos_qualification_manifest.v3.json'
         if manifest.is_file():
-            validated = validate_manifest(json.loads(manifest.read_bytes()),
-                                          json.loads((root / 'package.json').read_bytes()))
+            validated = _validated_manifest(manifest.read_bytes(), (root / 'package.json').read_bytes())
         else:
-            # A disposable repo has no qualification identity. Nulls are not evidence.
             validated = dict(manifestIdentity=None, coverageGraphIdentity=None)
         return source_fingerprint(validated, root=root)[0]
     except Exception:
@@ -250,7 +265,7 @@ def decide(root, argv, *, prior=_UNREAD, cache=None):
                      if current_blob(p, row['blob'] == MISSING) != row['blob'])
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
-    now = context(root, argv, touches_dex(weights))
+    now = context(root, argv, touches_dex(weights), cache=cache)
     if now['portOverrides'] is None:
         return False, 0.0, ['registered port settings unavailable']
     if 'env' not in receipt['context']:

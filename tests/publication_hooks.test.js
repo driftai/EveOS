@@ -1,5 +1,5 @@
 'use strict';
-const test = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -7,7 +7,12 @@ const os = require('node:os');
 const { execFileSync, spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
+const cleanGitEnv = (extra = {}) => ({
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX)$/i.test(k))),
+    ...extra
+});
 
+describe('publication hooks contracts', { concurrency: true }, () => {
 test('hard and growth caps still reject the TLO 1113/669-line failures', () => {
     const hard = read('tools/smoke/first_party_file_size_smoke.js');
     const growth = read('tools/smoke/first_party_file_growth_guard.js');
@@ -34,7 +39,7 @@ test('mandatory DEX admission refuses an unavailable interpreter', (t) => {
     assert.ok(start >= 0 && end > start, 'Admission block missing');
     const block = hook.slice(start, end).replace(/\r\n/g, '\n');
     const shell = process.platform === 'win32'
-        ? execFileSync('git', ['var', 'GIT_SHELL_PATH'], { encoding: 'utf8' }).trim()
+        ? execFileSync('git', ['var', 'GIT_SHELL_PATH'], { cwd: dir, encoding: 'utf8', env: cleanGitEnv() }).trim()
         : '/bin/sh';
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'path'));
     env.PATH = dir;
@@ -43,17 +48,23 @@ test('mandatory DEX admission refuses an unavailable interpreter', (t) => {
     assert.match(outcome.stderr, /Python is required for mandatory DEX admission/);
 });
 test('privacy guard rejects private paths and partially staged personal Markdown', (t) => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-privacy-index-'));
+    // Run against an isolated fixture repo so unrelated repo edits never invalidate hook unit tests.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-privacy-fixture-'));
     t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
-    const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') };
-    const git = (args, options = {}) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8', ...options }).trim();
-    git(['read-tree', 'HEAD']);
+    const guardRel = 'tools/audit/eveos_repo_hygiene_guard.mjs';
+    fs.mkdirSync(path.join(scratch, 'tools', 'audit'), { recursive: true });
+    fs.copyFileSync(path.join(root, guardRel), path.join(scratch, guardRel));
+    fs.copyFileSync(path.join(root, '.gitignore'), path.join(scratch, '.gitignore'));
+    fs.writeFileSync(path.join(scratch, 'package.json'), '{"scripts":{}}\n', 'utf8');
+    const env = cleanGitEnv();
+    const git = (args, options = {}) => execFileSync('git', args, { cwd: scratch, env, encoding: 'utf8', windowsHide: true, ...options }).trim();
+    git(['init', '-q']);
     const blob = git(['hash-object', '-w', '--stdin'], { input: 'Synthetic path: C:/Users/PrivateFixture/notes.md\n' });
     for (const file of ['nested/.claude/sessions/example.jsonl', 'config/agents/iris/RUNTIME.json',
         'config/agents/tlo/session.json', 'tools/Nexus-Browser/APP-ORIGIN.md']) {
         git(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`]);
     }
-    const result = spawnSync(process.execPath, ['tools/audit/eveos_repo_hygiene_guard.mjs'], { cwd: root, env, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [guardRel], { cwd: scratch, env, encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /private\/runtime path is tracked: nested\/\.claude\/sessions\/example\.jsonl/);
     assert.match(result.stderr, /unreviewed agent configuration is tracked: config\/agents\/iris\/RUNTIME\.json/);
@@ -111,7 +122,7 @@ test('pre-commit and pre-push default to EveOS Internal authoring with explicit 
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-author-policy-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX)$/i.test(k)));
+    const cleanEnv = cleanGitEnv();
     const run = (cmd, args, extra = {}) => spawnSync(cmd, args, {
         cwd: dir, encoding: 'utf8', windowsHide: true,
         env: { ...cleanEnv, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(dir, 'empty-global'), ...extra }
@@ -131,7 +142,7 @@ test('pre-commit and pre-push default to EveOS Internal authoring with explicit 
     assert.ok(start >= 0 && end > start, 'Author guard block missing in pre-commit');
     const block = preCommit.slice(start, end).replace(/\r\n/g, '\n');
     const shell = process.platform === 'win32'
-        ? execFileSync('git', ['var', 'GIT_SHELL_PATH'], { encoding: 'utf8' }).trim()
+        ? execFileSync('git', ['var', 'GIT_SHELL_PATH'], { cwd: dir, encoding: 'utf8', env: cleanEnv }).trim()
         : '/bin/sh';
     const personalEnv = {
         GIT_AUTHOR_NAME: 'Drift', GIT_AUTHOR_EMAIL: 'personal@example.com',
@@ -144,6 +155,7 @@ test('pre-commit and pre-push default to EveOS Internal authoring with explicit 
     assert.equal(optedIn.status, 0, optedIn.stderr);
     const internal = run(shell, ['-c', block]);
     assert.equal(internal.status, 0, internal.stderr);
+});
 });
 
 require('./publication_staged_snapshot.test.js');

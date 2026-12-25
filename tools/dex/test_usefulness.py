@@ -349,6 +349,85 @@ class Usefulness(unittest.TestCase):
                     patch('freshness.measurements', return_value=[(target, {'units': [unit]})]):
                 self.assertEqual(usefulness.candidates(root, None, 20, max_checks=2), [])
 
+    def test_selected_checks_execute_fastest_first_and_batch_valid_matches_single_valid(self):
+        from types import SimpleNamespace
+        import usefulness_fast
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / usefulness.STORE
+            store.mkdir(parents=True)
+            target = 'js/data-state/scoped-capture.js'
+            (store / 'footprints.json').write_text(json.dumps({'checks': {
+                'node tools/smoke/scoped_capture_data_state_browser_smoke.js': dict(
+                    exit=0, seconds=25.0, files={target: {'blob': 'a'}, 'b.js': {'blob': 'b'}}),
+                'node --test tests/data_state_scoped_capture.test.cjs': dict(
+                    exit=0, seconds=0.2, files={target: {'blob': 'a'}}),
+            }}))
+            snap = SimpleNamespace(by_path={target: SimpleNamespace(oid='a')})
+            unit = dict(ordinal=1, kind='ReturnStatement', line=2, start=0, end=10)
+            with patch('freshness.Snapshot', return_value=snap), \
+                    patch('execution_observations.hits_for', return_value={target: {1}}), \
+                    patch('freshness.measurements', return_value=[(target, {'units': [unit]})]):
+                rows = usefulness.candidates(root, None, 40, max_checks=2)
+            self.assertEqual(rows[0]['checks'][0], 'node --test tests/data_state_scoped_capture.test.cjs')
+            self.assertEqual(rows[0]['checks'][1], 'node tools/smoke/scoped_capture_data_state_browser_smoke.js')
+
+        items = [
+            ('ok.py', 'x = 1\n'),
+            ('bad.py', 'def (:\n'),
+            ('ok.js', 'const a = 1; ; const b = 2;\n'),
+            ('bad.js', 'const a = (\n'),
+            ('ok.mjs', 'export const answer = 42;\n'),
+        ]
+        self.assertEqual(usefulness_fast.batch_valid(items, usefulness.valid), [True, False, True, False, True])
+
+    def test_parallel_probe_groups_use_isolated_worktrees_and_clean_up(self):
+        import usefulness_fast
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            wts = []
+            def make_wt(name):
+                d = base / name
+                d.mkdir()
+                for f in ('a.py', 'b.py'):
+                    (d / f).write_text('x = 1\n', encoding='utf-8')
+                return str(d)
+            primary = make_wt('wt0')
+            closed = []
+            def open_wt(_root):
+                wt = make_wt(f'wt{len(wts) + 1}')
+                wts.append(wt)
+                return wt
+            def close_wt(_root, wt):
+                closed.append(wt)
+            oid = usefulness.blob(Path(primary) / 'a.py')
+            unit = dict(line=1, endLine=1, column=0, endColumn=5, kind='Assign', ordinal=1)
+            rows = [
+                dict(path='a.py', oid=oid, area='fixture', unit=unit, checks=['check-a']),
+                dict(path='b.py', oid=oid, area='fixture', unit=unit, checks=['check-b']),
+            ]
+            seen_wts = set()
+            def fake_run(wt, key, _env, _timeout):
+                seen_wts.add(wt)
+                target = 'a.py' if key == 'check-a' else 'b.py'
+                return 0 if (Path(wt) / target).read_text(encoding='utf-8').startswith('x = 1') else 1
+            out = base / 'parallel.jsonl'
+            args = argparse.Namespace(repo=tmp, worktree='', out=str(out), per_area=10, budget=90,
+                                      timeout=10, max_seconds=60, seed=1, flow_parser='', report_only=False,
+                                      timings='', max_checks=6, group=1, jobs=2)
+            with patch.object(usefulness, 'open_auto_worktree', side_effect=[primary, open_wt(tmp)]), \
+                    patch.object(usefulness, 'close_auto_worktree', side_effect=close_wt), \
+                    patch.object(usefulness, 'probe_context', return_value={'sourceWitness': 'fixture'}), \
+                    patch.object(usefulness, 'restore'), \
+                    patch.object(usefulness, 'candidates', return_value=rows), \
+                    patch.object(usefulness, 'run_check', side_effect=fake_run), \
+                    patch('js_measurement.verified_flow_parser', return_value=None):
+                usefulness.cli(args)
+            written = {r['path']: r['verdict'] for r in map(json.loads, out.read_text(encoding='utf-8').splitlines())}
+            self.assertEqual(written, {'a.py': 'KILLED', 'b.py': 'KILLED'})
+            self.assertEqual(len(closed), 2)
+            self.assertTrue(seen_wts <= {primary, *wts})
+
 
 if __name__ == '__main__':
     unittest.main()

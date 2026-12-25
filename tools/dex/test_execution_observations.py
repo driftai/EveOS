@@ -198,6 +198,52 @@ class ExecutionObservations(unittest.TestCase):
             self.assertIn('DEX_OBSERVE_IMPORT files=1 newlyObserved=2 skipped=2 retainedBlobs=1', run.stdout)
             self.assertEqual(eo.hits_for(root, Snapshot(root, 'HEAD'))['lib.py'], {1, 2})
 
+    def test_external_temp_git_fixtures_do_not_poison_root_git_footprint(self):
+        root = self.repo()
+        script = Path(root) / 'ext_git.py'
+        script.write_text(
+            'import subprocess, tempfile\n'
+            'with tempfile.TemporaryDirectory() as td:\n'
+            '    subprocess.run(["git", "init", "-q"], cwd=td, check=True, capture_output=True)\n'
+            '    subprocess.run(["git", "status", "--porcelain"], cwd=td, check=True, capture_output=True)\n'
+        )
+        code, _, _ = eo.run(root, [sys.executable, 'ext_git.py'])
+        self.assertEqual(code, 0)
+        self.assertNotIn('git:', eo.run.reads)
+
+        # Targeting the repo root via -C from an external cwd must still record git: fail-closed.
+        script2 = Path(root) / 'root_git.py'
+        script2.write_text(
+            'import subprocess, sys, tempfile\n'
+            'with tempfile.TemporaryDirectory() as td:\n'
+            '    subprocess.run(["git", "-C", sys.argv[1], "status", "--porcelain"], cwd=td, check=True, capture_output=True)\n'
+        )
+        code, _, _ = eo.run(root, [sys.executable, 'root_git.py', root])
+        self.assertEqual(code, 0)
+        self.assertIn('git:', eo.run.reads)
+
+        if shutil.which('node'):
+            js_ext = Path(root) / 'ext_git.cjs'
+            js_ext.write_text(
+                'const fs=require("fs"),os=require("os"),path=require("path"),{execFileSync}=require("child_process");\n'
+                'const td=fs.mkdtempSync(path.join(os.tmpdir(),"dex-ext-git-"));\n'
+                'try{execFileSync("git",["init","-q"],{cwd:td});}finally{fs.rmSync(td,{recursive:true,force:true});}\n'
+            )
+            code, _, _ = eo.run(root, ['node', 'ext_git.cjs'])
+            self.assertEqual(code, 0)
+            self.assertNotIn('git:', eo.run.reads)
+
+            js_root = Path(root) / 'root_git.cjs'
+            js_root.write_text(
+                'const fs=require("fs"),os=require("os"),path=require("path"),{execFileSync}=require("child_process");\n'
+                'const td=fs.mkdtempSync(path.join(os.tmpdir(),"dex-root-git-"));\n'
+                'try{execFileSync("git",["-C",process.argv[2],"status","--porcelain"],{cwd:td});}'
+                'finally{fs.rmSync(td,{recursive:true,force:true});}\n'
+            )
+            code, _, _ = eo.run(root, ['node', 'root_git.cjs', root])
+            self.assertEqual(code, 0)
+            self.assertIn('git:', eo.run.reads)
+
 
 if __name__ == '__main__':
     unittest.main()
