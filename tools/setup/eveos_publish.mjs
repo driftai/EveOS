@@ -86,13 +86,40 @@ function linkOrCopyFile(src, dest) {
     }
 }
 
+function prunePublishFootprints(fpPath) {
+    // Keep dex-publish-cache slim (~2 MB vs ~19 MB) by retaining only guardrail-sized checks,
+    // cutting per-guardrail locked JSON parse/dump I/O ~10x without affecting main's footprints.
+    try {
+        const raw = fs.readFileSync(fpPath, 'utf8');
+        if (raw.length < 4 * 1024 * 1024) return;
+        const doc = JSON.parse(raw);
+        if (!doc || typeof doc.checks !== 'object') return;
+        const kept = {};
+        let dropped = 0;
+        for (const [k, v] of Object.entries(doc.checks)) {
+            if (k.startsWith('npm run --silent smoke:') || /browser_smoke\.(?:c|m)?js\b/.test(k)) {
+                dropped += 1;
+                continue;
+            }
+            kept[k] = v;
+        }
+        if (dropped > 0) {
+            const tmp = `${fpPath}.${process.pid}.slim.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify({ ...doc, checks: kept }), 'utf8');
+            fs.renameSync(tmp, fpPath);
+        }
+    } catch { /* Best-effort cache slimming; never fail publication. */ }
+}
+
 function seedReuseCache(mainRoot, workdir) {
     const srcObs = path.join(mainRoot, 'data', 'runtime', 'dex-observations');
     const srcPub = path.join(mainRoot, 'data', 'runtime', 'dex-publish-cache');
     const dstObs = path.join(workdir, 'data', 'runtime', 'dex-observations');
     // Keep clean-clone publication footprints isolated from main's mixed-LF/WIP local footprints
     // so repeated publish:lane runs carry 100% of untouched guardrails without CRLF ping-pong.
-    const fpSource = fs.existsSync(path.join(srcPub, 'footprints.json')) ? srcPub : srcObs;
+    const pubFp = path.join(srcPub, 'footprints.json');
+    if (fs.existsSync(pubFp)) prunePublishFootprints(pubFp);
+    const fpSource = fs.existsSync(pubFp) ? srcPub : srcObs;
     if (!fs.existsSync(srcObs) && !fs.existsSync(srcPub)) return null;
     fs.mkdirSync(dstObs, { recursive: true });
     let fpSeed = null;
