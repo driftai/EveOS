@@ -165,6 +165,39 @@ class ExecutionObservations(unittest.TestCase):
         self.observe(root)
         self.assertEqual({row['path'] for row in eo.load(root)['blobs'].values()}, {'check.py'})
 
+    def test_run_cleans_up_its_temporary_observation_directory(self):
+        root = self.repo()
+        created = []
+        orig = eo.observation_env
+        def wrapped(r):
+            work, extra = orig(r)
+            created.append(work)
+            return work, extra
+        from unittest.mock import patch
+        with patch.object(eo, 'observation_env', side_effect=wrapped):
+            code, _, _ = eo.run(root, [sys.executable, 'check.py'])
+        self.assertEqual(code, 3)
+        self.assertEqual(len(created), 1)
+        self.assertFalse(created[0].exists())
+
+    def test_import_store_merges_exact_blobs_and_skips_stale_or_ambiguous(self):
+        from freshness import Snapshot
+        root = self.repo()
+        oid = git(root, 'rev-parse', 'HEAD:lib.py').decode().strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'external-store.json'
+            src.write_text(json.dumps(dict(schema=eo.SCHEMA, blobs={
+                oid: dict(path='lib.py', hits=[1, 2], commands=['remote-check']),
+                '0' * 40: dict(path='stale.py', hits=[1], commands=['old']),
+                '1' * 40: dict(path='lib.py', hits=[9], ambiguous=True, commands=['amb']),
+            })), encoding='utf-8')
+            run = subprocess.run([sys.executable, '-B', str(Path(eo.__file__).with_name('dex.py')),
+                                  'observe', '--repo', root, '--import-store', str(src)],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn('DEX_OBSERVE_IMPORT files=1 newlyObserved=2 skipped=2 retainedBlobs=1', run.stdout)
+            self.assertEqual(eo.hits_for(root, Snapshot(root, 'HEAD'))['lib.py'], {1, 2})
+
 
 if __name__ == '__main__':
     unittest.main()

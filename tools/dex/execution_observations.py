@@ -9,7 +9,7 @@ Observed means executed, nothing more. It never counts as useful (that needs a v
 and never as dead. Entries are keyed by Git blob id, so evidence survives unrelated commits and
 drops out by itself when its file changes. Actual reruns can add newly reached sites to existing blobs.
 """
-import glob, hashlib, json, os, subprocess, sys, tempfile, time
+import glob, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -252,51 +252,91 @@ def footprint_weights(py, js, read):
     return weights
 
 
+def import_store(root, source_path, snap):
+    """Merge verified exact-blob observations from another checkout's store.json."""
+    incoming = json.loads(Path(source_path).read_text(encoding='utf-8'))
+    if incoming.get('schema') != SCHEMA or not isinstance(incoming.get('blobs'), dict):
+        raise ValueError(f'Unsupported observation store schema: {incoming.get("schema")!r}')
+    store = load(root)
+    counts = blob_counts(snap)
+    by_oid = {entry.oid: path for path, entry in snap.by_path.items() if counts[entry.oid] == 1}
+    added = files = skipped = 0
+    for oid, row in incoming['blobs'].items():
+        path = by_oid.get(oid)
+        hits = row.get('hits') if isinstance(row, dict) else None
+        if not path or row.get('ambiguous') or row.get('path') != path or not isinstance(hits, list):
+            skipped += 1
+            continue
+        valid_hits = sorted({int(n) for n in hits if isinstance(n, int) and not isinstance(n, bool) and n > 0})
+        if not valid_hits:
+            skipped += 1
+            continue
+        entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
+        if entry.get('ambiguous') or entry.get('path') != path:
+            skipped += 1
+            continue
+        before = set(entry['hits'])
+        entry['hits'] = sorted(before | set(valid_hits))
+        cmds = [c for c in row.get('commands', []) if isinstance(c, str)]
+        entry['commands'] = sorted(set(entry['commands']) | set(cmds))[-20:]
+        added += len(entry['hits']) - len(before)
+        files += 1
+    live = {entry.oid for entry in snap.by_path.values()}
+    store['blobs'] = {oid: row for oid, row in store['blobs'].items() if oid in live}
+    save(root, store)
+    return dict(files=files, newlyObserved=added, skipped=skipped, retainedBlobs=len(store['blobs']))
+
+
 def run(root, argv, carry_cases=()):
     work, extra = observation_env(root)
-    (work / 'cases').mkdir()
-    (work / 'cases' / 'carry.json').write_text(json.dumps(sorted(carry_cases)))
-    extra.update(DEX_CASE_STATE=str(work / 'cases'), DEX_CASE_MODULE=str(HERE / 'case_reuse.py'))
-    command = ['npm.cmd', *argv[1:]] if os.name == 'nt' and argv[0] == 'npm' else argv
-    code = subprocess.run(command, cwd=root, env=dict(os.environ, **extra)).returncode
-    py, js, run.reads = collect(root, work)
-    run.cases, run.case_counts = {}, dict(carried=0, ran=0)
-    run.import_capture_complete = True
-    for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
-        try:
-            data = json.loads(Path(name).read_text())
-            if not isinstance(data, dict) or not isinstance(data.get('cases'), dict):
-                raise ValueError('invalid case report')
-        except (OSError, ValueError):
-            run.import_capture_complete = False
-            continue
-        run.import_capture_complete &= not data.get('importCaptureIncomplete', False)
-        for case, row in data['cases'].items():
-            merged = run.cases.setdefault(case, dict(files=[], reads=[], imports=[], outcome=row['outcome'],
-                                                     pid=row.get('pid')))
-            for key in ('files', 'reads', 'imports'):
-                merged[key] += row.get(key, [])
-            if row['outcome'] == 'fail':
-                merged['outcome'] = 'fail'
-        for key in run.case_counts:
-            run.case_counts[key] += data[key]
-    for row in run.cases.values():  # A node --test file's footprint is its own child process's.
-        pid = row.pop('pid', None)
-        if pid:
-            dumps = glob.glob(str(work / 'v8' / f'coverage-{pid}-*.json'))
-            row['files'] = sorted(p for p, spans in js_ranges(root, dumps).items() if any(s[2] for s in spans))
-            reads = work / 'reads' / f'reads-node-{pid}.json'
-            row['reads'] = json.loads(reads.read_text()) if reads.exists() else []
-    return code, py, js
+    try:
+        (work / 'cases').mkdir()
+        (work / 'cases' / 'carry.json').write_text(json.dumps(sorted(carry_cases)))
+        extra.update(DEX_CASE_STATE=str(work / 'cases'), DEX_CASE_MODULE=str(HERE / 'case_reuse.py'))
+        command = ['npm.cmd', *argv[1:]] if os.name == 'nt' and argv[0] == 'npm' else argv
+        code = subprocess.run(command, cwd=root, env=dict(os.environ, **extra)).returncode
+        py, js, run.reads = collect(root, work)
+        run.cases, run.case_counts = {}, dict(carried=0, ran=0)
+        run.import_capture_complete = True
+        for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
+            try:
+                data = json.loads(Path(name).read_text())
+                if not isinstance(data, dict) or not isinstance(data.get('cases'), dict):
+                    raise ValueError('invalid case report')
+            except (OSError, ValueError):
+                run.import_capture_complete = False
+                continue
+            run.import_capture_complete &= not data.get('importCaptureIncomplete', False)
+            for case, row in data['cases'].items():
+                merged = run.cases.setdefault(case, dict(files=[], reads=[], imports=[], outcome=row['outcome'],
+                                                         pid=row.get('pid')))
+                for key in ('files', 'reads', 'imports'):
+                    merged[key] += row.get(key, [])
+                if row['outcome'] == 'fail':
+                    merged['outcome'] = 'fail'
+            for key in run.case_counts:
+                run.case_counts[key] += data[key]
+        for row in run.cases.values():  # A node --test file's footprint is its own child process's.
+            pid = row.pop('pid', None)
+            if pid:
+                dumps = glob.glob(str(work / 'v8' / f'coverage-{pid}-*.json'))
+                row['files'] = sorted(p for p, spans in js_ranges(root, dumps).items() if any(s[2] for s in spans))
+                reads = work / 'reads' / f'reads-node-{pid}.json'
+                row['reads'] = json.loads(reads.read_text()) if reads.exists() else []
+        return code, py, js
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def arguments(sub):
     cmd = sub.add_parser(COMMAND, help='Run an existing check and keep what it executed as DEX evidence')
     cmd.add_argument('--repo', default='.')
     cmd.add_argument('--flow-parser')
+    cmd.add_argument('--import-store', metavar='PATH',
+                     help='merge exact-blob observations from another store.json without running a check')
     cmd.add_argument('--reuse', action='store_true',
                      help='skip the check when its last pass footprint is unchanged (DEX_FULL=1 runs it anyway)')
-    cmd.add_argument('argv', nargs='+', help='the check to run, after --')
+    cmd.add_argument('argv', nargs='*', help='the check to run, after --')
 
 
 def cli(args):
@@ -304,6 +344,15 @@ def cli(args):
     from js_measurement import verified_flow_parser
     import check_reuse
     root = os.path.realpath(args.repo)
+    if getattr(args, 'import_store', None):
+        if args.argv:
+            raise ValueError('Use either --import-store PATH or a check command after --, not both')
+        result = import_store(root, args.import_store, Snapshot(root, 'HEAD'))
+        print(f"DEX_OBSERVE_IMPORT files={result['files']} newlyObserved={result['newlyObserved']} "
+              f"skipped={result['skipped']} retainedBlobs={result['retainedBlobs']}")
+        return
+    if not args.argv:
+        raise ValueError('Provide a check command after -- or use --import-store PATH')
     label = ' '.join(args.argv)
     if args.reuse and os.environ.get('DEX_FULL') != '1':
         carry, same, changed = check_reuse.decide(root, args.argv)
