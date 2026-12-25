@@ -68,15 +68,16 @@ class Snapshot:
             return None, 'identity-error: ' + str(error)
 
 
+def _blob_tokens(text):
+    tokens = set(TOKEN.findall(text))
+    for token in list(tokens):
+        tokens.update(token.split('.'))
+    return tokens
+
+
 def token_index(snap):
-    occurrences = defaultdict(set)
-    for path, text in snap.text.items():
-        tokens = set(TOKEN.findall(text))
-        for token in list(tokens):
-            tokens.update(token.split('.'))
-        for token in tokens:
-            occurrences[token].add(path)
-    return occurrences
+    from dex_blob_cache import cached_tokens
+    return defaultdict(set, cached_tokens(snap, _blob_tokens))
 
 
 def reference_keys(path):
@@ -104,17 +105,21 @@ def references(snap, occurrences):
     return rows
 
 
+def _dup_blob(text):
+    lines = [(i, re.sub(r'\s+', ' ', line.strip())) for i, line in enumerate(text.split('\n'))
+             if line.strip() and not COMMENT.match(line) and len(line.strip()) > 3 and line.strip() not in TRIVIAL]
+    if len(lines) < WINDOW:
+        return (), ()
+    return [x[0] for x in lines], [
+        hashlib.md5('\n'.join(x[1] for x in lines[k:k + WINDOW]).encode()).digest()
+        for k in range(len(lines) - WINDOW + 1)]
+
+
 def duplicates(snap):
     """Twelve normalized-line window hashing; peers share at least eight windows."""
-    windows = defaultdict(set)
-    for path, text in snap.text.items():
-        if not path.endswith(DUP_SUFFIXES) or 'node_modules/' in path or path.endswith('.min.js'):
-            continue
-        lines = [(i, re.sub(r'\s+', ' ', line.strip())) for i, line in enumerate(text.split('\n'))
-                 if line.strip() and not COMMENT.match(line) and len(line.strip()) > 3 and line.strip() not in TRIVIAL]
-        for k in range(len(lines) - WINDOW + 1):
-            digest = hashlib.md5('\n'.join(x[1] for x in lines[k:k + WINDOW]).encode()).digest()
-            windows[digest].add((path, k, tuple(x[0] for x in lines[k:k + WINDOW])))
+    from dex_blob_cache import dup_windows
+    eligible = [p for p in snap.text if p.endswith(DUP_SUFFIXES) and 'node_modules/' not in p and not p.endswith('.min.js')]
+    windows = dup_windows(snap, eligible, WINDOW, _dup_blob, max_group=MAX_GROUP)
     pairs, spans = Counter(), defaultdict(lambda: defaultdict(set))
     for members in windows.values():
         paths = sorted({m[0] for m in members})
@@ -141,24 +146,29 @@ def duplicates(snap):
     return rows
 
 
+def _py_defs(text):
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return [False, []]
+    names = [node.name for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+             and not node.name.startswith(('__', 'test')) and node.name not in ('setUpModule', 'tearDownModule')
+             and not any('TestCase' in ast.unparse(base) for base in getattr(node, 'bases', ()))]
+    return [True, [[name, len(re.findall(r'(?<![\w.])' + re.escape(name) + r'\b', text))] for name in names]]
+
+
 def python_symbols(snap, occurrences):
     """Top-level definitions never named elsewhere; a stdlib stand-in for a vulture pass."""
+    from dex_blob_cache import cached_python_defs
+    py_paths = [p for p in snap.text if p.endswith('.py') and snap.classes[p][1] != 'excluded-scope']
     rows = {}
-    for path, text in snap.text.items():
-        if not path.endswith('.py') or snap.classes[path][1] == 'excluded-scope':
-            continue
-        try:
-            tree = ast.parse(text)
-        except (SyntaxError, ValueError):
+    for path, (ok, defs) in cached_python_defs(snap, py_paths, _py_defs).items():
+        if not ok:
             rows[path] = dict(state='UNKNOWN', reason='not parseable by the running Python', unreferenced=[])
             continue
-        names = [node.name for node in tree.body
-                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                 and not node.name.startswith(('__', 'test')) and node.name not in ('setUpModule', 'tearDownModule')
-                 and not any('TestCase' in ast.unparse(base) for base in getattr(node, 'bases', ()))]
-        unused = [name for name in names if not (occurrences.get(name, set()) - {path})
-                  and len(re.findall(r'(?<![\w.])' + re.escape(name) + r'\b', text)) <= 1]
-        rows[path] = dict(state='CANDIDATES' if unused else 'NONE_FOUND', topLevelDefinitions=len(names),
+        unused = [name for name, count in defs if count <= 1 and not (occurrences.get(name, set()) - {path})]
+        rows[path] = dict(state='CANDIDATES' if unused else 'NONE_FOUND', topLevelDefinitions=len(defs),
                           unreferenced=unused[:LIMIT], unreferencedCount=len(unused),
                           basis='TEXT_TOKEN_CANDIDATES; dynamic and external use not excluded')
     return rows

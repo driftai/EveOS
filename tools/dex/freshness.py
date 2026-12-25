@@ -217,15 +217,17 @@ def reexport_only(path, text):
 
 
 def lane_aware_references(snap, occurrences, paths):
+    from dex_blob_cache import cached_reexports
     refs = references(snap, occurrences)
     coverage = lane_coverage(snap)
     covered, runners, manual, _ = coverage
     lanes = test_runner(snap, refs, coverage)
     invocations = freshness_estimate.documented_invocations(snap, paths, manual)
+    reexports = cached_reexports(snap, paths, reexport_only)
     entry = re.compile(r"^if __name__\s*==\s*['\"]__main__['\"]|require\.main\s*===\s*module|\A#!", re.M)
     return {path: dict(refs[path], laneCovered=path in covered or path in runners,
                        entryPoint=bool(entry.search(snap.text.get(path, ''))),
-                       reexportOnly=reexport_only(path, snap.text.get(path)),
+                       reexportOnly=reexports[path],
                        documentedInvocationDocuments=invocations.get(path, []),
                        **({'testRunner': lanes[path]} if path in lanes else {})) for path in paths}
 

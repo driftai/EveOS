@@ -185,14 +185,18 @@ def lane_coverage(snap):
                 for path in discover_targets(base, directory, pattern, snap):
                     covered[path].add('unittest-discover:' + owner)
     # Explicit file lists in runner files, bounded to two hops from a registered lane.
-    frontier = dict(runners)
+    frontier, quoted_cache = dict(runners), {}
     for _ in range(2):
         following = {}
         for runner, base in frontier.items():
             text = snap.text.get(runner, '')
             here = posixpath.dirname(runner)
-            for literal in LITERAL.findall(text):
-                for root in {here, base, ''}:
+            literals = quoted_cache.get(runner)
+            if literals is None:
+                literals = quoted_cache[runner] = set(LITERAL.findall(text))
+            roots = tuple(dict.fromkeys((here, base, '')))
+            for literal in literals:
+                for root in roots:
                     target = resolve(root, literal, tracked)
                     if target and target != runner:
                         covered[target].add('runner-list:' + runner)
@@ -208,12 +212,15 @@ def lane_coverage(snap):
         frontier = following
     # Explicit name lists built from a directory template, e.g. `tests/reliability/${n}.test.cjs`.
     tests = [p for p in tracked if snap.classes[p][1] == 'test-candidate' and p not in covered]
+    test_templates = [(p, '/'.join(parts[-3:-1]) + '/', parts[-1].split('.')[0])
+                      for p in tests if len(parts := p.split('/')) > 2]
     for runner in runners:
         text = snap.text.get(runner, '')
-        quoted = set(LITERAL.findall(text))
-        for path in tests:
-            parts = PurePosixPath(path).parts
-            if len(parts) > 2 and '/'.join(parts[-3:-1]) + '/' in text and parts[-1].split('.')[0] in quoted:
+        quoted = quoted_cache.get(runner)
+        if quoted is None:
+            quoted = set(LITERAL.findall(text))
+        for path, folder, stem in test_templates:
+            if stem in quoted and folder in text:
                 covered[path].add('runner-template:' + runner)
     # Code can record a command without running it, or run it with a different
     # working directory (Piano and World Portal do). Do not turn such strings
