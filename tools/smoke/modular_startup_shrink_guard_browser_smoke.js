@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const { spawn } = require('child_process');
-const { chromium } = require('playwright');
+const { chromium, stopServerGracefully } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -142,7 +142,8 @@ async function openLocalContext(browser, baseUrl, { links, music = [] }) {
     const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-shrink-guard-'));
     const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
         cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, EVEOS_SHUTDOWN_ON_STDIN_EOF: '1' }
     });
     const chunks = [];
     server.stdout.on('data', (chunk) => chunks.push(String(chunk)));
@@ -216,8 +217,7 @@ async function openLocalContext(browser, baseUrl, { links, music = [] }) {
         await second.context.close();
     } finally {
         if (browser) await browser.close();
-        server.kill();
-        await sleep(200);
+        await stopServerGracefully(server);
         try { fs.rmSync(modularRoot, { recursive: true, force: true }); } catch {}
         if (server.exitCode && server.exitCode !== 0) {
             console.error(chunks.join(''));

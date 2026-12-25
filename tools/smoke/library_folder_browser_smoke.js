@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
+const { chromium, getFreePort, waitForStatus, stopServerGracefully } = require('./playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const LOG_FILE = path.join(os.tmpdir(), 'eve-library-folder-browser-smoke.log');
@@ -137,7 +137,8 @@ async function main() {
     let browser = null;
     const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
         cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, EVEOS_SHUTDOWN_ON_STDIN_EOF: '1' }
     });
 
     let serverStdout = '';
@@ -206,9 +207,7 @@ async function main() {
                 logStep(`main:finally:browserCloseError:${error && error.stack ? error.stack : String(error)}`);
             }
         }
-        server.kill('SIGTERM');
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (!server.killed) server.kill('SIGKILL');
+        await stopServerGracefully(server);
         fs.rmSync(modularRoot, { recursive: true, force: true });
         logStep('main:finally:done');
     }

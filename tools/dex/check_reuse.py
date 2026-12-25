@@ -22,7 +22,8 @@ MISSING = 'confirmed-missing-file'  # Distinct from a content hash or unavailabl
 SKIP = ('data/runtime/', '.git/', 'node_modules/', '.venv/')  # Dependencies count through the lockfile.
 # Settings that name this run's own scratch space or how carrying works, not what the check does.
 PER_RUN_ENV = {'EVEOS_TIMED_CHILD_REPORT_DIR', 'EVEOS_EVENT_BUS_OWNED_RUN', 'EVEOS_DEX_CAPTURE_DIR',
-               'EVEOS_REQUIRE_FRESH_SMOKES', 'DEX_FULL', 'DEX_OBSERVE', 'DEX_OBSERVE_ROOT', 'DEX_OBSERVE_PY',
+               'EVEOS_REQUIRE_FRESH_SMOKES', 'EVEOS_SMOKE_JOBS', 'EVEOS_GUARDRAIL_JOBS', 'EVEOS_SERIAL_PROFILE',
+               'DEX_FULL', 'DEX_OBSERVE', 'DEX_OBSERVE_ROOT', 'DEX_OBSERVE_PY', 'DEX_SKIP_WHOLE_DECIDE',
                'DEX_OBSERVE_READS', 'DEX_PAGE_COVERAGE', 'DEX_PAGE_ROOT', 'DEX_TEST_PARSER'}
 TOOL_CACHES = {'.pytest_cache', '.mypy_cache', '.ruff_cache', '.git', 'node_modules', '.venv'}
 CODE = ('.js', '.mjs', '.cjs', '.py')

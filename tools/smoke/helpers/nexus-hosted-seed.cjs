@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('../playwright-browser');
+const { chromium, getFreePort, waitForStatus, stopServerGracefully } = require('../playwright-browser');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
@@ -12,7 +12,8 @@ async function withNexusHostedSeed(prefix, buildSeedPayload, body) {
   const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
     cwd: REPO_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe']
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, EVEOS_SHUTDOWN_ON_STDIN_EOF: '1' }
   });
   let browser = null;
   let serverStdout = '';
@@ -44,9 +45,7 @@ async function withNexusHostedSeed(prefix, buildSeedPayload, body) {
     if (browser) {
       try { await browser.close(); } catch (error) {}
     }
-    server.kill('SIGTERM');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    if (!server.killed) server.kill('SIGKILL');
+    await stopServerGracefully(server);
     fs.rmSync(modularRoot, { recursive: true, force: true });
   }
 }

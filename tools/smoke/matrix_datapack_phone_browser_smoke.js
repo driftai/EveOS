@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { getFreePort, waitForStatus, launchChromiumOrConnect } = require('./playwright-browser');
+const { getFreePort, waitForStatus, launchChromiumOrConnect, stopServerGracefully } = require('./playwright-browser');
 const {
     REPO_ROOT,
     seedDatapack,
@@ -18,15 +18,8 @@ const {
     const port = await getFreePort();
     const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-matrix-phone-store-'));
     const server = spawn('python', [
-        'server/python-server.py',
-        String(port),
-        '--no-browser',
-        '--modular-root',
-        modularRoot
-    ], {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
+        'server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot
+    ], { cwd: REPO_ROOT, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, EVEOS_SHUTDOWN_ON_STDIN_EOF: '1' } });
     let serverOutput = '';
     server.stdout.on('data', (chunk) => { serverOutput += String(chunk); });
     server.stderr.on('data', (chunk) => { serverOutput += String(chunk); });
@@ -436,9 +429,7 @@ const {
         if (browser) {
             try { await browser.close(); } catch (error) {}
         }
-        server.kill('SIGTERM');
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        if (!server.killed) server.kill('SIGKILL');
+        await stopServerGracefully(server);
         fs.rmSync(modularRoot, { recursive: true, force: true });
     }
 })();

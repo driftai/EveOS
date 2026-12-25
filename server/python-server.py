@@ -342,7 +342,7 @@ def run_server(port=DEFAULT_PORT, open_browser=True, host=DEFAULT_HOST):
         # Create server with threading support
         handler = CORSHTTPRequestHandler
         with EveOSThreadingServer((host, port), handler) as httpd:
-            local_ip = get_local_ip()
+            local_ip = get_local_ip() if host == "0.0.0.0" else "127.0.0.1"
             url = f"http://127.0.0.1:{port}/EveOS.html"
             active_store = ""
             try:
@@ -381,6 +381,16 @@ def run_server(port=DEFAULT_PORT, open_browser=True, host=DEFAULT_HOST):
             if open_browser:
                 print("  Opening browser...")
                 webbrowser.open(url)
+            if os.environ.get("EVEOS_SHUTDOWN_ON_STDIN_EOF") == "1":
+                def _watch_stdin_eof():
+                    try:
+                        while sys.stdin.read(1):
+                            pass
+                    except Exception:
+                        pass
+                    httpd.shutdown()
+                import threading as _stdin_t
+                _stdin_t.Thread(target=_watch_stdin_eof, daemon=True).start()
             httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n[OK] Server stopped")

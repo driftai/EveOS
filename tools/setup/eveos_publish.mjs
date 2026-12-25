@@ -93,12 +93,19 @@ function seedReuseCache(mainRoot, workdir) {
     // Keep clean-clone publication footprints isolated from main's mixed-LF/WIP local footprints
     // so repeated publish:lane runs carry 100% of untouched guardrails without CRLF ping-pong.
     const fpSource = fs.existsSync(path.join(srcPub, 'footprints.json')) ? srcPub : srcObs;
-    if (!fs.existsSync(srcObs) && !fs.existsSync(srcPub)) return;
+    if (!fs.existsSync(srcObs) && !fs.existsSync(srcPub)) return null;
     fs.mkdirSync(dstObs, { recursive: true });
+    let fpSeed = null;
     const srcFp = path.join(fpSource, 'footprints.json');
-    if (fs.existsSync(srcFp)) fs.copyFileSync(srcFp, path.join(dstObs, 'footprints.json'));
-    const srcStore = path.join(srcObs, 'store.json');
-    if (fs.existsSync(srcStore)) fs.copyFileSync(srcStore, path.join(dstObs, 'store.json'));
+    if (fs.existsSync(srcFp)) {
+        const dstFp = path.join(dstObs, 'footprints.json');
+        // Zero-copy hardlink is atomic-safe because check_reuse_store writes via temp+os.replace.
+        linkOrCopyFile(srcFp, dstFp);
+        const st = fs.statSync(dstFp);
+        fpSeed = { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, fromPub: fpSource === srcPub };
+    }
+    // Omit copying main's multi-MB store.json upfront: workdir records only newly executed checks,
+    // which syncBackReuseCache merges as a compact delta when present.
     const srcShards = path.join(fpSource, 'footprints-cases');
     if (fs.existsSync(srcShards)) {
         const dstShards = path.join(dstObs, 'footprints-cases');
@@ -109,18 +116,23 @@ function seedReuseCache(mainRoot, workdir) {
             }
         }
     }
+    return fpSeed;
 }
 
-function syncBackReuseCache(workdir, mainRoot) {
+function syncBackReuseCache(workdir, mainRoot, fpSeed) {
     const srcObs = path.join(workdir, 'data', 'runtime', 'dex-observations');
     const dstPub = path.join(mainRoot, 'data', 'runtime', 'dex-publish-cache');
     if (!fs.existsSync(srcObs)) return;
     fs.mkdirSync(dstPub, { recursive: true });
     const srcFp = path.join(srcObs, 'footprints.json');
     if (fs.existsSync(srcFp)) {
-        const tmp = path.join(dstPub, `footprints.${process.pid}.tmp`);
-        fs.copyFileSync(srcFp, tmp);
-        fs.renameSync(tmp, path.join(dstPub, 'footprints.json'));
+        const st = fs.statSync(srcFp);
+        const unchangedPub = fpSeed && fpSeed.fromPub && st.ino === fpSeed.ino && st.size === fpSeed.size && st.mtimeMs === fpSeed.mtimeMs;
+        if (!unchangedPub) {
+            const tmp = path.join(dstPub, `footprints.${process.pid}.tmp`);
+            fs.copyFileSync(srcFp, tmp);
+            fs.renameSync(tmp, path.join(dstPub, 'footprints.json'));
+        }
     }
     const srcShards = path.join(srcObs, 'footprints-cases');
     if (fs.existsSync(srcShards)) {
@@ -199,9 +211,10 @@ export function publishLane({
     const workdir = path.join(tempRoot, 'checkout');
     const createdLinks = [];
     let pushAttempted = false;
+    let fpSeed = null;
     try {
         console.log(`EVEOS_PUBLISH_ISOLATE head=${head.slice(0, 12)} base=${base.slice(0, 12)} preservedWip=${dirtyCount}`);
-        mustGit(tempRoot, ['clone', '--local', '--shared', '--no-hardlinks', '--quiet', '--branch', branch, root, workdir], 'shared clone');
+        mustGit(tempRoot, ['-c', 'checkout.workers=0', '-c', 'core.fscache=true', 'clone', '--local', '--shared', '--no-hardlinks', '--quiet', '--branch', branch, root, workdir], 'shared clone');
         mustGit(workdir, ['remote', 'set-url', remote, remoteUrl], 'set remote url');
         mustGit(workdir, ['update-ref', trackingRef, base], 'pin tracking ref');
         mustGit(workdir, ['config', '--local', 'core.hooksPath', 'tools/hooks'], 'enable hooks');
@@ -217,7 +230,7 @@ export function publishLane({
                 createdLinks.push(linkPath);
             }
         }
-        seedReuseCache(root, workdir);
+        fpSeed = seedReuseCache(root, workdir);
 
         pushAttempted = true;
         const pushed = runGit(workdir, pushArgs, { inherit: true, env: extraEnv });
@@ -229,7 +242,7 @@ export function publishLane({
         }
     } finally {
         if (pushAttempted && !dryRun) {
-            try { syncBackReuseCache(workdir, root); } catch { /* Best-effort cache preservation. */ }
+            try { syncBackReuseCache(workdir, root, fpSeed); } catch { /* Best-effort cache preservation. */ }
         }
         safeUnlinkLinks(createdLinks);
         fs.rmSync(tempRoot, { recursive: true, force: true });

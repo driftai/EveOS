@@ -183,6 +183,15 @@ class DexGatePassesTests(unittest.TestCase):
         # LPT scheduling places known slowest guardrails ahead of sub-second checks on cold runs.
         self.assertGreater(pub._lpt_weight(('smoke:timed-qualification-contract#2', ['python']), {}),
                            pub._lpt_weight(('test:reporter-contract', ['python']), {}))
+        # Deduplicated profile expansion avoids running duplicate nested scripts twice and isolates fixed-port leaves.
+        dedup = pub.expand_guardrail_commands(['smoke:sidebar-structure-core', 'smoke:sidebar-structure-integrity'])
+        self.assertEqual(len(dedup), len({tuple(a) for _, a in dedup}))
+        self.assertFalse(pub.is_parallel_safe_leaf(['python', 'tools/smoke/eveos_service_reload_smoke.py']))
+        self.assertTrue(pub.is_parallel_safe_leaf(['node', 'tools/smoke/duplicate_sensor_browser_smoke.js']))
+        sys.path.insert(0, str(passes.ROOT / 'tools/dex'))
+        import check_reuse
+        self.assertIn('EVEOS_SMOKE_JOBS', check_reuse.PER_RUN_ENV)
+        self.assertIn('DEX_SKIP_WHOLE_DECIDE', check_reuse.PER_RUN_ENV)
 
 
 if __name__ == '__main__':

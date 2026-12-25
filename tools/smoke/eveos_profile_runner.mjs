@@ -39,12 +39,11 @@ const PROFILES = Object.freeze({
     'smoke:piano-resilience', 'smoke:piano-view-split', 'smoke:quick-ui-integrity', 'smoke:search-monitor-browser',
     'smoke:search-monitor-runtime-harness', 'smoke:selfhost-data-browser-contracts',
     'smoke:selfhost-library-browser-contracts', 'smoke:selfhost-smart-browser-contracts',
-    'smoke:sidebar-pointer-integrity', 'smoke:sidebar-structure-core', 'smoke:sidebar-structure-integrity',
+    'smoke:sidebar-pointer-integrity', 'smoke:sidebar-structure-core',
     'smoke:smoke-registry-contract', 'smoke:storage-reconciliation', 'smoke:surface-ownership',
     'smoke:workspace-ui-integrity',
     // Healthy but slow (2 to 5 min each standalone); they carry once passed.
-    'smoke:bookmark-mutation-integrity', 'smoke:content-ui-integrity', 'smoke:folder-dashboard-workspace-integrity',
-    'smoke:selfhost-browser-contracts', 'smoke:unidex-smart-integrity', 'smoke:workspace-scope-reconciliation'
+    'smoke:bookmark-mutation-integrity', 'smoke:unidex-smart-integrity', 'smoke:workspace-scope-reconciliation'
   ],
   security: ['test:guardrails', 'smoke:server-security', 'smoke:browser-emulator-security', 'smoke:watchfusion-security', 'smoke:agent-nexus', 'smoke:nexus-browser-security'],
   'ai-control': [
@@ -172,7 +171,9 @@ function failureContext(value) {
 function runScript(name, verbose) {
   const windows = process.platform === 'win32';
   const prefix = observePrefix();
-  const perCheckGuardrails = name === 'test:guardrails' && prefix && prefix.includes('--reuse') && process.env.DEX_FULL !== '1';
+  const perCheckGuardrails = name === 'test:guardrails' && prefix && prefix.includes('--reuse')
+    && process.env.DEX_FULL !== '1'
+    && fs.existsSync(path.join(ROOT, 'tools/qualification/eveos_publication_scope.py'));
   const npm = perCheckGuardrails
     ? [prefix[0], '-B', 'tools/qualification/eveos_publication_scope.py', '--guardrails']
     : [...(prefix || []), 'npm', 'run', '--silent', name];
@@ -284,6 +285,30 @@ function main() {
       console.log(`EVEOS SMOKE: REUSED PASS ${cached.pass} | FAIL 0 | PROFILE fast`);
       return;
     }
+  }
+
+  const scopeScript = path.join(ROOT, 'tools', 'qualification', 'eveos_publication_scope.py');
+  const ownedFresh = Boolean(process.env.EVEOS_EVENT_BUS_OWNED_RUN && process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1');
+  const prefix = observePrefix();
+  if (!ownedFresh && process.env.EVEOS_TIMED_CHILD_REPORT_DIR === undefined && !verbose
+      && process.env.EVEOS_SERIAL_PROFILE !== '1' && prefix && fs.existsSync(scopeScript)) {
+    const leafArgs = ['-B', scopeScript, '--scripts', ...scripts, ...(forceFresh ? ['--full'] : [])];
+    const started = process.hrtime.bigint();
+    const res = spawnSync(prefix[0], leafArgs, { cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: MAX_CAPTURE_CHARS });
+    const output = [res.stdout, res.stderr].filter(Boolean).join('\n');
+    if (res.status !== 0) {
+      const diagnostic = writeFailure(profile, [{ name: `profile:${profile}`, ok: false, status: res.status,
+        seconds: Number(process.hrtime.bigint() - started) / 1e9, output, error: res.error?.message || '' }]);
+      console.error(`EVEOS SMOKE: PASS 0 | FAIL 1 | PROFILE ${profile}`);
+      console.error(failureContext(res.error?.message || output));
+      console.error(`[DIAGNOSTIC] ${diagnostic}`);
+      process.exit(1);
+    }
+    const match = output.match(/EVEOS_PROFILE_LEAVES reused=(\d+) ran=(\d+) parallel=(\d+) serial=(\d+) total=(\d+)/);
+    if (match) console.log(`DEX_REUSE carried ${match[1]} | ran ${match[2]} (parallel ${match[3]}, serial ${match[4]}, leaves ${match[5]})`);
+    if (standaloneFast) saveFastPass(fingerprint, scripts.length);
+    console.log(`EVEOS SMOKE: PASS ${scripts.length} | FAIL 0 | PROFILE ${profile}`);
+    return;
   }
 
   const results = [];

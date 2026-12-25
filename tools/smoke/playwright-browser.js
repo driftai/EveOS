@@ -171,6 +171,7 @@ async function getFreePort() {
 
 async function waitForStatus(url, timeoutMs = 30000) {
     const started = Date.now();
+    let delay = 25;
     while (Date.now() - started < timeoutMs) {
         const ok = await new Promise((resolve) => {
             const request = http.get(url, (response) => {
@@ -184,14 +185,30 @@ async function waitForStatus(url, timeoutMs = 30000) {
             });
         });
         if (ok) return;
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay = Math.min(100, Math.round(delay * 1.5));
     }
     throw new Error(`Timed out waiting for ${url}`);
+}
+
+async function stopServerGracefully(server, timeoutMs = 2000) {
+    if (!server || server.exitCode !== null || server.signalCode !== null) return;
+    const exited = new Promise((resolve) => server.once('exit', resolve));
+    if (server.stdin && !server.stdin.destroyed) {
+        try { server.stdin.end(); } catch (_) {}
+        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+    }
+    if (server.exitCode === null && server.signalCode === null) {
+        server.kill('SIGTERM');
+        await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 500))]);
+        if (server.exitCode === null && server.signalCode === null) server.kill('SIGKILL');
+    }
 }
 
 module.exports = {
     getFreePort,
     waitForStatus,
+    stopServerGracefully,
     chromium,
     firefox,
     webkit,

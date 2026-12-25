@@ -58,35 +58,85 @@ def _direct_parts(command):
 
 
 def expand_guardrail_commands(scripts):
-    """Expand guardrail npm chains and safe leaf scripts into direct per-check commands."""
+    """Expand npm chains and safe leaf scripts into deduplicated direct per-check commands."""
     npm = 'npm.cmd' if os.name == 'nt' else 'npm'
     try:
         table = json.loads((ROOT / 'package.json').read_text(encoding='utf-8')).get('scripts') or {}
     except (OSError, ValueError):
         return [(s, [npm, 'run', '--silent', s]) for s in scripts]
 
-    expanded, seen = [], set()
+    expanded, seen, seen_argv = [], set(), set()
     def visit(name):
-        if name in table and name not in seen:
+        if name in seen:
+            return
+        seen.add(name)
+        if name in table:
             parts = _direct_parts(table[name])
             if parts is not None:
-                seen.add(name)
                 is_aggregate = name in ('test:guardrails', 'test:guardrails:shared')
                 leaf_idx = 0
                 for kind, payload in parts:
                     if kind == 'npm-run':
                         visit(payload)
                     else:
+                        key = tuple(payload)
+                        if key in seen_argv:
+                            continue
+                        seen_argv.add(key)
                         label = (payload[0] + ':' + str(len(expanded))) if is_aggregate else (
                             name if leaf_idx == 0 else f'{name}#{leaf_idx + 1}')
                         leaf_idx += 1
                         expanded.append((label, payload))
                 return
-        expanded.append((name, [npm, 'run', '--silent', name]))
+        argv = [npm, 'run', '--silent', name]
+        key = tuple(argv)
+        if key not in seen_argv:
+            seen_argv.add(key)
+            expanded.append((name, argv))
 
     for script in scripts:
         visit(script)
     return expanded
+
+
+SERIAL_RISK_RE = re.compile(
+    r'\b(?:8765|8766|8775|8776|8787|8788|8790|8791|8795|8799|11434|'
+    r'require-eveos-control-plane|start-server|eveos_service_reload|eveos_control_plane|'
+    r'eveos_stop_and_console|eveos_console_panel|gemini_server_control|'
+    r'nexus_browser_integration|watchfusion_integration|local_moe_integration|'
+    r'agent_nexus_integration|search_monitor_runtime|audioflix_piano_integration|'
+    r'audioflix_native|audioflix_spotify_live|qualification_capture\.py)\b'
+)
+
+
+def is_parallel_safe_leaf(argv):
+    """Conservative isolation check: only direct leaves free of fixed-port/control-plane markers run in parallel."""
+    if not argv or argv[0] not in ('node', 'python'):
+        return False
+    joined = ' '.join(argv)
+    if SERIAL_RISK_RE.search(joined):
+        return False
+    for token in argv[1:]:
+        if token.startswith('-'):
+            continue
+        candidate = ROOT / token
+        if candidate.is_file():
+            try:
+                text = candidate.read_text(encoding='utf-8', errors='ignore')
+            except OSError:
+                return False
+            if SERIAL_RISK_RE.search(text):
+                return False
+    return True
+
+
+def _smoke_jobs(pending_count):
+    raw = os.environ.get('EVEOS_SMOKE_JOBS', os.environ.get('EVEOS_GUARDRAIL_JOBS', '4')).strip()
+    try:
+        limit = max(1, min(8, int(raw)))
+    except ValueError:
+        limit = 4
+    return max(1, min(limit, pending_count))
 
 
 def _can_reuse(fresh):
@@ -208,14 +258,110 @@ def run_publication(scripts, *, fresh=False):
     return 0
 
 
+def run_profile_leaves(scripts, *, fresh=False):
+    """Run any profile script list with deduplicated direct leaves, in-memory reuse, and safe parallel/serial phases."""
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    evidence = ROOT / 'data/runtime/smoke-results/profile-leaves' / stamp
+    evidence.mkdir(parents=True)
+    observe = os.environ.get('DEX_OBSERVE') != '0' and (ROOT / 'tools/dex/check_reuse.py').is_file()
+    use_reuse = observe and not fresh and os.environ.get('DEX_FULL') != '1' and os.environ.get('EVEOS_REQUIRE_FRESH_SMOKES') != '1'
+    commands = expand_guardrail_commands(scripts)
+    dex_reuse, whole_checks = None, {}
+    if observe:
+        dex_dir = str(ROOT / 'tools/dex')
+        if dex_dir not in sys.path:
+            sys.path.insert(0, dex_dir)
+        try:
+            import check_reuse as dex_reuse
+            whole_checks = dex_reuse.load(ROOT, include_cases=False)['checks']
+        except Exception:
+            dex_reuse = None
+    reused, pending, blob_cache = 0, [], {}
+    for label, argv in commands:
+        if use_reuse and dex_reuse is not None:
+            key = ' '.join(argv)
+            prior = whole_checks.get(key)
+            if prior is not None and prior.get('caseImportPolicy') != dex_reuse.CASE_IMPORT_POLICY:
+                prior = dex_reuse.entry(ROOT, argv)
+            carry, _, _ = dex_reuse.decide(ROOT, argv, prior=prior, cache=blob_cache)
+            if carry:
+                reused += 1
+                continue
+        pending.append((label, argv))
+    parallel_items = sorted([it for it in pending if is_parallel_safe_leaf(it[1])],
+                            key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
+    serial_items = [it for it in pending if not is_parallel_safe_leaf(it[1])]
+    child_env = {**os.environ, 'DEX_SKIP_WHOLE_DECIDE': '1'} if use_reuse else None
+
+    def execute_one(item):
+        label, argv = item
+        safe = re.sub(r'[^A-Za-z0-9._-]+', '-', label).strip('-') or 'check'
+        log = evidence / f'{safe}.log'
+        if observe and dex_reuse is not None:
+            flags = ['--reuse'] if use_reuse else []
+            run_argv = [sys.executable, '-B', str(ROOT / 'tools/dex/dex.py'), 'observe', *flags, '--', *argv]
+        else:
+            run_argv = argv
+        with log.open('wb') as stream:
+            result = subprocess.run(run_argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT)
+        tail = deque(maxlen=24)
+        with log.open(encoding='utf-8', errors='replace') as stream:
+            for line in stream:
+                tail.append(line.rstrip()[:700])
+        return label, log, result.returncode, list(tail)
+
+    failure = None
+    if parallel_items:
+        jobs = _smoke_jobs(len(parallel_items))
+        if jobs == 1:
+            for item in parallel_items:
+                label, log, rc, tail = execute_one(item)
+                if rc:
+                    failure = (label, log, rc, tail)
+                    break
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                futures = [pool.submit(execute_one, item) for item in parallel_items]
+                for future in as_completed(futures):
+                    if future.cancelled():
+                        continue
+                    label, log, rc, tail = future.result()
+                    if rc and failure is None:
+                        failure = (label, log, rc, tail)
+                        for pending_future in futures:
+                            pending_future.cancel()
+    if failure is None:
+        for item in serial_items:
+            label, log, rc, tail = execute_one(item)
+            if rc:
+                failure = (label, log, rc, tail)
+                break
+    if failure is not None:
+        label, log, rc, tail = failure
+        print('EVEOS_PROFILE_LEAVES FAIL', label, log.relative_to(ROOT), file=sys.stderr)
+        for line in tail:
+            print(line, file=sys.stderr)
+        return rc
+    print(f'EVEOS_PROFILE_LEAVES reused={reused} ran={len(pending)} parallel={len(parallel_items)} serial={len(serial_items)} total={len(commands)}')
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base')
     parser.add_argument('--guardrails', action='store_true', help='Run test:guardrails with per-check DEX reuse')
+    parser.add_argument('--scripts', nargs='+', help='Run arbitrary npm profile scripts as deduplicated direct leaves')
     parser.add_argument('--plan', action='store_true')
     parser.add_argument('--full', action='store_true')
     args = parser.parse_args()
     full = args.full or os.environ.get('EVEOS_PUSH_FULL_GUARDRAILS') == '1' or os.environ.get('DEX_FULL') == '1'
+    if args.scripts:
+        if args.plan:
+            expanded = expand_guardrail_commands(args.scripts)
+            par = sum(1 for _, a in expanded if is_parallel_safe_leaf(a))
+            print(json.dumps({'scripts': args.scripts, 'total': len(expanded), 'parallelSafe': par, 'serial': len(expanded) - par}, indent=2))
+            return 0
+        return run_profile_leaves(args.scripts, fresh=full)
     if args.guardrails:
         if args.plan:
             print(json.dumps({'scripts': ['test:guardrails'], 'commands': [c for c, _ in expand_guardrail_commands(['test:guardrails'])]}, indent=2))
