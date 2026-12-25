@@ -172,7 +172,10 @@ function failureContext(value) {
 function runScript(name, verbose) {
   const windows = process.platform === 'win32';
   const prefix = observePrefix();
-  const npm = [...(prefix || []), 'npm', 'run', '--silent', name];
+  const perCheckGuardrails = name === 'test:guardrails' && prefix && prefix.includes('--reuse') && process.env.DEX_FULL !== '1';
+  const npm = perCheckGuardrails
+    ? [prefix[0], '-B', 'tools/qualification/eveos_publication_scope.py', '--guardrails']
+    : [...(prefix || []), 'npm', 'run', '--silent', name];
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : npm[0];
   const args = windows ? ['/d', '/s', '/c', npm.join(' ')] : npm.slice(1);
   // Keep the parent's console available even when the timed gate captures stdio.

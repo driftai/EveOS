@@ -19,7 +19,7 @@ UNOBSERVED = {'dex-contracts', 'fast'}
 
 
 def enabled(profile, fresh):
-    return profile == 'verify' and not fresh and os.environ.get('DEX_FULL') != '1'
+    return profile in ('verify', 'fast', 'integration', 'nexus') and not fresh and os.environ.get('DEX_FULL') != '1'
 
 
 def run(runner, spec, evidence, **options):

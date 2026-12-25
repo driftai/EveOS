@@ -14,6 +14,7 @@ import uuid
 
 STORE = Path('data/runtime/dex-observations/footprints.json')
 SCHEMA = 'eveos.dex.check-footprints.v1'
+CASE_SCHEMA = 'eveos.dex.check-case-shard.v1'
 _WRITE_LOCK = threading.RLock()
 LOCK_TIMEOUT = 60
 _PROCESS_POISON = set()
@@ -119,16 +120,73 @@ def defer_invalidation(root, command, error):
     raise DeferredInvalidation('authoritative invalidation deferred; pending marker blocks reuse') from error
 
 
-def load(root, *, strict=False):
+def cases_directory(target):
+    return target.with_name('footprints-cases')
+
+
+def shard_path(target, command):
+    return cases_directory(target) / (command_digest(command) + '.json')
+
+
+def _read_shard(path):
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or data.get('schema') != CASE_SCHEMA:
+            return {}
+        shared = data.get('shared') or {}
+        raw_cases = data.get('cases') or {}
+        if not isinstance(shared, dict) or not isinstance(raw_cases, dict):
+            return {}
+        out = {}
+        for key, row in raw_cases.items():
+            if isinstance(row, dict):
+                files = dict(shared)
+                files.update(row.get('files') or {})
+                out[key] = {**row, 'files': files}
+        return out
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_shard(target, command, rows):
+    directory = cases_directory(target)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = shard_path(target, command)
+    shared = {}
+    items = list(rows.items())
+    if len(items) >= 2:
+        first_files = items[0][1].get('files') or {}
+        for fpath, meta in first_files.items():
+            if all((r.get('files') or {}).get(fpath) == meta for _, r in items[1:]):
+                shared[fpath] = meta
+    compact = {k: ({**r, 'files': {p: v for p, v in (r.get('files') or {}).items() if p not in shared}}
+                   if shared else r) for k, r in items}
+    write(path, dict(schema=CASE_SCHEMA, command=command, shared=shared, cases=compact))
+
+
+def load_cases(root, command):
+    target = Path(root) / STORE
+    with _WRITE_LOCK:
+        found = _read_shard(shard_path(target, command))
+        if not found:
+            prefix = command + ' :: '
+            inline = load(root, include_cases=False)['checks']
+            found = {k: v for k, v in inline.items() if k.startswith(prefix)}
+        return found
+
+
+def load(root, *, strict=False, include_cases=True):
     # Read-only cache misses may fail closed. A writer must never replace an
     # unavailable authoritative snapshot with an empty cache.
     target = Path(root) / STORE
     with _WRITE_LOCK:
+        data = None
         try:
-            data = json.loads(target.read_text(encoding='utf-8'))
-            if isinstance(data, dict) and data.get('schema') == SCHEMA and isinstance(data.get('checks'), dict):
-                return data
-            raise ValueError('Invalid footprint cache schema')
+            parsed = json.loads(target.read_text(encoding='utf-8'))
+            if isinstance(parsed, dict) and parsed.get('schema') == SCHEMA and isinstance(parsed.get('checks'), dict):
+                data = parsed
+            else:
+                raise ValueError('Invalid footprint cache schema')
         except FileNotFoundError:
             if strict:
                 try:
@@ -140,7 +198,14 @@ def load(root, *, strict=False):
         except (OSError, ValueError):
             if strict:
                 raise
-        return dict(schema=SCHEMA, checks={})
+        if data is None:
+            data = dict(schema=SCHEMA, checks={})
+        if include_cases:
+            directory = cases_directory(target)
+            if directory.is_dir():
+                for path in sorted(directory.glob('*.json')):
+                    data['checks'].update(_read_shard(path))
+        return data
 
 
 @contextmanager
@@ -153,12 +218,12 @@ def transaction(root):
             raise ValueError('Redirected cache directory')
         target.parent.mkdir(parents=True, exist_ok=True)
         with shared_root_lock()(target, timeout=LOCK_TIMEOUT):
-            yield target, load(root, strict=True)
+            yield target, load(root, strict=True, include_cases=False)
 
 
 def write(target, store):
     tmp = target.with_suffix('.tmp')
-    tmp.write_text(json.dumps(store, sort_keys=True), encoding='utf-8')
+    tmp.write_text(json.dumps(store, sort_keys=True, separators=(',', ':')), encoding='utf-8')
     for attempt in range(6):
         try:
             os.replace(tmp, target)
@@ -219,6 +284,33 @@ def consume_markers(markers, local):
     _PROCESS_POISON.difference_update(local)
 
 
+def _split_shards(target, checks, rows, affected):
+    """Migrate any legacy inline cases and persist only touched suite shards."""
+    by_parent = {}
+    for key in [k for k in checks if ' :: ' in k]:
+        by_parent.setdefault(key.split(' :: ', 1)[0], {})[key] = checks.pop(key)
+    touched = set(by_parent) | set(affected)
+    for key, row in rows.items():
+        if ' :: ' in key:
+            parent = key.split(' :: ', 1)[0]
+            touched.add(parent)
+            by_parent.setdefault(parent, _read_shard(shard_path(target, parent)))[key] = row
+        else:
+            checks[key] = row
+    for parent in affected:
+        shard = by_parent.get(parent)
+        if shard is None:
+            path = shard_path(target, parent)
+            if path.is_file():
+                shard = by_parent[parent] = _read_shard(path)
+        if shard:
+            for row in shard.values():
+                row['sourceStable'] = False
+    for parent in sorted(touched):
+        if parent in by_parent and by_parent[parent]:
+            _write_shard(target, parent, by_parent[parent])
+
+
 def update_checks(root, rows, *, expected=None, invalidation=None):
     """Compare, merge or invalidate only under the complete cross-process write lock."""
     try:
@@ -228,16 +320,18 @@ def update_checks(root, rows, *, expected=None, invalidation=None):
             stale = expected is not None and row_generation(checks.get(expected[0])) != expected[1]
             if stale:
                 if affected:
+                    _split_shards(target, checks, {}, affected)
                     write(target, store)
                     consume_markers(markers, local)
                 return False
             if invalidation is not None:
                 invalidate(checks, *invalidation)
+                affected = set(affected) | {invalidation[0]}
             # Even unconditional callers cannot resurrect an affected pass while draining a marker.
             safe = {key: row for key, row in rows.items()
                     if not (row.get('sourceStable') is True and row.get('exit') == 0
                             and any(key == command or key.startswith(command + ' :: ') for command in affected))}
-            checks.update(safe)
+            _split_shards(target, checks, safe, affected)
             write(target, store)
             consume_markers(markers, local)
             return len(safe) == len(rows)

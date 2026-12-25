@@ -10,10 +10,11 @@ only stable eligible observations can refresh reusable footprints. Observed outs
 attachment are never reusable. Unobserved outside-repository dependencies still require
 DEX_FULL=1; the footprint cannot establish their stability.
 """
+from functools import lru_cache
 import hashlib, json, os, platform, subprocess, sys, time
 from pathlib import Path
 
-from check_reuse_store import (STORE, SCHEMA, load, update_checks, mark_unstable, new_generation,
+from check_reuse_store import (STORE, SCHEMA, load, load_cases, update_checks, mark_unstable, new_generation,
                                row_generation, poisoned, invalidation_diagnostic)
 WITNESS_VERSION = 2  # Visible source plus previously witnessed relevant ignored inputs.
 CASE_IMPORT_POLICY = 2  # Shared, cached and failed import search dependencies are attributed.
@@ -129,8 +130,13 @@ def browser_context():
                           for name, value in sorted(settings.items())}, attachment=attached)
 
 
+@lru_cache(maxsize=1)
+def _node_version():
+    return subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
+
+
 def context(root, argv, dex=False, case=False):
-    node = subprocess.run(['node', '--version'], capture_output=True, text=True).stdout.strip()
+    node = _node_version()
     env = {k: v for k, v in os.environ.items() if k.startswith(('EVEOS_', 'DEX_')) and k not in PER_RUN_ENV}
     found = dict(scripts=scripts(root, argv), node=node, python=platform.python_version(),
                  lock=blob(root, 'package-lock.json'), argv=argv, env=env, portOverrides=port_overrides(root),
@@ -194,10 +200,9 @@ class InputWitness(dict):
 def ignored_witness(root, argv):
     """Bind ignored inputs, suite generation and the matching case snapshot together."""
     command = ' '.join(argv)
-    checks = load(root)['checks']
-    prior = checks.get(command)
+    prior = load(root, include_cases=False)['checks'].get(command)
     paths = ignored_inputs(root, (prior or {}).get('files', {}))
-    cases = {key: row for key, row in checks.items() if key.startswith(command + ' :: ')}
+    cases = load_cases(root, command)
     return None if paths is None else InputWitness(
         {p: blob(root, p, allow_missing=True) for p in paths}, command, argv, prior, cases)
 
@@ -221,7 +226,7 @@ def external_execution_reason(argv, ctx, paths=()):
 _UNREAD = object()
 
 
-def decide(root, argv, *, prior=_UNREAD):
+def decide(root, argv, *, prior=_UNREAD, cache=None):
     """(carry, unchanged share, changed paths) for one authoritative footprint snapshot."""
     if poisoned(root, ' '.join(argv)):
         return False, 0.0, ['pending or unavailable cache invalidation']
@@ -233,8 +238,15 @@ def decide(root, argv, *, prior=_UNREAD):
     weights = receipt['files']
     if not weights:
         return False, 0.0, ['no observed inputs']
+    def current_blob(path, allow_missing):
+        if cache is None:
+            return blob(root, path, allow_missing=allow_missing)
+        key = (path, allow_missing)
+        if key not in cache:
+            cache[key] = blob(root, path, allow_missing=allow_missing)
+        return cache[key]
     changed = sorted(p for p, row in weights.items()
-                     if blob(root, p, allow_missing=row['blob'] == MISSING) != row['blob'])
+                     if current_blob(p, row['blob'] == MISSING) != row['blob'])
     total = sum(row['weight'] for row in weights.values()) or 1
     same = 1 - sum(weights[p]['weight'] for p in changed) / total
     now = context(root, argv, touches_dex(weights))
@@ -269,8 +281,8 @@ def data_changes(root, commit):
 
 
 def entry(root, argv):
-    checks, command = load(root)['checks'], ' '.join(argv)
-    row = checks.get(command)
+    command = ' '.join(argv)
+    row = load(root, include_cases=False)['checks'].get(command)
     if row is None or row.get('caseImportPolicy') == CASE_IMPORT_POLICY:
         return row
     # Old whole passes may contain Python execution without unittest rows.
@@ -280,9 +292,10 @@ def entry(root, argv):
         return any(p.lower().endswith('.py') for p in receipt.get('files', ()))
     prefix = command + ' :: '
     direct_node = Path(argv[0]).name.lower() in ('node', 'node.exe') if argv else False
+    cases = load_cases(root, command)
     legacy = (not direct_node or python_paths(row) or any(
         key.startswith(prefix) and (not key[len(prefix):].startswith('node:') or python_paths(case))
-        for key, case in checks.items()))
+        for key, case in cases.items()))
     return dict(row, legacyPythonImportEvidence=legacy)
 
 
@@ -342,7 +355,7 @@ def case_carry(root, argv, *, witness=None):
             return []
         checks = witness.cases
     else:
-        checks = load(root)['checks']
+        checks = load_cases(root, command)
     plain, dex = context(root, argv, case=True), context(root, argv, True, case=True)
     if plain['portOverrides'] is None or dex['portOverrides'] is None or external_execution_reason(argv, plain):
         return []
@@ -403,7 +416,7 @@ def case_paths(root, argv, cases, *, witness=None):
     command = ' '.join(argv)
     if isinstance(witness, InputWitness) and (witness.command != command or witness.argv != tuple(argv)):
         raise ValueError('Carried case witness belongs to a different command')
-    checks = witness.cases if isinstance(witness, InputWitness) else load(root)['checks']
+    checks = witness.cases if isinstance(witness, InputWitness) else load_cases(root, command)
     prefix = command + ' :: '
     if isinstance(witness, InputWitness) and any(prefix + case not in checks for case in cases):
         raise ValueError('Carried case missing from starting witness')

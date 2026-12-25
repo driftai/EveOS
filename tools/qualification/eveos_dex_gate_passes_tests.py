@@ -129,11 +129,14 @@ class DexGatePassesTests(unittest.TestCase):
             self.assertEqual(reuse.case_carry(self.root, argv), [])
 
     def test_full_recheck_and_fresh_disable_carrying(self):
-        self.assertTrue(passes.enabled('verify', False))
-        self.assertFalse(passes.enabled('verify', True))
+        for profile in ('verify', 'fast', 'integration', 'nexus'):
+            self.assertTrue(passes.enabled(profile, False))
+            self.assertFalse(passes.enabled(profile, True))
         self.assertFalse(passes.enabled('release', False))
+        self.assertFalse(passes.enabled('affected', False))
         with patch.dict(os.environ, DEX_FULL='1'):
             self.assertFalse(passes.enabled('verify', False))
+            self.assertFalse(passes.enabled('nexus', False))
 
 
 if __name__ == '__main__':
