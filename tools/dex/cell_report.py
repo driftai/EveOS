@@ -50,7 +50,7 @@ def catch_rates(repo):
 
 def fingerprint(repo, commit):
     digest = hashlib.sha256(commit.encode())
-    for module in ('cell_report.py', 'doc_vitality.py', 'cell_clauses.py'):  # A changed report rebuilds even on the same commit.
+    for module in ('cell_report.py', 'doc_vitality.py', 'cell_clauses.py', 'capability_continuity.py'):  # Rebuild on clause edits.
         digest.update((Path(__file__).parent / module).read_bytes())
     for name in EVIDENCE:
         path = repo / name
@@ -310,11 +310,14 @@ def build(repo, ref, parser_path):
     parts = dict(life=life, meanLife=mean_life, probabilistic=prob, meanProbabilistic=mean_prob,
                  testVitality=guarded)
     from cell_clauses import criticality_summary
+    from capability_continuity import summarize as capability_summary
+    areas = area_rollup(rows)
+    cap = capability_summary(repo, snap, areas)
     summary = dict(schema='eveos.dex.cells.v2', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
                    scored=len(scored), fresh=life, meanFresh=mean_life, ran=by_sites('ran_pct'), guarded=guarded,
                    evidenceCoverage=evidence_cov, probes=probe_sample['measured'], probeEvidence=probe_sample,
                    overlapEvidence=overlap, bands=dict(sorted(bands.items())), needsAttention=attention,
-                   byCriticality=criticality_summary(rows), areas=area_rollup(rows), dupCells=dup_cells,
+                   byCriticality=criticality_summary(rows), areas=areas, capabilityContinuity=cap, dupCells=dup_cells,
                    outdatedCells=outdated_cells, spreadCells=spread_cells,
                    docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
                    staleDocRefs=doc_evidence['staleReferences'], docEvidence=doc_evidence,
@@ -348,6 +351,8 @@ def cli(args):
     rows = None
     if cached.get('fingerprint') == key and out.exists():
         summary = cached['summary']
+        from capability_continuity import refresh_live
+        refresh_live(repo, summary)
     else:
         rows, summary = build(repo, args.ref, args.flow_parser)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -368,34 +373,28 @@ def cli(args):
               f"| sites={profile['sites']} ran={profile['ranPct']}% guarded={profile['guardedPct']}%")
         print(f"  probabilistic={profile['probabilisticPct']}% | dupLines={profile['dupLines']} unusedDefs={profile['unusedDefs']} "
               f"outdated={profile['outdated'] or 'no'} spread={profile['spread']} | consumers={profile['consumers']} tests={profile['tests']}")
-        if profile['dupPeers']:
-            print(f"  dupPeers: {', '.join(profile['dupPeers'][:5])}")
-        if profile['candidateTests']:
-            print(f"  testLeads: {', '.join(profile['candidateTests'][:5])}")
-        if profile['docStale']:
-            print(f"  staleDocRefs: {', '.join(profile['docStale'][:5])}")
+        for label, key_name in (('dupPeers', 'dupPeers'), ('testLeads', 'candidateTests'), ('staleDocRefs', 'docStale')):
+            if profile[key_name]:
+                print(f"  {label}: {', '.join(profile[key_name][:5])}")
         return
     if getattr(args, 'history', False):
         recent = history[-10:]
         if args.json:
-            print(json.dumps(recent, sort_keys=True))
-            return
+            print(json.dumps(recent, sort_keys=True)); return
         print(f"DEX_HISTORY {len(recent)} of {len(history)} snapshots:")
         for h in recent:
             print(f"  {h['at']} {h['commit'][:8]} dex={h['dexterity']} life={h['life']} prob={h['probabilistic']} "
                   f"ran={h['ran']}% tv={h['testVitality']} unscored={h['unscored']} probes={h['probes']}")
         return
-    area_name = getattr(args, 'area', None)
-    worst_n = getattr(args, 'worst', None)
+    area_name, worst_n = getattr(args, 'area', None), getattr(args, 'worst', None)
     if area_name or worst_n:
         rows = rows if rows is not None else load_csv_rows(out)
         area_stats = summary.get('areas', {}).get(area_name) if area_name else None
         if area_name and area_stats is None:
             raise ValueError(f'Unknown area {area_name!r}; known: {", ".join(sorted(summary.get("areas", {}))[:10])}')
         picks = worst_cells(rows, worst_n or 10, area_name=area_name)
-        payload = dict(commit=summary['commit'], area=area_name, areaSummary=area_stats, worst=picks)
         if args.json:
-            print(json.dumps(payload, sort_keys=True))
+            print(json.dumps(dict(commit=summary['commit'], area=area_name, areaSummary=area_stats, worst=picks), sort_keys=True))
             return
         if area_stats:
             print(f"DEX_AREA {area_name}: cells={area_stats['cells']} scored={area_stats['scored']} "
@@ -407,8 +406,7 @@ def cli(args):
         return
     delta = trend_delta(history)
     if args.json:
-        print(json.dumps(dict(summary, trend=delta) if delta else summary, sort_keys=True))
-        return
+        print(json.dumps(dict(summary, trend=delta) if delta else summary, sort_keys=True)); return
     parts, score = summary['parts'], summary['dexterity']
     print(f"DEX_DEXTERITY {score if score is not None else 'UNMEASURED'} = mean(life {parts['life']} [mean {parts.get('meanLife')}], "
           f"probabilistic {parts['probabilistic']} [mean {parts.get('meanProbabilistic')}], testVitality {parts['testVitality']}) advisory, {summary['commit'][:8]}")
@@ -430,6 +428,10 @@ def cli(args):
     overlap = summary['overlapEvidence']
     print(f"DEX_OVERLAP visiblePairs={overlap['currentVisiblePairs']} states={overlap['currentStates']} "
           f"historicalReviews={overlap['historicalConsolidationContexts']} semanticBurden=UNKNOWN")
+    if cap := summary.get('capabilityContinuity'):
+        from capability_continuity import format_summary
+        for line in format_summary(cap):
+            print(line)
 
 
 COMMAND = 'cells'

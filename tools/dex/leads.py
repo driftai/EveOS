@@ -14,7 +14,7 @@ from find import repo_root
 COMMAND = 'leads'
 DETAIL_LIMIT = 3
 TEST = 'test-candidate'
-KINDS = ('duplicate-overlap', 'test-lane-gap', 'python-symbol', 'fragmentation', 'supersession')
+KINDS = ('duplicate-overlap', 'test-lane-gap', 'python-symbol', 'fragmentation', 'supersession', 'capability-loss')
 
 
 def arguments(sub):
@@ -302,6 +302,7 @@ def overlap_summary(rows, evidence, prefix, *, limit=5):
 
 def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
     from cell_clauses import fragmentation_leads, supersession_leads
+    from capability_continuity import capability_loss_leads
     if (snap.commit, snap.tree) != (view.commit, view.tree):
         raise ValueError('Lead sources must describe the same commit and tree')
     pool = list(candidates(snap, evidence))
@@ -309,6 +310,8 @@ def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
         pool.extend(fragmentation_leads(snap, view))
     if kind in (None, 'supersession'):
         pool.extend(supersession_leads(snap, evidence, view))
+    if kind in (None, 'capability-loss'):
+        pool.extend(capability_loss_leads(snap.repo, snap))
     rows = [row for row in pool if (not kind or kind == row['kind'])
             and (not prefix or any(p == prefix or p.startswith(prefix + '/') for p in row['paths']))]
     rows.sort(key=lambda row: rank(row, view))

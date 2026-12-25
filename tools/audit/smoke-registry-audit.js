@@ -28,13 +28,17 @@ const SMOKE_DIR = path.join(ROOT, 'tools', 'smoke');
 const BASELINE = path.join(__dirname, 'smoke-registry-baseline.json');
 
 // Files that exist to be require()d by a smoke rather than run as one.
-const HELPER_PATTERNS = [/\.shared\.js$/, /\.fixtures?\.js$/, /\.assertions\.js$/,
-    /^playwright-browser\.js$/, /\.setup\.js$/, /\.controls(\.\w+)?\.js$/,
-    /\.scope\.js$/, /\.search(\.\w+)?\.js$/, /\.scraper\.js$/, /\.ui-phases\.js$/,
-    /\.move-phases\.js$/, /\.fixture\.js$/];
+const HELPER_PATTERNS = [/\.shared\.[cm]?js$/, /\.fixtures?\.[cm]?js$/, /\.assertions\.[cm]?js$/,
+    /^playwright-browser\.js$/, /\.setup\.[cm]?js$/, /\.controls(\.\w+)?\.[cm]?js$/,
+    /\.scope\.[cm]?js$/, /\.search(\.\w+)?\.[cm]?js$/, /\.scraper\.[cm]?js$/, /\.ui-phases\.[cm]?js$/,
+    /\.move-phases\.[cm]?js$/, /\.fixture\.[cm]?js$/];
+
+function isSmokeExtension(name) {
+    return name.endsWith('.js') || name.endsWith('.mjs') || name.endsWith('.cjs') || name.endsWith('.py');
+}
 
 function isEntryPoint(name) {
-    return !HELPER_PATTERNS.some((pattern) => pattern.test(name));
+    return isSmokeExtension(name) && !HELPER_PATTERNS.some((pattern) => pattern.test(name));
 }
 
 function getRawScriptKeys(manifest) {
@@ -94,7 +98,6 @@ function main() {
 
     const effectiveScripts = Object.values(packageJson.scripts || {}).join('\n');
     const all = fs.readdirSync(SMOKE_DIR)
-        .filter((name) => name.endsWith('.js') || name.endsWith('.py'))
         .filter(isEntryPoint)
         .sort();
 
@@ -176,6 +179,8 @@ function main() {
 module.exports = {
     findDuplicateScriptKeys,
     getRawScriptKeys,
+    isEntryPoint,
+    isSmokeExtension,
     zeroBacklogViolation
 };
 
