@@ -1,9 +1,5 @@
-const path = require('path');
-const { chromium } = require('playwright');
 const { buildScopedCategorySeed } = require('./helpers/category-workspace-fixture.cjs');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { runFileUrlSmoke } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildSeedPayload() {
   const { links, config } = buildScopedCategorySeed({
@@ -119,39 +115,26 @@ async function runSmoke(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
-  const consoleErrors = [];
-  const pageErrors = [];
-
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
-  });
-  page.on('pageerror', (error) => {
-    pageErrors.push(String(error && error.message ? error.message : error));
-  });
-
   try {
-    await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
-    await waitForApp(page);
-    await seedState(page, buildSeedPayload());
-    const smoke = await runSmoke(page);
-    console.log(JSON.stringify({
-      ok: true,
-      smoke,
-      consoleErrors,
-      pageErrors
-    }, null, 2));
-  } catch (error) {
-    console.error(JSON.stringify({
-      ok: false,
-      error: String(error && error.stack ? error.stack : error),
-      consoleErrors,
-      pageErrors
-    }, null, 2));
+    await runFileUrlSmoke({
+      onFailure: ({ error, consoleErrors, pageErrors }) => {
+        console.error(JSON.stringify({
+          ok: false,
+          error: String(error && error.stack ? error.stack : error),
+          consoleErrors,
+          pageErrors
+        }, null, 2));
+        process.exitCode = 1;
+      },
+      run: async ({ page, consoleErrors, pageErrors }) => {
+        await waitForApp(page);
+        await seedState(page, buildSeedPayload());
+        const smoke = await runSmoke(page);
+        console.log(JSON.stringify({ ok: true, smoke, consoleErrors, pageErrors }, null, 2));
+      }
+    });
+  } catch {
     process.exitCode = 1;
-  } finally {
-    await browser.close();
   }
 }
 

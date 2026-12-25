@@ -1,12 +1,5 @@
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
-
-const repoRoot = path.resolve(__dirname, '..', '..');
-
-function readModule(relativePath) {
-    return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
-}
+const { readRepoModule: readModule, createDataTransferVmContext } = require('./helpers/data-transfer-vm-fixture.cjs');
 
 function createContext() {
     const metrics = {
@@ -17,185 +10,80 @@ function createContext() {
         backupLayerCalls: 0
     };
 
-    const elements = {
-        tabBackupSelect: { value: 'main' },
-        groupBackupSelect: { value: 'grp-1' },
-        cardBackupWorkspaceSelect: { value: 'main' },
-        cardBackupCategorySelect: { value: 'Alpha' },
-        bookmarkBackupWorkspaceSelect: { value: 'main' },
-        bookmarkBackupCategorySelect: { value: 'Alpha' },
-        bookmarkBackupLocationSelect: { value: 'root' },
-        bookmarkBackupLinkSelect: { value: 'bookmark-1' },
-        folderBackupWorkspaceSelect: { value: 'main' },
-        folderBackupCategorySelect: { value: 'Alpha' },
-        folderBackupFolderSelect: { value: 'folder-1' },
-        modularLayerPathInput: { value: '' }
-    };
-
-    const context = {
-        console,
-        Date,
-        JSON,
-        Math,
-        Object,
-        Array,
-        String,
-        Number,
-        Boolean,
-        RegExp,
-        Promise,
-        Blob,
-        setTimeout,
-        clearTimeout,
-        URL: {
-            createObjectURL() {
-                return `blob:${metrics.downloads.length + 1}`;
-            },
+    const context = createDataTransferVmContext({
+        elementsExtra: { groupBackupSelect: { value: 'grp-1' } },
+        workspaces: [{ id: 'main', name: 'Main', icon: 'folder', groupId: 'grp-1' }],
+        sidebarGroups: [{ id: 'grp-1', name: 'Alpha Group', color: '#00d4ff' }],
+        toasts: metrics.toasts,
+        urlApi: {
+            createObjectURL() { return `blob:${metrics.downloads.length + 1}`; },
             revokeObjectURL() {}
         },
-        showToast(message, type) {
-            metrics.toasts.push([String(message || ''), String(type || '')]);
+        createElement(tagName) {
+            if (String(tagName || '').toLowerCase() !== 'a') return {};
+            return {
+                href: '',
+                download: '',
+                click() { metrics.downloads.push({ href: this.href, download: this.download }); }
+            };
         },
-        document: {
-            getElementById(id) {
-                return elements[id] || null;
-            },
-            createElement(tagName) {
-                if (String(tagName || '').toLowerCase() !== 'a') return {};
+        store: {
+            captureState() {
                 return {
-                    href: '',
-                    download: '',
-                    click() {
-                        metrics.downloads.push({
-                            href: this.href,
-                            download: this.download
-                        });
-                    }
+                    metadata: { type: 'store' },
+                    bookmarks: {
+                        links: [{ id: 'bookmark-1' }],
+                        config: {
+                            activeWorkspace: 'main',
+                            workspaces: [{ id: 'main', name: 'Main', icon: 'folder', groupId: 'grp-1' }],
+                            sidebarGroups: [{ id: 'grp-1', name: 'Alpha Group', color: '#00d4ff' }]
+                        }
+                    },
+                    library: { categories: {}, connections: [] },
+                    knowledge: { scopedStorage: {} }
                 };
+            },
+            captureWorkspace(workspaceId) {
+                return { metadata: { type: 'workspace', workspaceId }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
+            },
+            captureGroup(groupId) {
+                return { metadata: { type: 'group', groupId, groupName: 'Alpha Group' }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
+            },
+            captureCard(workspaceId, categoryName) {
+                return { metadata: { type: 'card', workspaceId, categoryName }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
+            },
+            captureFolder(workspaceId, categoryName, folderId) {
+                return { metadata: { type: 'folder', workspaceId, categoryName, folderId }, bookmarks: { links: [{ id: 'bookmark-1', folderId }] }, library: { categories: {}, connections: [] } };
+            },
+            captureBookmark(workspaceId, categoryName, linkId) {
+                return { metadata: { type: 'bookmark', workspaceId, categoryName, bookmarkId: linkId }, bookmarks: { links: [{ id: linkId, title: 'Bookmark One', url: 'https://example.com' }] }, library: { categories: {}, connections: [] } };
             }
         },
-        window: {
-            location: {
-                protocol: 'file:',
-                hostname: ''
-            },
-            eveState: {
-                config: {
-                    activeWorkspace: 'main',
-                    workspaces: [{ id: 'main', name: 'Main', icon: 'folder', groupId: 'grp-1' }],
-                    sidebarGroups: [{ id: 'grp-1', name: 'Alpha Group', color: '#00d4ff' }]
-                },
-                links: [
-                    {
-                        id: 'bookmark-1',
-                        workspace: 'main',
-                        category: 'Alpha',
-                        title: 'Bookmark One',
-                        url: 'https://example.com',
-                        folderId: ''
-                    }
-                ],
-                bookmarkFolders: {
-                    'main::Alpha': [
-                        { id: 'folder-1', name: 'Folder One', parentId: '' }
-                    ]
-                }
-            },
-            EveLibrary: {
-                State: {
-                    getBookmarkFolderNodes(categoryName, workspaceId) {
-                        if (String(workspaceId) !== 'main' || String(categoryName) !== 'Alpha') return [];
-                        return [{ id: 'folder-1', name: 'Folder One', parentId: '' }];
-                    }
-                }
-            },
-            EveDataStore: {
-                Store: {
-                    captureState() {
-                        return {
-                            metadata: { type: 'store' },
-                            bookmarks: {
-                                links: [{ id: 'bookmark-1' }],
-                                config: {
-                                    activeWorkspace: 'main',
-                                    workspaces: [{ id: 'main', name: 'Main', icon: 'folder', groupId: 'grp-1' }],
-                                    sidebarGroups: [{ id: 'grp-1', name: 'Alpha Group', color: '#00d4ff' }]
-                                }
-                            },
-                            library: { categories: {}, connections: [] },
-                            knowledge: { scopedStorage: {} }
-                        };
-                    },
-                    captureWorkspace(workspaceId) {
-                        return { metadata: { type: 'workspace', workspaceId }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
-                    },
-                    captureGroup(groupId) {
-                        return { metadata: { type: 'group', groupId, groupName: 'Alpha Group' }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
-                    },
-                    captureCard(workspaceId, categoryName) {
-                        return { metadata: { type: 'card', workspaceId, categoryName }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
-                    },
-                    captureFolder(workspaceId, categoryName, folderId) {
-                        return { metadata: { type: 'folder', workspaceId, categoryName, folderId }, bookmarks: { links: [{ id: 'bookmark-1', folderId }] }, library: { categories: {}, connections: [] } };
-                    },
-                    captureBookmark(workspaceId, categoryName, linkId) {
-                        return { metadata: { type: 'bookmark', workspaceId, categoryName, bookmarkId: linkId }, bookmarks: { links: [{ id: linkId, title: 'Bookmark One', url: 'https://example.com' }] }, library: { categories: {}, connections: [] } };
-                    }
-                },
-                ModularSync: {
-                    async backupLayer() {
-                        metrics.backupLayerCalls += 1;
-                        return { ok: true };
-                    }
-                }
-            },
-            EveDataTransfer: {
-                sharedReady: true,
-                exportUtilsReady: true,
-                exportFolderReady: true,
-                importReady: true,
-                importActionsReady: true,
-                buildFullBackupJsonName() { return 'full.json'; },
-                buildWorkspaceBackupJsonName() { return 'workspace.json'; },
-                buildGroupBackupJsonName() { return 'group.json'; },
-                buildCardBackupJsonName() { return 'card.json'; },
-                buildFolderBackupJsonName() { return 'folder.json'; },
-                buildBookmarkBackupJsonName() { return 'bookmark.json'; },
-                async exportFullBackupAsFolder() {
-                    metrics.folderFallbackCalls += 1;
-                    return { ok: true };
-                },
-                async exportWorkspaceFolderFallback() {
-                    metrics.folderFallbackCalls += 1;
-                    return { ok: true };
-                },
-                async exportCardFolderFallback() {
-                    metrics.folderFallbackCalls += 1;
-                    return { ok: true };
-                },
-                async exportFolderFolderFallback() {
-                    metrics.folderFallbackCalls += 1;
-                    return { ok: true };
-                },
-                async exportGroupFolderFallback() {
-                    metrics.groupFolderFallbackCalls += 1;
-                    return { ok: true, tabs: 1, cards: 1, bookmarks: 1 };
-                },
-                async requireLayerDestinationPath() {
-                    throw new Error('JSON-only routes should not request server destination paths');
-                },
-                persistLayerDestinationPath() {
-                    throw new Error('JSON-only routes should not persist server destination paths');
-                }
-            }
+        modularSync: {
+            async backupLayer() { metrics.backupLayerCalls += 1; return { ok: true }; }
+        },
+        eveDataTransfer: {
+            sharedReady: true,
+            exportUtilsReady: true,
+            exportFolderReady: true,
+            importReady: true,
+            importActionsReady: true,
+            buildFullBackupJsonName() { return 'full.json'; },
+            buildWorkspaceBackupJsonName() { return 'workspace.json'; },
+            buildGroupBackupJsonName() { return 'group.json'; },
+            buildCardBackupJsonName() { return 'card.json'; },
+            buildFolderBackupJsonName() { return 'folder.json'; },
+            buildBookmarkBackupJsonName() { return 'bookmark.json'; },
+            async exportFullBackupAsFolder() { metrics.folderFallbackCalls += 1; return { ok: true }; },
+            async exportWorkspaceFolderFallback() { metrics.folderFallbackCalls += 1; return { ok: true }; },
+            async exportCardFolderFallback() { metrics.folderFallbackCalls += 1; return { ok: true }; },
+            async exportFolderFolderFallback() { metrics.folderFallbackCalls += 1; return { ok: true }; },
+            async exportGroupFolderFallback() { metrics.groupFolderFallbackCalls += 1; return { ok: true, tabs: 1, cards: 1, bookmarks: 1 }; },
+            async requireLayerDestinationPath() { throw new Error('JSON-only routes should not request server destination paths'); },
+            persistLayerDestinationPath() { throw new Error('JSON-only routes should not persist server destination paths'); }
         }
-    };
-
-    context.window.window = context.window;
-    context.window.document = context.document;
-    context.globalThis = context;
-    context.self = context.window;
-    return { context: vm.createContext(context), metrics };
+    });
+    return { context, metrics };
 }
 
 async function main() {

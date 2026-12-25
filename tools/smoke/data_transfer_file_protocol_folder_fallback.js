@@ -1,13 +1,6 @@
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
 const assert = require('node:assert/strict');
-
-const repoRoot = path.resolve(__dirname, '..', '..');
-
-function readModule(relativePath) {
-    return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
-}
+const { readRepoModule: readModule, createDataTransferVmContext } = require('./helpers/data-transfer-vm-fixture.cjs');
 
 function createContext() {
     const metrics = {
@@ -24,209 +17,108 @@ function createContext() {
         toasts: []
     };
 
-    const elements = {
-        tabBackupSelect: { value: 'main' },
-        cardBackupWorkspaceSelect: { value: 'main' },
-        cardBackupCategorySelect: { value: 'Alpha' },
-        bookmarkBackupWorkspaceSelect: { value: 'main' },
-        bookmarkBackupCategorySelect: { value: 'Alpha' },
-        bookmarkBackupLocationSelect: { value: 'root' },
-        bookmarkBackupLinkSelect: { value: 'bookmark-1' },
-        folderBackupWorkspaceSelect: { value: 'main' },
-        folderBackupCategorySelect: { value: 'Alpha' },
-        folderBackupFolderSelect: { value: 'folder-1' },
-        modularLayerPathInput: { value: '' }
-    };
-
-    const context = {
-        console,
-        Date,
-        JSON,
-        Math,
-        Object,
-        Array,
-        String,
-        Number,
-        Boolean,
-        RegExp,
-        Promise,
-        Blob,
-        setTimeout,
-        clearTimeout,
-        URL: {
+    const context = createDataTransferVmContext({
+        toasts: metrics.toasts,
+        urlApi: {
             createObjectURL() {
                 throw new Error('JSON fallback should not run in file protocol folder fallback smoke');
             }
         },
-        showToast(message, type) {
-            metrics.toasts.push([String(message || ''), String(type || '')]);
+        createElement() {
+            return {
+                click() {
+                    throw new Error('JSON fallback should not run in file protocol folder fallback smoke');
+                }
+            };
         },
-        saveConfig() {
-            throw new Error('saveConfig should not run in file protocol folder fallback smoke');
-        },
-        document: {
-            getElementById(id) {
-                return elements[id] || null;
-            },
-            createElement() {
-                return {
-                    click() {
-                        throw new Error('JSON fallback should not run in file protocol folder fallback smoke');
-                    }
-                };
+        extraGlobals: {
+            saveConfig() {
+                throw new Error('saveConfig should not run in file protocol folder fallback smoke');
             }
         },
-        window: {
-            location: {
-                protocol: 'file:',
-                hostname: ''
+        extraWindow: {
+            showDirectoryPicker: async () => ({ name: 'backup-root' })
+        },
+        store: {
+            captureState() {
+                return {
+                    bookmarks: {
+                        links: [{
+                            id: 'bookmark-1',
+                            workspace: 'main',
+                            category: 'Alpha',
+                            title: 'Bookmark One',
+                            url: 'https://example.com'
+                        }],
+                        config: {
+                            activeWorkspace: 'main',
+                            workspaces: [{ id: 'main', name: 'Main', icon: 'folder' }]
+                        }
+                    },
+                    library: { categories: {}, connections: [] },
+                    knowledge: { scopedStorage: {} }
+                };
             },
-            showDirectoryPicker: async () => ({ name: 'backup-root' }),
-            eveState: {
-                config: {
-                    activeWorkspace: 'main',
-                    workspaces: [{ id: 'main', name: 'Main', icon: 'folder' }]
-                },
-                links: [
-                    {
-                        id: 'bookmark-1',
-                        workspace: 'main',
-                        category: 'Alpha',
-                        title: 'Bookmark One',
-                        url: 'https://example.com',
-                        folderId: ''
-                    }
-                ],
-                bookmarkFolders: {
-                    'main::Alpha': [
-                        { id: 'folder-1', name: 'Folder One', parentId: '' }
-                    ]
-                }
+            captureWorkspace(workspaceId) {
+                return { metadata: { type: 'workspace', workspaceId }, bookmarks: { links: [{ id: 'bookmark-1' }] } };
             },
-            EveLibrary: {
-                State: {
-                    getBookmarkFolderNodes(categoryName, workspaceId) {
-                        if (String(workspaceId) !== 'main' || String(categoryName) !== 'Alpha') return [];
-                        return [{ id: 'folder-1', name: 'Folder One', parentId: '' }];
-                    }
-                }
+            captureCard(workspaceId, categoryName) {
+                return { metadata: { type: 'card', workspaceId, categoryName }, bookmarks: { links: [{ id: 'bookmark-1' }] } };
             },
-            EveDataStore: {
-                Store: {
-                    captureState() {
-                        return {
-                            bookmarks: {
-                                links: [
-                                    {
-                                        id: 'bookmark-1',
-                                        workspace: 'main',
-                                        category: 'Alpha',
-                                        title: 'Bookmark One',
-                                        url: 'https://example.com'
-                                    }
-                                ],
-                                config: {
-                                    activeWorkspace: 'main',
-                                    workspaces: [{ id: 'main', name: 'Main', icon: 'folder' }]
-                                }
-                            },
-                            library: { categories: {}, connections: [] },
-                            knowledge: { scopedStorage: {} }
-                        };
-                    },
-                    captureWorkspace(workspaceId) {
-                        return {
-                            metadata: { type: 'workspace', workspaceId },
-                            bookmarks: { links: [{ id: 'bookmark-1' }] }
-                        };
-                    },
-                    captureCard(workspaceId, categoryName) {
-                        return {
-                            metadata: { type: 'card', workspaceId, categoryName },
-                            bookmarks: { links: [{ id: 'bookmark-1' }] }
-                        };
-                    },
-                    captureFolder(workspaceId, categoryName, folderId) {
-                        return {
-                            metadata: { type: 'folder', workspaceId, categoryName, folderId },
-                            bookmarks: { links: [{ id: 'bookmark-1', folderId }] }
-                        };
-                    }
-                },
-                ModularSync: {
-                    async syncNow() {
-                        metrics.syncCalls += 1;
-                        return { ok: true };
-                    },
-                    async backupLayer() {
-                        metrics.backupCalls += 1;
-                        return { ok: true };
-                    },
-                    async pickFolderPath() {
-                        metrics.pickFolderCalls += 1;
-                        return { ok: true, path: 'C:/Backups' };
-                    }
-                }
+            captureFolder(workspaceId, categoryName, folderId) {
+                return { metadata: { type: 'folder', workspaceId, categoryName, folderId }, bookmarks: { links: [{ id: 'bookmark-1', folderId }] } };
+            }
+        },
+        modularSync: {
+            async syncNow() { metrics.syncCalls += 1; return { ok: true }; },
+            async backupLayer() { metrics.backupCalls += 1; return { ok: true }; },
+            async pickFolderPath() { metrics.pickFolderCalls += 1; return { ok: true, path: 'C:/Backups' }; }
+        },
+        eveDataTransfer: {
+            exportUtilsReady: true,
+            exportFolderReady: true,
+            importReady: true,
+            importActionsReady: true,
+            async exportFullBackupAsFolder(...args) {
+                metrics.fallbackArgs.full = JSON.parse(JSON.stringify(args));
+                metrics.fullFallbackCalls += 1;
+                return { ok: true, tabsCount: 1, cardsCount: 1, bookmarksCount: 1 };
             },
-            EveDataTransfer: {
-                exportUtilsReady: true,
-                exportFolderReady: true,
-                importReady: true,
-                importActionsReady: true,
-                async exportFullBackupAsFolder(...args) {
-                    metrics.fallbackArgs.full = JSON.parse(JSON.stringify(args));
-                    metrics.fullFallbackCalls += 1;
-                    return { ok: true, tabsCount: 1, cardsCount: 1, bookmarksCount: 1 };
-                },
-                async exportWorkspaceFolderFallback(...args) {
-                    metrics.fallbackArgs.workspace = JSON.parse(JSON.stringify(args));
-                    metrics.workspaceFallbackCalls += 1;
-                    return { ok: true, cards: 1, bookmarks: 1 };
-                },
-                async exportCardFolderFallback(...args) {
-                    metrics.fallbackArgs.card = JSON.parse(JSON.stringify(args));
-                    metrics.cardFallbackCalls += 1;
-                    return { ok: true, bookmarks: 1 };
-                },
-                async exportFolderFolderFallback(...args) {
-                    metrics.fallbackArgs.folder = JSON.parse(JSON.stringify(args));
-                    metrics.folderFallbackCalls += 1;
-                    return { ok: true, bookmarks: 1 };
-                },
-                buildWorkspacePayload() {
-                    throw new Error('Workspace payload fallback should not run in file protocol folder fallback smoke');
-                },
-                buildCardPayload() {
-                    throw new Error('Card payload fallback should not run in file protocol folder fallback smoke');
-                },
-                buildWorkspaceBackupJsonName() {
-                    return 'workspace.json';
-                },
-                buildCardBackupJsonName() {
-                    return 'card.json';
-                },
-                buildFolderBackupJsonName() {
-                    return 'folder.json';
-                },
-                buildBookmarkBackupJsonName() {
-                    return 'bookmark.json';
-                },
-                async requireLayerDestinationPath() {
-                    metrics.requirePathCalls += 1;
-                    throw new Error('Server destination path should not be requested in file protocol folder fallback smoke');
-                },
-                persistLayerDestinationPath(nextPath) {
-                    metrics.persistedPaths.push(String(nextPath || ''));
-                }
+            async exportWorkspaceFolderFallback(...args) {
+                metrics.fallbackArgs.workspace = JSON.parse(JSON.stringify(args));
+                metrics.workspaceFallbackCalls += 1;
+                return { ok: true, cards: 1, bookmarks: 1 };
+            },
+            async exportCardFolderFallback(...args) {
+                metrics.fallbackArgs.card = JSON.parse(JSON.stringify(args));
+                metrics.cardFallbackCalls += 1;
+                return { ok: true, bookmarks: 1 };
+            },
+            async exportFolderFolderFallback(...args) {
+                metrics.fallbackArgs.folder = JSON.parse(JSON.stringify(args));
+                metrics.folderFallbackCalls += 1;
+                return { ok: true, bookmarks: 1 };
+            },
+            buildWorkspacePayload() {
+                throw new Error('Workspace payload fallback should not run in file protocol folder fallback smoke');
+            },
+            buildCardPayload() {
+                throw new Error('Card payload fallback should not run in file protocol folder fallback smoke');
+            },
+            buildWorkspaceBackupJsonName() { return 'workspace.json'; },
+            buildCardBackupJsonName() { return 'card.json'; },
+            buildFolderBackupJsonName() { return 'folder.json'; },
+            buildBookmarkBackupJsonName() { return 'bookmark.json'; },
+            async requireLayerDestinationPath() {
+                metrics.requirePathCalls += 1;
+                throw new Error('Server destination path should not be requested in file protocol folder fallback smoke');
+            },
+            persistLayerDestinationPath(nextPath) {
+                metrics.persistedPaths.push(String(nextPath || ''));
             }
         }
-    };
-
-    context.window.window = context.window;
-    context.window.document = context.document;
-    context.globalThis = context;
-    context.self = context.window;
-    return { context: vm.createContext(context), metrics };
+    });
+    return { context, metrics };
 }
 
 async function main() {

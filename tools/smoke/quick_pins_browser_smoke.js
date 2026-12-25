@@ -1,15 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const LOG_FILE = path.join(os.tmpdir(), 'eve-quick-pins-browser-smoke.log');
-
-function logStep(message) {
-    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\n`);
-}
+const { runModularBrowserSmoke } = require('./helpers/modular-browser-smoke.cjs');
 
 function buildSeedPayload() {
     const fillerLinks = Array.from({ length: 40 }, (_, index) => ({
@@ -192,71 +181,24 @@ async function runQuickPinsSmoke(page) {
 }
 
 async function main() {
-    const port = await getFreePort();
-    fs.writeFileSync(LOG_FILE, '');
-    const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-quick-pins-store-'));
-    let browser = null;
-    const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
+    await runModularBrowserSmoke({
+        logName: 'eve-quick-pins-browser-smoke.log',
+        storePrefix: 'eve-quick-pins-store-',
+        seed: buildSeedPayload(),
+        run: async ({ page }) => {
+            await page.waitForFunction(() => (
+                !!window.EveQuickPins &&
+                !!window.togglePin &&
+                !!window.showLinkContextMenu &&
+                !!window.setFocus &&
+                !!document.querySelector('.category-card')
+            ), undefined, { timeout: 180000 });
+            await page.waitForTimeout(1500);
 
-    let serverStdout = '';
-    let serverStderr = '';
-    server.stdout.on('data', (chunk) => { serverStdout += String(chunk); });
-    server.stderr.on('data', (chunk) => { serverStderr += String(chunk); });
-
-    try {
-        logStep('waitForStatus:start');
-        await waitForStatus(`http://localhost:${port}/api/status`);
-        logStep('waitForStatus:done');
-
-        browser = await chromium.launch({ headless: true });
-        const page = await browser.newPage();
-        const seed = buildSeedPayload();
-
-        await page.addInitScript((payload) => {
-            localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-            localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-            localStorage.setItem('eveV22QuickPins', JSON.stringify(payload.quickPins));
-        }, seed);
-
-        await page.goto(`http://localhost:${port}/EveOS.html`, {
-            waitUntil: 'domcontentloaded',
-            timeout: 120000
-        });
-        await page.waitForFunction(() => (
-            !!window.EveQuickPins &&
-            !!window.togglePin &&
-            !!window.showLinkContextMenu &&
-            !!window.setFocus &&
-            !!document.querySelector('.category-card')
-        ), undefined, { timeout: 180000 });
-        await page.waitForTimeout(1500);
-
-        const result = await runQuickPinsSmoke(page);
-        console.log(`QUICK_PINS_BROWSER_SMOKE_OK ${JSON.stringify(result)}`);
-    } catch (error) {
-        console.error(error && error.stack ? error.stack : String(error));
-        console.error('--- SERVER STDOUT ---');
-        console.error(serverStdout);
-        console.error('--- SERVER STDERR ---');
-        console.error(serverStderr);
-        process.exitCode = 1;
-    } finally {
-        if (browser) {
-            try {
-                await browser.close();
-            } catch (error) {
-                logStep(`browserClose:error:${error && error.stack ? error.stack : String(error)}`);
-            }
+            const result = await runQuickPinsSmoke(page);
+            console.log(`QUICK_PINS_BROWSER_SMOKE_OK ${JSON.stringify(result)}`);
         }
-        server.kill('SIGTERM');
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (!server.killed) server.kill('SIGKILL');
-        fs.rmSync(modularRoot, { recursive: true, force: true });
-    }
+    });
 }
 
 main();

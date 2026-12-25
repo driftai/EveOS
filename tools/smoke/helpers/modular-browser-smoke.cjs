@@ -48,9 +48,18 @@ async function runModularBrowserSmoke({
             }
             localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
             localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-            localStorage.setItem('eveLibraryData', JSON.stringify(payload.libraries));
-            localStorage.setItem('eveLibraryConnections', JSON.stringify(payload.connections));
+            if (payload.bookmarkFolders !== undefined) {
+                localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
+            }
+            if (payload.libraries !== undefined) {
+                localStorage.setItem('eveLibraryData', JSON.stringify(payload.libraries));
+            }
+            if (payload.connections !== undefined) {
+                localStorage.setItem('eveLibraryConnections', JSON.stringify(payload.connections));
+            }
+            if (payload.quickPins !== undefined) {
+                localStorage.setItem('eveV22QuickPins', JSON.stringify(payload.quickPins));
+            }
         }, { payload: seed, guardKey: sessionGuardKey });
 
         if (typeof extraInit === 'function') {

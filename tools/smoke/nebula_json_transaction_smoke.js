@@ -1,4 +1,4 @@
-const { createHelpers, loadNebulaJsonModules } = require('./helpers/nebula-json-fixture.cjs');
+const { createNebulaContext, loadNebulaJsonModules } = require('./helpers/nebula-json-fixture.cjs');
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -36,66 +36,26 @@ function createContext() {
             nodes: [{ id: 'f_123', name: 'Folder One', parentId: '' }]
         }
     };
-    const windowObject = {
-        EveOS: { SearchAdvanced: {} },
-        eveState: { config, links, bookmarkFolders },
+    const ctx = createNebulaContext({
         config,
         links,
         bookmarkFolders,
-        saveDataCalls: [],
-        saveConfigCalls: [],
-        getLiveLinks() {
-            return links;
-        },
-        setLiveLinks(nextLinks) {
-            links.splice(0, links.length, ...nextLinks);
-            windowObject.links = links;
-            windowObject.eveState.links = links;
-            return links;
-        },
-        EveWorkspaceHelpers: createHelpers(),
-        EveCategoryOrder: {
-            getOrder(workspaceId) {
-                return (config.categoryOrderByWorkspace[workspaceId] || []).slice();
-            },
-            renameCategory(workspaceId, oldName, newName) {
-                config.categoryOrderByWorkspace[workspaceId] = (config.categoryOrderByWorkspace[workspaceId] || [])
-                    .map((name) => name === oldName ? newName : name);
+        extraWindow: {
+            EveOS: { SearchAdvanced: {} },
+            getLiveLinks() { return links; },
+            setLiveLinks(nextLinks) {
+                links.splice(0, links.length, ...nextLinks);
+                ctx.window.links = links;
+                ctx.window.eveState.links = links;
+                return links;
             }
         },
-        EveBookmarkFolders: {
-            getScopedNodes(workspaceId, categoryName) {
-                return bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [];
-            },
-            getFolderById(workspaceId, categoryName, folderId) {
-                return (bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [])
-                    .find((folder) => String(folder.id) === String(folderId)) || null;
-            },
-            buildFolderPathLabel(workspaceId, categoryName, folderId) {
-                return (bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [])
-                    .find((folder) => String(folder.id) === String(folderId))?.name || '';
-            }
+        extraGlobal: {
+            renderDashboard() {},
+            renderSidebar() {}
         }
-    };
-    windowObject.window = windowObject;
-    return {
-        window: windowObject,
-        console,
-        Date,
-        Math,
-        encodeURIComponent,
-        decodeURIComponent,
-        saveData(options) {
-            windowObject.saveDataCalls.push(options);
-            return true;
-        },
-        saveConfig(options) {
-            windowObject.saveConfigCalls.push(options);
-            return true;
-        },
-        renderDashboard() {},
-        renderSidebar() {}
-    };
+    });
+    return ctx;
 }
 
 function main() {

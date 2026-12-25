@@ -51,4 +51,58 @@ function loadNebulaJsonModules(context) {
     LINK_MODULE_PATHS.concat(PATCH_MODULE_PATHS).forEach((modulePath) => loadModule(context, modulePath));
 }
 
-module.exports = { createHelpers, loadNebulaJsonModules };
+function createNebulaContext({ config, links, bookmarkFolders, extraWindow = {}, extraGlobal = {} }) {
+    const windowObject = {
+        EveOS: {},
+        eveState: { config, links, bookmarkFolders },
+        config,
+        links,
+        bookmarkFolders,
+        saveDataCalls: [],
+        saveConfigCalls: [],
+        EveWorkspaceHelpers: createHelpers(),
+        EveCategoryOrder: {
+            getOrder(workspaceId) {
+                return (config.categoryOrderByWorkspace[workspaceId] || []).slice();
+            },
+            renameCategory(workspaceId, oldName, newName) {
+                config.categoryOrderByWorkspace[workspaceId] = (config.categoryOrderByWorkspace[workspaceId] || [])
+                    .map((name) => name === oldName ? newName : name);
+            }
+        },
+        EveBookmarkFolders: {
+            getScopedNodes(workspaceId, categoryName) {
+                return bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [];
+            },
+            getFolderById(workspaceId, categoryName, folderId) {
+                return (bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [])
+                    .find((folder) => String(folder.id) === String(folderId)) || null;
+            },
+            buildFolderPathLabel(workspaceId, categoryName, folderId) {
+                return (bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [])
+                    .find((folder) => String(folder.id) === String(folderId))?.name || '';
+            }
+        },
+        ...extraWindow
+    };
+    windowObject.window = windowObject;
+    return {
+        window: windowObject,
+        console,
+        Date,
+        Math,
+        encodeURIComponent,
+        decodeURIComponent,
+        saveData(options) {
+            windowObject.saveDataCalls.push(options);
+            return true;
+        },
+        saveConfig(options) {
+            windowObject.saveConfigCalls.push(options);
+            return true;
+        },
+        ...extraGlobal
+    };
+}
+
+module.exports = { createHelpers, createNebulaContext, loadNebulaJsonModules };

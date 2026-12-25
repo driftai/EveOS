@@ -1,4 +1,4 @@
-const { createHelpers, loadNebulaJsonModules } = require('./helpers/nebula-json-fixture.cjs');
+const { createNebulaContext, loadNebulaJsonModules } = require('./helpers/nebula-json-fixture.cjs');
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -44,55 +44,7 @@ function createContext() {
             ]
         }
     };
-    const windowObject = {
-        EveOS: {},
-        eveState: { config, links, bookmarkFolders },
-        config,
-        links,
-        bookmarkFolders,
-        saveDataCalls: [],
-        saveConfigCalls: [],
-        EveWorkspaceHelpers: createHelpers(),
-        EveCategoryOrder: {
-            getOrder(workspaceId) {
-                return config.categoryOrderByWorkspace[workspaceId] || [];
-            },
-            renameCategory(workspaceId, oldName, newName) {
-                config.categoryOrderByWorkspace[workspaceId] = (config.categoryOrderByWorkspace[workspaceId] || [])
-                    .map((name) => name === oldName ? newName : name);
-            }
-        },
-        EveBookmarkFolders: {
-            getScopedNodes(workspaceId, categoryName) {
-                return bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [];
-            },
-            getFolderById(workspaceId, categoryName, folderId) {
-                return (bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [])
-                    .find((folder) => String(folder.id) === String(folderId)) || null;
-            },
-            buildFolderPathLabel(workspaceId, categoryName, folderId) {
-                return (bookmarkFolders[`${workspaceId}::${categoryName}`]?.nodes || [])
-                    .find((folder) => String(folder.id) === String(folderId))?.name || '';
-            }
-        }
-    };
-    windowObject.window = windowObject;
-    return {
-        window: windowObject,
-        console,
-        Date,
-        Math,
-        encodeURIComponent,
-        decodeURIComponent,
-        saveData(options) {
-            windowObject.saveDataCalls.push(options);
-            return true;
-        },
-        saveConfig(options) {
-            windowObject.saveConfigCalls.push(options);
-            return true;
-        }
-    };
+    return createNebulaContext({ config, links, bookmarkFolders });
 }
 
 function main() {
