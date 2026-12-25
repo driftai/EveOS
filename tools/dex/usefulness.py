@@ -112,7 +112,7 @@ def command_of(probe, env):
         argv[0] = 'npm.cmd'
     return argv, env
 
-STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm run silent node unittest app web'.split())
+STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm run silent node unittest app web dex server helpers utils shared'.split())
 def relevance(path, probe):
     tok = lambda s: {t for t in re.split(r'[^a-z0-9]+', s.lower()) if len(t) >= 3 and t not in STOP}
     return len(tok(path) & tok(probe))
@@ -139,7 +139,7 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
         for path, row in entry['files'].items():
             routes = covering.setdefault((path, row['blob']), {})
             rel = relevance(path, probe)
-            candidate = (0 if nfiles <= 50 else 1 if rel else 2, -rel, nfiles, seconds, probe)
+            candidate = (0 if rel else (1 if nfiles <= 50 else 2), -rel, nfiles, seconds, probe)
             routes[probe] = min(routes.get(probe, candidate), candidate)
     rows = []
     paths = sorted(path for path in observed if not is_test(path))
