@@ -53,6 +53,28 @@ class BridgeServer(unittest.TestCase):
             finally:
                 httpd.shutdown()
 
+    def test_consolidated_bridges_serve_status_and_json_404_via_shared_handler(self):
+        import json, urllib.error
+        from server_modules import bridge_http
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for name in ('camofox', 'lightpanda', 'wikimedia'):
+            with self.subTest(bridge=name):
+                module = load(name)
+                self.assertTrue(issubclass(module.BridgeHandler, bridge_http.BridgeHandlerBase))
+                with module.ReusableThreadingTCPServer(('127.0.0.1', 0), module.BridgeHandler) as httpd:
+                    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                    try:
+                        base = f'http://127.0.0.1:{httpd.server_address[1]}'
+                        with opener.open(base + '/api/status', timeout=10) as res:
+                            payload = json.loads(res.read().decode('utf-8'))
+                            self.assertEqual((res.status, payload['status'], payload['service']), (200, 'ok', f'{name}-bridge'))
+                        with self.assertRaises(urllib.error.HTTPError) as err:
+                            opener.open(base + '/api/does-not-exist', timeout=10)
+                        self.assertEqual(err.exception.code, 404)
+                        self.assertIn('error', json.loads(err.exception.read().decode('utf-8')))
+                    finally:
+                        httpd.shutdown()
+
 
 if __name__ == '__main__':
     unittest.main()

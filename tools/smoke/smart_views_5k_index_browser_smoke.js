@@ -1,44 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const http = require('http');
-const net = require('net');
-const { spawn } = require('child_process');
-const { chromium } = require('playwright');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-async function getFreePort() {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close((error) => error ? reject(error) : resolve(port));
-    });
-  });
-}
-
-async function waitForStatus(url, timeoutMs = 30000) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const ok = await new Promise((resolve) => {
-      const req = http.get(url, (res) => {
-        res.resume();
-        resolve(res.statusCode === 200);
-      });
-      req.on('error', () => resolve(false));
-      req.setTimeout(1000, () => {
-        req.destroy();
-        resolve(false);
-      });
-    });
-    if (ok) return;
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  }
-  throw new Error(`Timed out waiting for ${url}`);
-}
+const { withNexusHostedSeed } = require('./helpers/nexus-hosted-seed.cjs');
 
 function buildSeedPayload() {
   const now = Date.now();
@@ -90,29 +50,7 @@ function buildSeedPayload() {
 }
 
 async function main() {
-  const port = await getFreePort();
-  const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-smart-views-5k-'));
-  const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
-    cwd: REPO_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-  let browser = null;
-  let serverStdout = '';
-  let serverStderr = '';
-  server.stdout.on('data', (chunk) => { serverStdout += String(chunk); });
-  server.stderr.on('data', (chunk) => { serverStderr += String(chunk); });
-
-  try {
-    await waitForStatus(`http://localhost:${port}/api/status`);
-    browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
-    const seed = buildSeedPayload();
-    await page.addInitScript((payload) => {
-      localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-      localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-    }, seed);
-    await page.goto(`http://localhost:${port}/EveOS.html`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+  await withNexusHostedSeed('eve-smart-views-5k-', buildSeedPayload, async (page) => {
     await page.waitForFunction(() => (
       !!window.EveSmartViewRegistry
       && !!window.EveBookmarkFolders
@@ -169,22 +107,7 @@ async function main() {
     if (result.elapsedMs > 2500) throw new Error(`Smart View indexed evaluation too slow: ${JSON.stringify(result)}`);
 
     console.log(`SMART_VIEWS_5K_INDEX_BROWSER_SMOKE_OK ${JSON.stringify(result)}`);
-  } catch (error) {
-    console.error(error && error.stack ? error.stack : String(error));
-    console.error('--- SERVER STDOUT ---');
-    console.error(serverStdout);
-    console.error('--- SERVER STDERR ---');
-    console.error(serverStderr);
-    process.exitCode = 1;
-  } finally {
-    if (browser) {
-      try { await browser.close(); } catch (error) {}
-    }
-    server.kill('SIGTERM');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    if (!server.killed) server.kill('SIGKILL');
-    fs.rmSync(modularRoot, { recursive: true, force: true });
-  }
+  });
 }
 
 main();

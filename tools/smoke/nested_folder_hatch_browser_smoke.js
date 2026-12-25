@@ -1,10 +1,5 @@
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
+const { withNexusHostedSeed } = require('./helpers/nexus-hosted-seed.cjs');
 
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CHILD_COVER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQmQAAAAASUVORK5CYII=';
 
 function assert(condition, message) {
@@ -98,30 +93,7 @@ async function clickTile(page, cardSelector, title) {
 }
 
 async function main() {
-  const port = await getFreePort();
-  const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-hatch-store-'));
-  const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
-    cwd: REPO_ROOT,
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-  let browser = null;
-  let serverStdout = '';
-  let serverStderr = '';
-  server.stdout.on('data', (chunk) => { serverStdout += String(chunk); });
-  server.stderr.on('data', (chunk) => { serverStderr += String(chunk); });
-
-  try {
-    await waitForStatus(`http://localhost:${port}/api/status`);
-    browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
-    const seed = buildSeedPayload();
-    await page.addInitScript((payload) => {
-      localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-      localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-    }, seed);
-
-    await page.goto(`http://localhost:${port}/EveOS.html`, { waitUntil: 'domcontentloaded', timeout: 120000 });
+  await withNexusHostedSeed('eve-hatch-store-', buildSeedPayload, async (page) => {
     const cardSelector = '.category-card[data-card-category="Nested"][data-card-workspace="main"]';
     await page.waitForFunction((selector) => (
       !!window.EveFolderViewV2
@@ -241,22 +213,7 @@ async function main() {
     assert(configState['main::nested::folder-child'] === false, `Child hatch state was not retained in config: ${JSON.stringify(configState)}`);
 
     console.log(`NESTED_FOLDER_HATCH_BROWSER_SMOKE_OK ${JSON.stringify({ parentInitial, parentExpanded, parentAfterCardUpdate, childInitial, childExpanded, childAfterFolderUpdate })}`);
-  } catch (error) {
-    console.error(error && error.stack ? error.stack : String(error));
-    console.error('--- SERVER STDOUT ---');
-    console.error(serverStdout);
-    console.error('--- SERVER STDERR ---');
-    console.error(serverStderr);
-    process.exitCode = 1;
-  } finally {
-    if (browser) {
-      try { await browser.close(); } catch (error) {}
-    }
-    server.kill('SIGTERM');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    if (!server.killed) server.kill('SIGKILL');
-    fs.rmSync(modularRoot, { recursive: true, force: true });
-  }
+  });
 }
 
 main();
