@@ -331,6 +331,9 @@ class Usefulness(unittest.TestCase):
             self.assertEqual(rows[0]['checks'], ['npm run --silent smoke:constellation-map'])
             self.assertEqual(rows[0]['criticality'], 'STANDARD')
             self.assertEqual(meas.call_args.kwargs.get('full_paths'), [target])
+            self.assertEqual(
+                usefulness.runner('python -B -m unittest test_mod :: test_mod.Case.test_ok', {'tools/dex/test_mod.py': {}}),
+                'unittest tools/dex test_mod.Case.test_ok')
 
 
 if __name__ == '__main__':
