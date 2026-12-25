@@ -282,6 +282,32 @@ class Usefulness(unittest.TestCase):
             self.assertEqual((Path(tmp) / 'scratch.log').read_text(encoding='utf-8'), 'kept\n')
             self.assertEqual(usefulness.restore(tmp), [])
 
+    def test_auto_worktree_creates_clean_checkout_and_removes_it_after_probes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            root.mkdir()
+            def git(*a):
+                return subprocess.check_output(['git', '-C', str(root), *a], stderr=subprocess.PIPE).decode().strip()
+            git('init', '-q')
+            (root / 'a.py').write_text('x = 1\n', encoding='utf-8')
+            git('add', 'a.py')
+            git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-qm', 'base')
+            created = []
+            orig_open = usefulness.open_auto_worktree
+            def track(r):
+                wt = orig_open(r)
+                created.append(Path(wt))
+                return wt
+            args = argparse.Namespace(repo=str(root), worktree='', auto_worktree=True, out='', per_area=1, budget=30,
+                                      timeout=10, max_seconds=30, seed=1, flow_parser='', report_only=False,
+                                      timings='', max_checks=2, group=1)
+            with patch.object(usefulness, 'open_auto_worktree', side_effect=track), \
+                    patch.object(usefulness, 'candidates', return_value=[]), \
+                    patch('js_measurement.verified_flow_parser', return_value=None):
+                usefulness.cli(args)
+            self.assertEqual(len(created), 1)
+            self.assertFalse(created[0].exists())
+
 
 if __name__ == '__main__':
     unittest.main()

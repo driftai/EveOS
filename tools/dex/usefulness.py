@@ -7,7 +7,7 @@ passing checks whose footprints include that file. KILLED = some check failed; S
 still passed (observed but unverified, or an equivalent mutant: deleting it changed nothing). Rates are
 reported per area with Wilson 95% intervals. Evidence, not a verdict: a survivor is a lead to read.
 """
-import argparse, hashlib, json, math, os, platform, random, subprocess, sys, time
+import argparse, hashlib, json, math, os, platform, random, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from repin import blob_id, revision_bytes
 
@@ -217,76 +217,93 @@ def restore(worktree):
     return names
 
 
+def open_auto_worktree(root):
+    wt = Path(tempfile.mkdtemp(prefix='dex-useful-wt-'))
+    subprocess.run(['git', '-C', root, 'worktree', 'add', '--detach', '--quiet', str(wt), 'HEAD'], check=True)
+    nm = Path(root) / 'node_modules'
+    if nm.is_dir():
+        (subprocess.run(['cmd', '/c', 'mklink', '/J', str(wt / 'node_modules'), str(nm)], capture_output=True)
+         if os.name == 'nt' else os.symlink(nm, wt / 'node_modules', target_is_directory=True))
+    return str(wt)
+
+def close_auto_worktree(root, wt):
+    nm = Path(wt) / 'node_modules'
+    if nm.exists() or nm.is_symlink():
+        (subprocess.run(['cmd', '/c', 'rmdir', str(nm)], capture_output=True) if os.name == 'nt' else nm.unlink())
+    subprocess.run(['git', '-C', root, 'worktree', 'remove', '--force', str(wt)], capture_output=True)
+    shutil.rmtree(wt, ignore_errors=True)
+
 def cli(args):
     root = os.path.realpath(args.repo)
     sys.path.insert(0, str(HERE))
     if args.report_only:
         return report(args.out)
-    if not args.worktree:
-        raise ValueError('A clean separate --worktree is required for probes')
+    auto_wt = open_auto_worktree(root) if getattr(args, 'auto_worktree', False) and not args.worktree else None
+    worktree = auto_wt or args.worktree
+    if not worktree:
+        raise ValueError('A clean separate --worktree (or --auto-worktree) is required for probes')
+    try:
+        return _run_probes(args, root, worktree)
+    finally:
+        if auto_wt:
+            close_auto_worktree(root, auto_wt)
+
+
+def _run_probes(args, root, worktree):
     from js_measurement import verified_flow_parser
-    parser = verified_flow_parser(args.flow_parser or os.environ.get('DEX_TEST_PARSER', ''))
-    origin = probe_context(root, args.worktree)
-    out = Path(args.out)
+    configured = (args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
+        ['git', '-C', root, 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
+        capture_output=True, text=True).stdout.strip())
+    parser, origin = verified_flow_parser(configured), probe_context(root, worktree)
+    out = Path(args.out) if args.out else Path(root) / 'data/runtime/dex-useful' / f"probes-{origin['commit'][:8]}.jsonl"
     prior = [json.loads(line) for line in out.read_text(encoding='utf-8').splitlines()] if out.exists() else []
     if prior and (not origin['sourceWitness'] or any(r.get('origin') != origin for r in prior)):
         raise ValueError('Existing probe results have different or unknown provenance; use a new output file')
-    done = {(r['path'], r['ordinal'], r.get('blob')) for r in prior}
-    timings = {}
-    if args.timings:  # script<TAB>exit<TAB>seconds, from an earlier per-check run
+    done, timings = {(r['path'], r['ordinal'], r.get('blob')) for r in prior}, {}
+    if args.timings:
         for line in Path(args.timings).read_text().splitlines():
             name, _, seconds = line.split('\t')[:3]
             timings[name] = float(seconds)
     pool = candidates(root, parser, args.budget, timings, args.max_checks)
     random.Random(args.seed).shuffle(pool)
     by_area = {}
-    for row in pool:  # Stratified: the same number of statements from every area, taken in turns.
+    for row in pool:
         by_area.setdefault(row['area'], []).append(row)
     sample = [rows[i] for i in range(args.per_area) for rows in by_area.values() if i < len(rows)]
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
     out.parent.mkdir(parents=True, exist_ok=True)
-    # Previous baseline booleans have no independent ignored-input witness. Establish current
-    # unmutated controls once per invocation, shared by all probes using the same check.
-    baseline, pins = {}, {}
-    started = time.time()
-    ready = {}  # Probes that share the same passing checks, so one run can answer many of them.
+    baseline, pins, started, ready = {}, {}, time.time(), {}
     for row in sample:
         if (row['path'], row['unit']['ordinal'], row['oid']) in done:
             continue
-        target = Path(args.worktree) / row['path']
-        source = probe_source(args.worktree, row['path'], row['oid'])
+        target, source = Path(worktree) / row['path'], probe_source(worktree, row['path'], row['oid'])
         if source is None:
-            continue  # The worktree must hold exactly the observed blob.
+            continue
         raw, committed = source
-        probe = dict(row=row, target=target, original=raw, source=committed.decode('utf-8'),
-                     crlfCheckout=raw != committed)
+        probe = dict(row=row, target=target, original=raw, source=committed.decode('utf-8'), crlfCheckout=raw != committed)
         mutant = mutate(probe['source'], row['unit'])
         if mutant is None or not valid(row['path'], mutant):
             continue
         probe['mutant'] = probe_bytes(probe, mutant)
         for key in row['checks']:
             if key not in baseline:
-                baseline[key] = run_check(args.worktree, key, env, args.timeout) == 0
-                restore(args.worktree)
+                baseline[key] = run_check(worktree, key, env, args.timeout) == 0
+                restore(worktree)
         checks = tuple(k for k in row['checks'] if baseline[k])
         if checks:
             ready.setdefault(checks, []).append(probe)
         if time.time() - started > args.max_seconds:
             break
+    args = argparse.Namespace(**{**vars(args), 'worktree': worktree})
     ctx = dict(args=args, env=env, pins=pins, out=out, origin=origin)
     for checks, probes in ready.items():
         while probes and time.time() - started <= args.max_seconds:
             batch, seen = [], set()
-            for probe in list(probes):  # One statement per file per batch, so mutations never overlap.
+            for probe in list(probes):
                 if probe['row']['path'] not in seen and len(batch) < args.group:
-                    batch.append(probe)
-                    seen.add(probe['row']['path'])
-                    probes.remove(probe)
+                    batch.append(probe); seen.add(probe['row']['path']); probes.remove(probe)
             probe_group(ctx, list(checks), batch)
-    if out.exists():
-        report(out)
-    else:
-        print('DEX_USEFUL no eligible probes completed; no rate established')
+    report(out) if out.exists() else print('DEX_USEFUL no eligible probes completed; no rate established')
 
 
 def record(ctx, probe, checks, verdict, caught=None, pinned=()):
@@ -399,8 +416,9 @@ def report(out):
 def arguments(sub):
     p = sub.add_parser('useful', help='sampled statement-removal probes: observed vs verified')
     p.add_argument('--repo', default='.')
-    p.add_argument('--worktree', help='a clean separate Git worktree at the same commit (required for probes)')
-    p.add_argument('--out', required=True)
+    p.add_argument('--worktree', help='a clean separate Git worktree at the same commit')
+    p.add_argument('--auto-worktree', action='store_true', help='create and clean up a detached worktree automatically')
+    p.add_argument('--out', default='', help='JSONL output (default data/runtime/dex-useful/probes-<commit>.jsonl)')
     p.add_argument('--per-area', type=int, default=8)
     p.add_argument('--budget', type=float, default=90, help='max seconds of covering checks per statement')
     p.add_argument('--timeout', type=float, default=240)
