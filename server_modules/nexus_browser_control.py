@@ -6,8 +6,6 @@ import http.client
 import json
 import os
 import shutil
-import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -15,6 +13,14 @@ import time
 from pathlib import Path
 
 from . import eveos_console_prefs, eveos_ports
+from .eveos_listener_owners import (
+    listener_pids,
+    port_open,
+    process_command_line,
+    read_pid_file,
+    terminate_pid,
+    write_pid_file,
+)
 
 
 NEXUS_BROWSER_PORT = eveos_ports.service_port("NEXUS_BROWSER_PORT")
@@ -83,47 +89,19 @@ def _health() -> dict | None:
 
 
 def _port_open() -> bool:
-    try:
-        with socket.create_connection(("127.0.0.1", NEXUS_BROWSER_PORT), timeout=0.25):
-            return True
-    except OSError:
-        return False
+    return port_open(NEXUS_BROWSER_PORT)
 
 
 def _read_pid() -> int | None:
-    try:
-        pid = int(_pid_path().read_text(encoding="ascii").strip())
-        return pid if pid > 1 else None
-    except (OSError, ValueError):
-        return None
+    return read_pid_file(_pid_path())
 
 
 def _write_pid(pid: int) -> None:
-    path = _pid_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(str(pid), encoding="ascii")
-    temporary.replace(path)
+    write_pid_file(_pid_path(), pid)
 
 
 def _process_command_line(pid: int) -> str:
-    if pid <= 1:
-        return ""
-    try:
-        if os.name == "nt":
-            command = (
-                f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}' "
-                "-ErrorAction SilentlyContinue; if($p){$p.CommandLine}"
-            )
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                capture_output=True, text=True, check=False, timeout=4,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            return result.stdout.strip()
-        return (Path("/proc") / str(pid) / "cmdline").read_bytes().replace(b"\0", b" ").decode()
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return ""
+    return process_command_line(pid)
 
 def _process_parent_pid(pid: int) -> int | None:
     if pid <= 1:
@@ -173,22 +151,7 @@ def _managed_pid() -> int | None:
 
 
 def _listener_pids() -> list[int]:
-    if os.name == "nt":
-        result = subprocess.run(
-            ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        marker = f":{NEXUS_BROWSER_PORT}"
-        return sorted({
-            int(parts[-1]) for line in (result.stdout or "").splitlines()
-            if marker in line and "LISTENING" in line.upper()
-            if (parts := line.split()) and parts[-1].isdigit()
-        })
-    result = subprocess.run(
-        ["lsof", "-nP", f"-iTCP:{NEXUS_BROWSER_PORT}", "-sTCP:LISTEN", "-t"],
-        capture_output=True, text=True, check=False,
-    )
-    return sorted({int(value) for value in result.stdout.split() if value.isdigit()})
+    return listener_pids(NEXUS_BROWSER_PORT)
 
 
 def _owned_listener_pid(supervisor_pid: int | None) -> int | None:
@@ -326,15 +289,7 @@ def start_server() -> dict:
 
 
 def _terminate(pid: int) -> bool:
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, text=True,
-                check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        else:
-            os.kill(pid, signal.SIGTERM)
-    except OSError:
+    if not terminate_pid(pid, check_exit=False):
         return False
     deadline = time.monotonic() + 4.0
     while time.monotonic() < deadline:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import http.client
 import json
 import os
-import signal
 import socket
 import subprocess
 import threading
@@ -14,6 +13,7 @@ import webbrowser
 from pathlib import Path
 
 from . import eveos_console_prefs, eveos_ports, local_moe_runtime_bootstrap
+from .eveos_listener_owners import process_command_line, read_pid_file, terminate_pid, write_pid_file
 
 
 HARNESS_PORT = eveos_ports.service_port("LOCAL_MOE_HARNESS_PORT")
@@ -102,39 +102,15 @@ def _harness_health() -> dict | None:
 
 
 def _read_pid(path: Path) -> int | None:
-    try:
-        pid = int(path.read_text(encoding="ascii").strip())
-    except (OSError, ValueError):
-        return None
-    return pid if pid > 1 else None
+    return read_pid_file(path)
 
 
 def _write_pid(pid: int) -> None:
-    path = _pid_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(str(pid), encoding="ascii")
-    temporary.replace(path)
+    write_pid_file(_pid_path(), pid)
 
 
 def _process_command_line(pid: int) -> str:
-    if pid <= 1:
-        return ""
-    try:
-        if os.name == "nt":
-            command = (
-                f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}' "
-                "-ErrorAction SilentlyContinue; if($p){$p.CommandLine}"
-            )
-            result = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                capture_output=True, text=True, check=False, timeout=4,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            return result.stdout.strip()
-        return (Path("/proc") / str(pid) / "cmdline").read_bytes().replace(b"\0", b" ").decode()
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return ""
+    return process_command_line(pid)
 
 
 def _owned_pid(path: Path, markers: tuple[str, ...]) -> int | None:
@@ -319,40 +295,25 @@ def start_server(*, start_runtime: bool = True) -> dict:
 
 
 def _terminate_owned(pid: int) -> bool:
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, text=True,
-                check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            # taskkill can return nonzero when one child exits during tree teardown even
-            # though the verified root and Harness listener are both gone. Judge the
-            # final owned state instead of leaking a stale PID or a false UI failure.
-            deadline = time.monotonic() + 3.0
-            while time.monotonic() < deadline:
-                if not _process_command_line(pid) and _harness_health() is None:
-                    return True
-                time.sleep(0.1)
-            return False
-        os.kill(pid, signal.SIGTERM)
-        return True
-    except OSError:
+    if not terminate_pid(pid, check_exit=False):
         return False
+    if os.name != "nt":
+        return True
+    # taskkill can return nonzero when one child exits during tree teardown even
+    # though the verified root and Harness listener are both gone. Judge the
+    # final owned state instead of leaking a stale PID or a false UI failure.
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        if not _process_command_line(pid) and _harness_health() is None:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def _terminate_owned_runtime(pid: int) -> bool:
     """Stop a verified runtime tree even when the Harness API is unavailable."""
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, text=True,
-                check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        else:
-            os.kill(pid, signal.SIGTERM)
-    except OSError:
+    if not terminate_pid(pid, check_exit=False):
         return False
-
     deadline = time.monotonic() + 3.0
     while time.monotonic() < deadline:
         if not _process_command_line(pid) and not _port_open(RUNTIME_PORT):

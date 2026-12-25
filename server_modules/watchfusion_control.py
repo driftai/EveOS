@@ -6,16 +6,19 @@ import http.client
 import json
 import os
 import shutil
-import signal
-import socket
 import subprocess
 import threading
 import time
 from pathlib import Path
 
 from . import eveos_console_prefs, eveos_exposure, eveos_ports, watchfusion_exposure, watchfusion_preferences
-from .eveos_listener_owners import parse_netstat_listener_pids as _windows_listener_pids
-from .eveos_listener_owners import windows_listener_pids
+from .eveos_listener_owners import (
+    listener_pids,
+    parse_netstat_listener_pids as _windows_listener_pids,
+    port_open,
+    terminate_pid,
+    windows_listener_pids,
+)
 from .watchfusion_extension import open_extension_folder
 
 
@@ -197,37 +200,15 @@ def _remote_tunnel_url() -> str:
 
 
 def _port_open() -> bool:
-    try:
-        with socket.create_connection(("127.0.0.1", WATCHFUSION_PORT), timeout=0.25):
-            return True
-    except OSError:
-        return False
+    return port_open(WATCHFUSION_PORT)
 
 
 def _pids() -> list[int]:
-    if os.name == "nt":
-        return windows_listener_pids(WATCHFUSION_PORT)
-    result = subprocess.run(
-        ["lsof", "-nP", f"-iTCP:{WATCHFUSION_PORT}", "-sTCP:LISTEN", "-t"],
-        capture_output=True, text=True, check=False,
-    )
-    return sorted({int(value) for value in result.stdout.split() if value.isdigit()})
+    return listener_pids(WATCHFUSION_PORT, windows_fn=windows_listener_pids)
 
 
 def _terminate(pid: int) -> bool:
-    if pid <= 0 or pid == os.getpid():
-        return False
-    try:
-        if os.name == "nt":
-            result = subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True,
-                text=True, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            return result.returncode == 0
-        os.kill(pid, signal.SIGTERM)
-        return True
-    except OSError:
-        return False
+    return terminate_pid(pid)
 
 
 def _status(message: str = "") -> dict:
