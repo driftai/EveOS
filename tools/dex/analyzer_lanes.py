@@ -241,14 +241,21 @@ def lane_coverage(snap):
 
 def documented_lanes(snap, tracked):
     """Globs and unittest discovery written in documentation: a manual lane, not a registered one."""
-    manual = defaultdict(set)
+    manual, cache = defaultdict(set), {}
     for doc, text in snap.text.items():
         if not doc.endswith(('.md', '.txt', '.rst')):
             continue
         base = posixpath.dirname(doc)
-        for word in re.findall(r'''[\w./-]*/[\w./-]*\*[\w.*-]*''', text):
-            rule = glob_regex(posixpath.normpath(posixpath.join(base, word)))
-            manual.update({path: manual[path] | {'documented-glob:' + doc} for path in tracked if rule.match(path)})
+        for word in set(re.findall(r'''[\w./-]*/[\w./-]*\*[\w.*-]*''', text)):
+            norm = posixpath.normpath(posixpath.join(base, word))
+            matched = cache.get(norm)
+            if matched is None:
+                rule = glob_regex(norm)
+                prefix = norm.split('*')[0].split('?')[0]
+                pool = (p for p in tracked if p.startswith(prefix)) if prefix else tracked
+                matched = cache[norm] = tuple(p for p in pool if rule.match(p))
+            for path in matched:
+                manual[path].add('documented-glob:' + doc)
         for directory, pattern in DISCOVER.findall(text):
             for path in discover_targets(base, directory, pattern, snap):
                 manual[path].add('documented-discover:' + doc)

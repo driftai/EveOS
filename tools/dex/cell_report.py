@@ -244,11 +244,11 @@ def build(repo, ref, parser_path):
     from analyzer_evidence import duplicates
     from freshness import Snapshot, report
     from freshness_estimate import band
+    snap = Snapshot(repo, ref)
     fresh = report(argparse.Namespace(repo=repo, ref=ref, path=None, file=None, folder=None, function=None,
                                       worst=None, lowest=None, observations=None, export_observations=None,
-                                      flow_parser=parser_path, summary=False, json=True))
+                                      flow_parser=parser_path, summary=False, json=True), snap=snap)
     from doc_vitality import measure_all
-    snap = Snapshot(repo, ref)
     dups = duplicates(snap)
     retired = [r['path'] for r in json.loads(snap.text.get('tools/dex/retirements.json', '{}')).get('retired', [])]
     markdown = [p for p in snap.by_path if p.endswith('.md')]

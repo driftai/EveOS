@@ -48,6 +48,8 @@ def reading(sites, useful, dead):
 
 
 def unreachable_ordinals(measured):
+    if 'deadOrdinals' in measured:
+        return set(measured['deadOrdinals'])
     return {unit['ordinal'] for unit in measured['units'] if unit['observation'] == 'DIRECTLY_UNREACHABLE'}
 
 
@@ -157,39 +159,21 @@ def observations(snap, paths, parser):
     return results, rejected
 
 
-def measurements(snap, paths, parser):
+def measurements(snap, paths, parser, *, full_paths=()):
     """Bound each parser request batch. The full tree never becomes one AST inventory."""
-    for start in range(0, len(paths), 64):
-        group = paths[start:start+64]
-        eligible = []
-        for path in group:
-            entry = snap.by_path[path]
-            reason = read_reason(entry, {'category': snap.classes[path][1]})
-            extension = Path(path).suffix.lower()
-            if extension not in EXTENSIONS | {'.py'}:
-                reason = 'unsupported-language'
-            elif extension != '.py' and not parser:
-                reason = 'parser-unavailable'
-            if reason:
-                yield path, dict(sites=0, units=[], state=reason)
-            else:
-                eligible.append(entry)
-        if not eligible:
-            continue
-        blobs = batch_blobs(snap.repo, eligible, LIMIT, lambda _, raw: raw)
-        if parser:
-            sensor = StatementUnits(parser)
-            for entry in eligible:
-                sensor.add(entry, blobs[entry.oid])
-            yield from sensor.finish().items()
+    eligible = []
+    for path in paths:
+        entry = snap.by_path[path]
+        reason = read_reason(entry, {'category': snap.classes[path][1]})
+        ext = Path(path).suffix.lower()
+        reason = 'unsupported-language' if ext not in EXTENSIONS | {'.py'} else (
+            'parser-unavailable' if ext != '.py' and not parser else reason)
+        if reason:
+            yield path, dict(sites=0, units=[], state=reason)
         else:
-            for entry in eligible:
-                try:
-                    source = blobs[entry.oid].decode('utf-8-sig')
-                    data = StatementUnits._report('python', python_sites(source, include_units=True))
-                except UnicodeError:
-                    data = dict(sites=0, units=[], state='nontext')
-                yield entry.path, data
+            eligible.append(entry)
+    yield from freshness_share.cached_measurements(
+        snap, eligible, parser, full_paths, StatementUnits, batch_blobs, LIMIT, python_sites)
 
 
 REEXPORT_LINE = re.compile(r"(from\s+\S+\s+import\s+.+|import\s+\S+.*|__all__\s*=.*|"
@@ -197,8 +181,11 @@ REEXPORT_LINE = re.compile(r"(from\s+\S+\s+import\s+.+|import\s+\S+.*|__all__\s*
 COMMENT_STARTS = ('#', '//', '/*', '*', chr(34) * 3, chr(39) * 3)
 
 
+NON_REEXPORT_PY = re.compile(r'^\s*(?:def |async def |class |if |for |while |try:|with |@)', re.M)
+
+
 def python_reexport_only(text):
-    if 'import' not in text:
+    if 'import' not in text or ('"""' not in text and "'''" not in text and NON_REEXPORT_PY.search(text)):
         return False
     try:
         nodes = ast.parse(text).body
@@ -289,8 +276,8 @@ def role_assessment(row, reviews, reference=None):
     return contexts
 
 
-def report(args):
-    snap = Snapshot(args.repo, args.ref)
+def report(args, *, snap=None):
+    snap = snap or Snapshot(args.repo, args.ref)
     paths = scope(snap, args)
     span = None
     if args.function is not None:
@@ -313,15 +300,16 @@ def report(args):
     symbols = python_symbols(snap, occurrences) if any(p.endswith('.py') for p in paths) else {}
     rows = []
     scoped = None
-    for path, data in measurements(snap, paths, parser):
+    full_paths = {p for p in paths if runtime[p]['controls'] or span is not None}
+    for path, data in measurements(snap, paths, parser, full_paths=full_paths):
         actual = runtime[path]
         effect_witnesses = collect_effects(snap, data, actual)
         scores = combine(data, actual)
         if span is not None:
             scoped = function_reading(args.function, span, data, actual)
         symbol = symbols.get(path, {})
-        evidence = dict(measurementSha256=sha(canonical(data)) if data['sites'] else None,
-                        unreachable=data.get('witnesses', []), receipts=actual['receipts'],
+        digest = data['measurementSha256'] if 'measurementSha256' in data else (sha(canonical(data)) if data['sites'] else None)
+        evidence = dict(measurementSha256=digest, unreachable=data.get('witnesses', []), receipts=actual['receipts'],
                         effects=actual['effects'], effectWitnesses=effect_witnesses,
                         unusedCandidates=symbol.get('unreferenced', []),
                         unusedCandidateCount=symbol.get('unreferencedCount'),

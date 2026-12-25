@@ -7,9 +7,94 @@ or continuity. Only the original receipt can add measured credit.
 import json
 from pathlib import Path
 
-from cell_review import sha, unique_fields
+from cell_review import canonical, sha, unique_fields
 
 SCHEMA = 'eveos.dex.freshness-observations.v1'
+CACHE_SCHEMA = 'eveos.dex.statement-measurements-cache.v1'
+CACHE_PATH = Path('data/runtime/dex-cells/measurements-cache.json')
+
+
+def measurement_cache_key(sensor):
+    if sensor is not None:
+        return sha(canonical(sensor.identity))
+    import sys
+    flow = sha(Path(__file__).with_name('flow_evidence.py').read_bytes().replace(b'\r\n', b'\n'))
+    return sha(canonical(dict(python=list(sys.version_info[:3]), parser=None, flow=flow)))
+
+
+def load_measurement_cache(repo, key):
+    path = Path(repo) / CACHE_PATH
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and data.get('schema') == CACHE_SCHEMA and data.get('key') == key:
+            entries = data.get('entries')
+            if isinstance(entries, dict):
+                return entries
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def save_measurement_cache(repo, key, entries):
+    path = Path(repo) / CACHE_PATH
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix('.json.tmp')
+        tmp.write_text(json.dumps(dict(schema=CACHE_SCHEMA, key=key, entries=entries), separators=(',', ':')), encoding='utf-8')
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def pack_measurement(data):
+    dead = [u['ordinal'] for u in data['units'] if u['observation'] == 'DIRECTLY_UNREACHABLE']
+    digest = sha(canonical(data)) if data['sites'] else None
+    return dict(sites=data['sites'], state=data['state'], limitation=data.get('limitation'),
+                witnesses=data.get('witnesses', []), dead=dead, sha=digest)
+
+
+def unpack_measurement(cached):
+    return dict(sites=cached['sites'], state=cached['state'], limitation=cached.get('limitation'),
+                witnesses=cached.get('witnesses', []), deadOrdinals=cached.get('dead', []),
+                measurementSha256=cached.get('sha'))
+
+
+def cached_measurements(snap, eligible, parser, full_paths, sensor_cls, batch_blobs_fn, limit, py_sites_fn):
+    """Yield exact statement measurements, reusing content-addressed OID cache entries."""
+    sensor = sensor_cls(parser) if parser and eligible else None
+    key = measurement_cache_key(sensor) if eligible else None
+    cache = load_measurement_cache(snap.repo, key) if key else {}
+    pending, dirty, need_full = [], False, set(full_paths)
+    for entry in eligible:
+        ck = f"{entry.oid}:{Path(entry.path).suffix.lower()}:{snap.classes[entry.path][1]}"
+        if entry.path not in need_full and ck in cache:
+            yield entry.path, unpack_measurement(cache[ck])
+        else:
+            pending.append((entry, ck))
+    for start in range(0, len(pending), 256):
+        chunk = pending[start:start+256]
+        blobs = batch_blobs_fn(snap.repo, [e for e, _ in chunk], limit, lambda _, raw: raw)
+        if sensor:
+            sensor.jobs.clear(); sensor.results.clear()
+            for entry, _ in chunk:
+                sensor.add(entry, blobs[entry.oid])
+            batch = sensor.finish()
+        else:
+            batch = {}
+            for entry, _ in chunk:
+                try:
+                    batch[entry.path] = sensor_cls._report('python', py_sites_fn(blobs[entry.oid].decode('utf-8-sig'), include_units=True))
+                except UnicodeError:
+                    batch[entry.path] = dict(sites=0, units=[], state='nontext')
+        for entry, ck in chunk:
+            data = batch[entry.path]
+            if 'units' in data and entry.path not in need_full:
+                packed = pack_measurement(data)
+                cache[ck], dirty = packed, True
+                data['measurementSha256'] = packed['sha']
+            yield entry.path, data
+    if dirty and key:
+        save_measurement_cache(snap.repo, key, cache)
 
 
 def export(out, commit, runtime, revisions):

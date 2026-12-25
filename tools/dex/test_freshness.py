@@ -355,6 +355,31 @@ class Freshness(unittest.TestCase):
         self.assertEqual(row['conflicts'], [2])
         self.assertEqual((row['dead'], row['useful'], row['unknown']), (0, 0, 3))
 
+    def test_measurement_cache_matches_cold_and_invalidates_on_blob_change(self):
+        import freshness_share
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, 'init')
+            git(repo, 'config', 'user.email', 'test@example.com')
+            git(repo, 'config', 'user.name', 'Test')
+            (repo / 'app').mkdir()
+            (repo / 'app/mod.py').write_text('def run():\n    return 1\n', encoding='utf-8')
+            git(repo, 'add', 'app/mod.py')
+            git(repo, 'commit', '-q', '-m', 'init')
+            args = self.parse('--repo', str(repo), 'app/mod.py')
+            cold = self.owner.report(args)
+            cache_file = repo / freshness_share.CACHE_PATH
+            self.assertTrue(cache_file.exists())
+            warm = self.owner.report(args)
+            self.assertEqual(cold, warm)
+            (repo / 'app/mod.py').write_text('def run():\n    x = 1\n    return x + 1\n', encoding='utf-8')
+            git(repo, 'add', 'app/mod.py')
+            git(repo, 'commit', '-q', '-m', 'update')
+            updated = self.owner.report(args)
+            self.assertGreater(updated['rows'][0]['sites'], cold['rows'][0]['sites'])
+            cache_file.write_text('{corrupt', encoding='utf-8')
+            self.assertEqual(updated, self.owner.report(args))
+
 
 if __name__ == '__main__':
     unittest.main()
