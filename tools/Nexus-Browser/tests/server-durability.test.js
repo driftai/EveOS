@@ -89,3 +89,35 @@ test('configureDurability returns previous stores for clean restoration', () => 
   assert.equal(restored.dexStateStore, dummy1);
   configureDurability(initial);
 });
+
+test('bounded recurring owner can durably use 500 attempts in 24 hours, never beyond the approved ceiling', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'novawatch-recurring-cap-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath=path.join(dir, 'turns.jsonl');
+  const load=()=>createServerDurability({ ledger:createTurnLedger({filePath,maxBytes:32768}), incidents:{record(){}} });
+  let durability=load();
+  const armedAt = Date.now() - 1000, expires = armedAt + 1440*60*1000;
+  const url = 'https://chatgpt.com/dots/test~room';
+  const grantId = '464a9694-846f-4914-bea9-58c21a7af34c', tabId = 9;
+  const base = { grantId, limit: 500, url, expires, armedAt, initialExpires: expires, tabId };
+  const owner = () => true;
+  const claim = (ordinal, changes = {}, check = owner) =>
+    durability.claimRecurring({ ...base, ordinal, ...changes }, check);
+  assert.equal((await claim(1, { limit: 501 })).ok, false);
+  assert.equal((await claim(1, { expires: expires+1, initialExpires: expires+1 })).ok, false);
+  assert.equal((await claim(1, { armedAt: undefined, initialExpires: undefined })).ok, false);
+  assert.equal((await claim(1, {}, () => false)).ok, false);
+  assert.equal((await claim(500)).ok, false);
+  for (let ordinal = 1; ordinal <= 500; ordinal++) {
+    if (ordinal === 251) {
+      durability=load(); // Exact ordinal history survives restart and compaction.
+      assert.equal((await claim(ordinal, { limit: 499 })).ok, false);
+      assert.equal((await claim(ordinal-1)).ok, false);
+    }
+    const result = await claim(ordinal);
+    assert.equal(result.ok, true, 'ordinal ' + ordinal);
+    assert.equal(await durability.confirmRecurring(result.requestId, 'fixture-message-' + ordinal, owner), true);
+  }
+  assert.equal((await claim(500)).ok, false);
+  assert.equal((await claim(501)).ok, false);
+});

@@ -194,6 +194,7 @@
             'content/chatgpt-answer.js',
             'content/chatgpt-return.js',
             'content/chatgpt-manual-commit.js',
+            'content/chatgpt-novawatch.js',
             'content/chatgpt.js',
             'content/chatgpt-stream-nudge.js'
           ],
@@ -208,7 +209,8 @@
             'BrowserAiBridgeChatGptPageState',
             'BrowserAiBridgeChatGptInput',
             'BrowserAiBridgeChatGptDeliveryWatchdog',
-            'BrowserAiBridgeChatGptAnswer'
+            'BrowserAiBridgeChatGptAnswer',
+            'BrowserAiBridgeChatGptNovaWatch'
           ]
         }
       ]

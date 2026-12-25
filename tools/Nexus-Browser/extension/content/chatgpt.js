@@ -1,36 +1,26 @@
 (() => {
   if (typeof window !== 'undefined' && globalThis.__browserAiBridgeChatGptLoaded) return;
   if (typeof window !== 'undefined') globalThis.__browserAiBridgeChatGptLoaded = true;
-  const input = globalThis.BrowserAiBridgeChatGptInput
-    || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-input.js') : null);
-  const deliveryWatchdogApi = globalThis.BrowserAiBridgeChatGptDeliveryWatchdog
-    || (typeof require === 'function' && typeof module !== 'undefined' && module.exports ? require('./chatgpt-delivery-watchdog.js') : null);
-  const answer = globalThis.BrowserAiBridgeChatGptAnswer
-    || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-answer.js') : null);
-  const deadline = globalThis.BrowserAiBridgeResponseDeadline
-    || (typeof module !== 'undefined' && module.exports ? require('./response-deadline.js') : null);
-  const pageState = globalThis.BrowserAiBridgeChatGptPageState
-    || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-page-state.js') : null);
-  if (!input || !answer || !deadline || !pageState || !deliveryWatchdogApi) throw new Error('ChatGPT bridge modules were not loaded in the expected order.');
+  const input = globalThis.BrowserAiBridgeChatGptInput || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-input.js') : null);
+  const deliveryWatchdogApi = globalThis.BrowserAiBridgeChatGptDeliveryWatchdog || (typeof require === 'function' && typeof module !== 'undefined' && module.exports ? require('./chatgpt-delivery-watchdog.js') : null);
+  const answer = globalThis.BrowserAiBridgeChatGptAnswer || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-answer.js') : null);
+  const deadline = globalThis.BrowserAiBridgeResponseDeadline || (typeof module !== 'undefined' && module.exports ? require('./response-deadline.js') : null);
+  const pageState = globalThis.BrowserAiBridgeChatGptPageState || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-page-state.js') : null);
+  const returnApi = globalThis.BrowserAiBridgeChatGptReturn || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-return.js') : null);
+  if (!input || !answer || !deadline || !pageState || !deliveryWatchdogApi || !returnApi) throw new Error('ChatGPT bridge modules were not loaded in the expected order.');
   const { DEFAULT_RESPONSE_DEADLINES, nextResponseDeadline, minutes } = deadline;
   const deliveryGuard = deliveryWatchdogApi.createDeliveryWatchdog({ input });
   deliveryWatchdogApi.active = deliveryGuard;
   const manualCommitApi = globalThis.BrowserAiBridgeChatGptManualCommit || (typeof require === 'function' && typeof module !== 'undefined' && module.exports ? require('./chatgpt-manual-commit.js') : null);
+  const novaWatchApi = globalThis.BrowserAiBridgeChatGptNovaWatch || (typeof require === 'function' && typeof module !== 'undefined' && module.exports ? require('./chatgpt-novawatch.js') : null);
   const active = new Map(), manualCommit = manualCommitApi?.create({ active, stopWatcher: (id) => stopWatcher(id), emit: (payload) => emit(payload), timers: { setInterval, clearInterval, setTimeout, clearTimeout } });
   const RELIABLE_GENERATION_SETTLE_MS = 1500, STATUS_SIGNAL_SETTLE_MS = 3000, NO_SIGNAL_SETTLE_MS = 5000;
   const INCOMPLETE_NO_SIGNAL_SETTLE_MS = 60000, SUBMIT_ATTEMPT_SETTLE_MS = 2400, SUBMIT_FINAL_SETTLE_MS = 1200;
   const DEX_CONTROL_SEND_WAIT_MS = 12000, GENERATION_HEARTBEAT_MS = 15000;
   const isDexRelay = (id) => /^dex-turn-[A-Za-z0-9-]{8,128}$/.test(String(id || ''));
-  const { transientStatusLine, substantiveAssistantText } = pageState;
-  const { looksCompleteAssistantText, obviouslyPartialAssistantText } = pageState;
-  const { exactReplyExpectation, matchesExactReplyRequest } = pageState;
+  const { transientStatusLine, substantiveAssistantText, looksCompleteAssistantText, obviouslyPartialAssistantText, exactReplyExpectation, matchesExactReplyRequest } = pageState;
   const malformedDexControl = (text) => !!globalThis.BrowserAiBridgeDexProviderControlContent?.malformedTrailingCommand?.(text);
-  const generationSettleMs = (options) => pageState.generationSettleMs(options, {
-    RELIABLE_GENERATION_SETTLE_MS, STATUS_SIGNAL_SETTLE_MS, INCOMPLETE_NO_SIGNAL_SETTLE_MS
-  });
-  const returnApi = globalThis.BrowserAiBridgeChatGptReturn
-    || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-return.js') : null);
-  if (!returnApi) throw new Error('ChatGPT return capture helper missing.');
+  const generationSettleMs = (options) => pageState.generationSettleMs(options, { RELIABLE_GENERATION_SETTLE_MS, STATUS_SIGNAL_SETTLE_MS, INCOMPLETE_NO_SIGNAL_SETTLE_MS });
   function emit(payload) {
     try { return chrome.runtime.sendMessage(payload); } catch { return null; }
   }
@@ -130,6 +120,7 @@
         message: issue.message || issue.providerText || 'ChatGPT reported an error.',
         detail: {
           category: issue.category || 'provider',
+          phase: 'response-capture',
           providerText: issue.providerText || '',
           retryable: !!issue.retryable,
           rebindRecommended: !!issue.rebindRecommended,
@@ -299,26 +290,21 @@
   function requestComposerSubmit(composer) {
     const form = composer?.closest?.('form');
     if (!form || typeof form.requestSubmit !== 'function') return false;
-    try {
-      form.requestSubmit();
-      return true;
-    } catch {
-      return false;
-    }
+    try { form.requestSubmit(); return true; } catch { return false; }
   }
 
-  async function submitComposer(composer, text, sendControl, { exactOnce = false, isCommitted = null, onGesture = null, requireCommit = false, confirmTimeoutMs = 8000 } = {}) {
+  async function submitComposer(composer, text, sendControl, { exactOnce = false, isCommitted = null, onGesture = null, requireCommit = false, confirmTimeoutMs = 8000, exactManual = null } = {}) {
     if (input.composerText?.(composer)?.trim() && input.composerText(composer).replace(/\s+/g, ' ').trim() !== String(text).replace(/\s+/g, ' ').trim()) throw new Error('ChatGPT draft changed; refusing automatic submission.');
-    if (typeof document !== 'undefined' && input.generationLooksActive?.()) throw new Error('ChatGPT is still generating; preserving injected draft.');
+    if (!exactManual && typeof document !== 'undefined' && input.generationLooksActive?.()) throw new Error('ChatGPT is still generating; preserving injected draft.');
+    if (exactManual && (!sendControl || typeof exactManual.recheck !== 'function' || typeof isCommitted !== 'function' || !requireCommit)) throw new Error('Exact manual submission needs a scoped Send control and a message receipt; no fallback.');
     const settleMs = requireCommit ? confirmTimeoutMs : SUBMIT_ATTEMPT_SETTLE_MS;
     if (sendControl) {
       if (typeof window !== 'undefined') await new Promise((r) => setTimeout(r, 350));
       if (isCommitted?.()) return 'observed';
-      if (composer?.isConnected === false || sendControl?.isConnected === false
-          || !input.composerContainsText(composer, text)
-          || input.isDisabledControl?.(sendControl) || input.isUnsafeSendControl?.(sendControl)
-          || (typeof document !== 'undefined' && input.generationLooksActive?.()))
-        throw new Error('ChatGPT composer or Send control changed during staging; no submission attempted.');
+      if (exactManual?.authorizeGesture && await exactManual.authorizeGesture() !== true) throw new Error('Automatic reservation was cancelled or not cleared; no submission attempted.');
+      if (exactManual?.reselectSend) sendControl = exactManual.reselectSend();
+      if (composer?.isConnected === false || !sendControl || sendControl.isConnected === false || !input.composerContainsText(composer, text) || input.isDisabledControl?.(sendControl) || input.isUnsafeSendControl?.(sendControl) || (!exactManual && typeof document !== 'undefined' && input.generationLooksActive?.())) throw new Error('ChatGPT composer or Send control changed during staging; no submission attempted.');
+      if (exactManual && (input.findSendControl(composer) !== sendControl || exactManual.recheck({ composer, sendControl }) !== true)) throw new Error('Exact manual preflight changed; no submission attempted.');
       onGesture?.('click'); sendControl.click();
       if (await waitForPromptDeparture(composer, text, settleMs, isCommitted, requireCommit)) return 'click';
       throw new Error('ChatGPT Send click unconfirmed; draft preserved; no automatic replay.');
@@ -382,31 +368,27 @@
     }
   }
 
+  const novaWatch = novaWatchApi ? novaWatchApi.createChatGptNovaWatch({ input, answer, submitComposer, waitForSendControl }) : null;
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg.type === 'bridge_ping') {
-        sendResponse({ ok: true, adapter: 'chatgpt' });
-        return;
-      }
+      const novaHandled = novaWatch?.handleMessage(msg, sendResponse);
+      if (novaHandled) return novaHandled === 'async' ? true : undefined;
+      if (msg.type === 'bridge_ping') { sendResponse({ ok: true, adapter: 'chatgpt' }); return; }
       if (msg.type === 'capture_latest') {
         const anchored = msg.expectedPrompt ? answer.responseTextForUserPrompt(msg.expectedPrompt, 0) : answer.latestAssistantText();
         const latest = !anchored && msg.originalTurnRequestId ? answer.latestAssistantText() : '';
         const text = substantiveAssistantText(anchored || (returnApi.exactReturn(latest, msg.originalTurnRequestId) ? latest : ''));
         const isGenerating = !!input.generationLooksActive();
         sendResponse({
-          ok: true,
-          text,
-          isGenerating,
-          generationState: isGenerating ? 'active' : 'idle',
-          observedAt: Date.now(),
-          completenessHint: isGenerating ? 'unknown'
-            : looksCompleteAssistantText(text) ? 'complete'
-              : text && obviouslyPartialAssistantText(text) ? 'incomplete' : 'unknown',
+          ok: true, text, isGenerating, generationState: isGenerating ? 'active' : 'idle', observedAt: Date.now(),
+          completenessHint: isGenerating ? 'unknown' : looksCompleteAssistantText(text) ? 'complete' : text && obviouslyPartialAssistantText(text) ? 'incomplete' : 'unknown',
           detail: { capture: answer.captureDiagnostics?.() || null }
         });
         return;
       }
       if (msg.type === 'send_prompt') {
+        if (novaWatch?.isBusy()) { sendResponse({ ok: false, code: 'NOVA_MANUAL_SUBMISSION_BUSY' }); return; }
+        novaWatch?.beginBaseManual();
         submitPrompt(msg.requestId, msg.text, { qualification: msg.qualification || null, delivery: msg.delivery || null })
           .then((submissionMode) => sendResponse({ ok: true, submissionMode }))
           .catch((error) => {
@@ -416,7 +398,7 @@
               ? { requestId: msg.requestId, phase: last.phase, gestureAttempted: !!last.gesture } : null;
             if (!['dex-control-nudge', 'dex-stream-nudge'].includes(msg.delivery?.kind)) emit({ type: 'adapter_error', requestId: msg.requestId, code: 'PROMPT_SEND_FAILED', message: error.message, detail: (evidence || error?.awaitingManualCommit) ? { ...(evidence ? { deliveryEvidence: evidence } : {}), awaitingManualCommit: !!error?.awaitingManualCommit, sendDiagnostics: error?.sendDiagnostics || null } : null });
             sendResponse({ ok: false, error: error.message });
-          });
+          }).finally(() => { novaWatch?.endBaseManual(); });
         return true;
       }
     });
@@ -434,7 +416,11 @@
       looksCompleteAssistantText, obviouslyPartialAssistantText, generationSettleMs,
       watchResponse, submitPrompt, submitComposer, requestComposerSubmit,
       waitForPromptDeparture, waitForSendControl, waitForReadyComposer,
-      stopWatcher, dispatchComposerEnter, waitForComposerText
+      stopWatcher, dispatchComposerEnter, waitForComposerText,
+      dotsRecurringReceipt: novaWatchApi?.dotsRecurringReceipt,
+      dotsReceiptTag: novaWatchApi?.dotsReceiptTag,
+      dotsRecurringPayload: novaWatchApi?.dotsRecurringPayload
     };
   }
 })();
+

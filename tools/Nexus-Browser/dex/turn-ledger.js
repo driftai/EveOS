@@ -43,7 +43,7 @@ function createTurnLedger({ filePath = DEFAULT_FILE, maxBytes = 2 * 1024 * 1024 
     if (stat.size <= maxBytes) return;
     const temp = `${filePath}.${process.pid}.compact`;
     const body = [...latest.values()].map((value) => JSON.stringify(value)).join('\n');
-    await fs.promises.writeFile(temp, body ? `${body}\n` : '', 'utf8');
+    await fs.promises.writeFile(temp, body ? `${body}\n` : '', {encoding:'utf8',flush:[...latest.values()].some(e=>e.recurring)});
     await fs.promises.rename(temp, filePath);
   }
 
@@ -56,6 +56,11 @@ function createTurnLedger({ filePath = DEFAULT_FILE, maxBytes = 2 * 1024 * 1024 
       // Compare against the last committed event, not the state when this write was queued.
       const current = latest.get(id);
       if (current && ORDER[current.state] >= ORDER[nextState] && current.state !== 'failed') return { ...current };
+      const recurringChange=Boolean(meta.recurring||meta.recurringReceipt||meta.recurringClosed);
+      if(recurringChange&&!reliable) throw Error('Unreliable recurring ledger');
+      if(current?.recurring&&!recurringChange) return {...current};
+      if(meta.recurring&&current) throw Error('Recurring ordinal already consumed');
+      if((meta.recurringReceipt||meta.recurringClosed)&&(!current?.recurring||current.recurringReceipt||current.recurringClosed)) throw Error('No unresolved recurring claim');
       const event = {
         ...(current || {}),
         requestId: id,
@@ -65,9 +70,12 @@ function createTurnLedger({ filePath = DEFAULT_FILE, maxBytes = 2 * 1024 * 1024 
         ...(meta.targetId != null ? { targetId: meta.targetId } : {}),
         ...(meta.providerId ? { providerId: meta.providerId } : {}),
         ...(meta.code ? { code: meta.code } : {}),
+        ...(meta.recurring ? { recurring:meta.recurring } : {}),
+        ...(meta.recurringReceipt ? { recurringReceipt:meta.recurringReceipt } : {}),
+        ...(meta.recurringClosed ? { recurringClosed:true } : {}),
         ...(nextState === 'dispatching' ? { dispatchAttempts: Number(current?.dispatchAttempts || 0) + 1 } : {})
       };
-      await fs.promises.appendFile(filePath, `${JSON.stringify(event)}\n`, 'utf8');
+      await fs.promises.appendFile(filePath, `${JSON.stringify(event)}\n`, {encoding:'utf8',flush:recurringChange});
       latest.set(id, event);
       writes += 1;
       await compactIfNeeded();
@@ -93,7 +101,7 @@ function createTurnLedger({ filePath = DEFAULT_FILE, maxBytes = 2 * 1024 * 1024 
     };
   }
 
-  return { filePath, record, status, stats, entry };
+  return { filePath, record, status, stats, entry, recurringFor:targetKey=>[...latest.values()].filter(e=>e.recurring?.targetKey===targetKey).map(e=>structuredClone(e)) };
 }
 
 module.exports = { DEFAULT_FILE, ORDER, parseLines, createTurnLedger };

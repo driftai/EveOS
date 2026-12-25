@@ -31,6 +31,7 @@ if (typeof importScripts === 'function') {
   importScripts('dex-provider-control-boot.js');
   importScripts('chatgpt-navigation-recovery.js');
   importScripts('background-dispatch.js');
+  importScripts('novawatch-bridge.js');
   importScripts('tab-readiness.js');
   importScripts('service-worker.js');
   // service-worker.js loads the canonical provider registry first. Mutating that same PROVIDERS

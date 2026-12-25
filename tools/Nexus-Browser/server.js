@@ -28,7 +28,10 @@ const HOST = process.env.HOST || '127.0.0.1', PORT = runtimeConfig.servicePort()
 const RUNTIME_URLS = runtimeConfig.urls(PORT);
 const PUBLIC_DIR = path.join(__dirname, 'public'), SERVER_SESSION_ID = `${process.pid}-${Date.now().toString(36)}`;
 const ASSET_REVISION = assetRevision();
-const server = http.createServer(createHttpHandler({ host: HOST, port: PORT, publicDir: PUBLIC_DIR, diagnostics: diagnosticsSnapshot }));
+const { createServerNovaWatch } = require('./dex/server-novawatch');
+const handleHttp = createHttpHandler({ host: HOST, port: PORT, publicDir: PUBLIC_DIR, diagnostics: diagnosticsSnapshot });
+let novaWatch = null;
+const server = http.createServer((req, res) => (novaWatch?.handleHttp(req, res) ? undefined : handleHttp(req, res)));
 attachSupervisorHealth({ server, sessionId: SERVER_SESSION_ID });
 const wss = new WebSocketServer({ noServer: true });
 const heartbeat = attachWebSocketHeartbeat(wss);
@@ -43,13 +46,9 @@ const extensionSessions = createExtensionSessionArbiter({
   }
 });
 const uiSockets = new Set();
-let lastTabs = [];
-let lastProviders = [];
-let lastTarget = null;
-let lastLocalTargets = [];
-let dexStateStore = createDexStateStore();
+let lastTabs = [], lastProviders = [], lastTarget = null, lastLocalTargets = [];
+let dexStateStore = createDexStateStore(), durability = createServerDurability();
 let postIdleMaintenance = null, taskCompletion = null, engineeringIncidentBridge = null, engineeringCycle = null, humanInputRoute = null, viewerLease = null;
-let durability = createServerDurability();
 function configureDurability(o = {}) { const prev = { durability, dexStateStore }; if (o.durability) durability = o.durability; if (o.dexStateStore) dexStateStore = o.dexStateStore; return prev; }
 const safeSend = createSafeSend({
   openState: WebSocket.OPEN,
@@ -128,7 +127,7 @@ taskCompletion = startTaskCompletion({ dexStateStore, localTargets, safeSend, ge
 const readDiagnostics = createDiagnosticsSnapshot(() => ({ dexStateStore, durability, localTargets, appTargetController, extensionSocket, extensionSessions, uiSockets, lastTabs, lastLocalTargets, dexScheduler, providerControlRouting, providerTargetSpawnRouting, postIdleMaintenance, taskCompletion, streamNudgeAuth, viewerLease, phase3dTlo: phase3dTlo.status(), SERVER_SESSION_ID, ASSET_REVISION, WebSocket }));
 function diagnosticsSnapshot() { return readDiagnostics(); }
 function extensionStatus() {
-  return { type: 'bridge_status', connected: !!extensionSocket && extensionSocket.readyState === WebSocket.OPEN, authorityReady: extensionSessions.current().ready };
+  return { type: 'bridge_status', connected: !!extensionSocket && extensionSocket.readyState === WebSocket.OPEN, authorityReady: extensionSessions.current().ready,novawatchReceiptV2:extensionSocket?.novawatchReceiptV2===true };
 }
 function classSnapshot() {
   return { type: 'target_classes_update', classes: [...localTargets.publicTargetClasses(), ...appTargets.publicTargetClasses(), ...machineSpaces.publicTargetClasses()], localTargetTypes: localTargets.publicLocalTargetTypes(), appTargetTypes: appTargets.publicAppTargetTypes(), terminalTargetTypes: machineSpaces.publicTargetTypes() };
@@ -148,6 +147,12 @@ function forwardToExtension(payload, source) {
     safeSend(source, { type: 'error', requestId: payload.requestId || null, code: 'EXTENSION_OFFLINE', message: 'The browser extension bridge is not connected.' });
   }
 }
+novaWatch = createServerNovaWatch({
+  SERVER_SESSION_ID, safeSend, forwardToExtension, WebSocket,
+  getExtensionSocket: () => extensionSocket, getExtensionSession: () => extensionSessions.current(),
+  getLastTarget: () => lastTarget, getLastTabs: () => lastTabs,
+  getDurability: () => durability, isMaintenanceBusy: () => !!postIdleMaintenance?.leaseActive()
+});
 async function handleLocalUiCommand(ws, msg) {
   if (msg.type === 'request_local_targets') { await refreshLocalTargets(ws, { force: !!msg.force }); return true; }
   if (msg.type === 'request_local_status') {
@@ -234,6 +239,7 @@ wss.on('connection', (ws, req) => {
       if (msg.role === 'qualification') { qualificationRouting.accept(ws); return; }
       if (msg.role === 'tlo-activation-runner') { if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ws.remoteAddress)) { safeSend(ws, { type: 'error', code: 'TLO_ACTIVATION_LOCAL_ONLY', message: 'Runner requires a local socket.' }); return; } ws.role = msg.role; safeSend(ws, { type: 'tlo_activation_hello', serverSessionId: SERVER_SESSION_ID, serverPid: process.pid, sourceFingerprint: phase3dTlo.source.fingerprint }); return; }
       if (msg.role === 'extension') {
+        ws.novawatchReceiptV2=msg.novawatchReceiptV2===true;
         ws.role = 'extension';
         const state = syncExtensionAuthority(extensionSessions.register(ws));
         console.log(`[bridge] extension connected [${state.socket === ws ? 'primary' : 'standby'}] session=${state.primarySessionId || 'pending'} epoch=${state.primaryConnectionEpoch || 0} sessions=${state.sessionCount}`);
@@ -262,7 +268,7 @@ wss.on('connection', (ws, req) => {
           const primary = dexRouting.registerDex(ws);
           safeSend(ws, { type: 'dex_runtime_role', role: primary ? 'primary' : 'standby' });
         }
-        safeSend(ws, { type: 'server_session', id: SERVER_SESSION_ID, assetRevision: ASSET_REVISION });
+        safeSend(ws, { type: 'server_session', id: SERVER_SESSION_ID, assetRevision: ASSET_REVISION, novawatchExactInspect: true, novawatchManualQualification: true, novawatchAutomaticQualification: true, novawatchRecurring: true });
         if (ws.clientKind === 'dex') safeSend(ws, { type: 'dex_state_snapshot', snapshot: dexStateStore.load() });
         safeSend(ws, extensionStatus()); safeSend(ws, classSnapshot());
         safeSend(ws, { type: 'local_targets_update', targets: lastLocalTargets, target: selectedLocalTarget(ws), refreshing: true });
@@ -296,6 +302,7 @@ wss.on('connection', (ws, req) => {
       if (ws.clientKind === 'dex' && ['select_target', 'ensure_target', 'send_prompt', 'capture_latest'].includes(msg.type)) {
         safeSend(ws, { type: 'error', requestId: msg.requestId || null, code: 'DEX_SERVER_SCHEDULER_OWNS_TRANSPORT', message: 'Localhost scheduler owns Dex provider transport.' }); return;
       }
+      if (await novaWatch.handleUiMessage(ws, msg)) return;
       const allowed = new Set([
         'request_tabs', 'select_target', 'ensure_target', 'send_prompt', 'capture_latest',
         'request_search_results', 'request_local_targets', 'select_local_target', 'request_local_status',
@@ -317,6 +324,9 @@ wss.on('connection', (ws, req) => {
       dexRouting.noteUiCommand(ws, msg);
       if (await handleLocalUiCommand(ws, msg)) return;
       if (msg.type === 'send_prompt') {
+        if (novaWatch.isAutoSendPending()) {
+          safeSend(ws, { type: 'error', requestId: msg.requestId, code: 'NOVAWATCH_EXACT_SEND_PENDING' }); return;
+        }
         if (!extensionSocket || extensionSocket.readyState !== WebSocket.OPEN) {
           safeSend(ws, { type: 'error', requestId: msg.requestId || null, code: 'EXTENSION_OFFLINE', message: 'The browser extension bridge is not connected.' });
           return;
@@ -350,33 +360,23 @@ wss.on('connection', (ws, req) => {
         if (state.socket !== ws || !state.ready) return;
         dexScheduler.resume(); doneWatchDelivery.flush(); taskCompletion.flush();
       } else if (extensionSocket !== ws) return;
+      if (await novaWatch.handleExtensionMessage(ws, msg)) return;
       await durability.observe(msg, {
         targetClassId: 'online-origin', targetId: msg.tabId || lastTarget?.id || null,
         providerId: msg.providerId || lastTarget?.providerId || null
       }).catch(() => {});
       if (providerControlRouting.observeExtension(msg, ws) || providerTargetSpawnRouting.observe(msg)) return;
       if (qualificationRouting.observeExtension(msg)) return;
-      if (msg.type === 'target_selected') {
-        lastTarget = msg.target || null;
-        console.log(`[bridge] extension target_selected: tab ${lastTarget?.id} (${lastTarget?.title})`);
-      } else if (msg.type === 'target_lost') {
-        lastTarget = null;
-        console.log(`[bridge] extension target_lost: ${msg.message}`);
-      } else if (msg.type === 'prompt_accepted') {
-        console.log(`[bridge] extension prompt_accepted [${msg.requestId}] on tab ${msg.tabId}`);
-      } else if (msg.type === 'response_final') {
-        console.log(`[bridge] extension response_final [${msg.requestId}]: ${(msg.text || '').slice(0, 100)}... (${(msg.text || '').length} chars)`);
-      } else if (msg.type === 'search_results_result') {
-        console.log(`[bridge] extension search_results_result [${msg.requestId}] stage ${msg.searchIndex ?? 0}: ${(msg.results || []).length} page(s)`);
-      } else if (msg.type === 'error') {
-        console.log(`[bridge] extension error [${msg.requestId || 'n/a'}]: ${msg.code} - ${msg.message}`);
-      }
+      if (msg.type === 'target_selected') { lastTarget = msg.target || null; console.log(`[bridge] extension target_selected: tab ${lastTarget?.id} (${lastTarget?.title})`); }
+      else if (msg.type === 'target_lost') { lastTarget = null; console.log(`[bridge] extension target_lost: ${msg.message}`); }
+      else if (msg.type === 'prompt_accepted') console.log(`[bridge] extension prompt_accepted [${msg.requestId}] on tab ${msg.tabId}`);
+      else if (msg.type === 'response_final') console.log(`[bridge] extension response_final [${msg.requestId}]: ${(msg.text || '').slice(0, 100)}... (${(msg.text || '').length} chars)`);
+      else if (msg.type === 'search_results_result') console.log(`[bridge] extension search_results_result [${msg.requestId}] stage ${msg.searchIndex ?? 0}: ${(msg.results || []).length} page(s)`);
+      else if (msg.type === 'error') console.log(`[bridge] extension error [${msg.requestId || 'n/a'}]: ${msg.code} - ${msg.message}`);
       await dexScheduler.handleTransportEvent(msg);
       if (msg.type === 'response_final' && msg.requestId) {
-        // Terminal receipt for every Dex final outcome so the outbox stops replaying it.
         const receipt = finalReceiptDisposition.finalDisposition(dexStateStore.load(), msg.requestId, {
-          currentRequestId: dexScheduler.diagnostics?.()?.current?.requestId || null,
-          findFinalReceipt: finalState.findFinalReceipt
+          currentRequestId: dexScheduler.diagnostics?.()?.current?.requestId || null, findFinalReceipt: finalState.findFinalReceipt
         });
         if (receipt) safeSend(ws, receipt);
       }
@@ -388,8 +388,7 @@ wss.on('connection', (ws, req) => {
     const requestId = requestIdFromRaw(raw);
     console.error(`[bridge] websocket command failed [${ws.clientKind || ws.role || 'unknown'}] ${requestId || 'n/a'}: ${error.stack || error.message}`);
     try { durability.recordIncident({ code: 'SERVER_COMMAND_FAILED', requestId, source: 'websocket-command', message: error.message }); } catch {}
-    safeSend(ws, { type: 'error', requestId, code: 'SERVER_COMMAND_FAILED',
-      message: 'Nexus recovered from a transient command failure; the bridge remains online.' });
+    safeSend(ws, { type: 'error', requestId, code: 'SERVER_COMMAND_FAILED', message: 'Nexus recovered from a transient command failure; the bridge remains online.' });
   } }));
   ws.on('close', guardAsyncHandler(async (code, reason) => {
     providerControlRouting.dropSocket(ws); qualificationRouting.dropSocket(ws);
@@ -400,14 +399,8 @@ wss.on('connection', (ws, req) => {
         providerTargetSpawnRouting.failAll();
         console.log(`[bridge] extension primary disconnected; ${state.socket ? `promoted standby with ${lastTabs.length} tab(s)` : 'no standby available'}`);
         broadcastUi(extensionStatus());
-        if (state.socket && state.ready) {
-          broadcastUi({ type: 'tabs_update', providers: lastProviders, tabs: lastTabs, target: lastTarget });
-          dexScheduler.resume();
-        } else if (!state.socket) {
-          lastTarget = null;
-          broadcastUi({ type: 'target_lost', message: 'Extension bridge disconnected.' });
-          dexScheduler.transportLost();
-        }
+        if (state.socket && state.ready) { broadcastUi({ type: 'tabs_update', providers: lastProviders, tabs: lastTabs, target: lastTarget }); dexScheduler.resume(); }
+        else if (!state.socket) { lastTarget = null; broadcastUi({ type: 'target_lost', message: 'Extension bridge disconnected.' }); dexScheduler.transportLost(); }
       }
     }
     if (ws.role === 'ui') console.log(`[bridge] ui disconnected [${ws.clientKind}]`);
@@ -419,9 +412,7 @@ wss.on('connection', (ws, req) => {
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
   if (url.pathname !== '/ws' || !websocketOriginAllowed(req.headers.origin, PORT)) {
-    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-    socket.destroy();
-    return;
+    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
@@ -429,9 +420,10 @@ wss.on('error', (error) => console.error('[bridge] websocket server error:', err
 server.on('close', () => { heartbeat.stop(); localTargets.stopLocalTargets(); appTargetController.stop(); machineSpaces.stop(); phase3dTlo.close(); });
 if (require.main === module) {
   server.listen(PORT, HOST, () => {
-    console.log(`[Nexus Browser] UI: http://${HOST}:${PORT}`);
-    console.log(`[Nexus Browser] WS: ws://${HOST}:${PORT}/ws`);
+    console.log(`[Nexus Browser] UI: http://${HOST}:${PORT}\n[Nexus Browser] WS: ws://${HOST}:${PORT}/ws`);
     dexScheduler.resume(); providerControlRouting.flushLocalIntents().catch((error) => console.log('[bridge] local provider-control startup delivery: ' + error.message));
   });
 }
 module.exports = { server, wss, HOST, PORT, RUNTIME_URLS, SERVER_SESSION_ID, refreshLocalTargets, configureDurability, websocketOriginAllowed, phase3dTlo };
+
+

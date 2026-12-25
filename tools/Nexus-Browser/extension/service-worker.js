@@ -8,12 +8,9 @@ const { websocketUrl: WS_URL, healthUrl: HEALTH_URL } = globalThis.NexusBrowserR
 const tabPublishApi = globalThis.BrowserAiBridgeTabPublish || (typeof module !== 'undefined' && module.exports ? require('./tab-publish.js') : null);
 const targetMetadataApi = globalThis.BrowserAiBridgeTargetMetadata || (typeof module !== 'undefined' && module.exports ? require('./target-metadata.js') : null);
 const providerApi = globalThis.BrowserAiBridgeProviders || (typeof module !== 'undefined' && module.exports ? require('./providers.js') : null); const providerHealthApi = globalThis.BrowserAiBridgeProviderHealthState || (typeof module !== 'undefined' && module.exports ? require('./provider-health-state.js') : null);
-const geminiPollApi = globalThis.BrowserAiBridgeGeminiBackgroundPoll
-  || (typeof module !== 'undefined' && module.exports ? require('./gemini-background-poll.js') : null);
-const geminiStudioWindowApi = globalThis.BrowserAiBridgeGeminiStudioWindow
-  || (typeof module !== 'undefined' && module.exports ? require('./gemini-studio-window.js') : null);
-const geminiStudioSubmitApi = globalThis.BrowserAiBridgeGeminiStudioSubmit
-  || (typeof module !== 'undefined' && module.exports ? require('./gemini-studio-submit.js') : null);
+const geminiPollApi = globalThis.BrowserAiBridgeGeminiBackgroundPoll || (typeof module !== 'undefined' && module.exports ? require('./gemini-background-poll.js') : null);
+const geminiStudioWindowApi = globalThis.BrowserAiBridgeGeminiStudioWindow || (typeof module !== 'undefined' && module.exports ? require('./gemini-studio-window.js') : null);
+const geminiStudioSubmitApi = globalThis.BrowserAiBridgeGeminiStudioSubmit || (typeof module !== 'undefined' && module.exports ? require('./gemini-studio-submit.js') : null);
 const hostAccessApi = globalThis.BrowserAiBridgeHostAccess || (typeof module !== 'undefined' && module.exports ? require('./host-access.js') : null);
 const targetStateApi = globalThis.BrowserAiBridgeTargetState || (typeof module !== 'undefined' && module.exports ? require('./target-state.js') : null);
 const targetResurrectionApi = globalThis.BrowserAiBridgeTargetResurrection || (typeof module !== 'undefined' && module.exports ? require('./target-resurrection.js') : null);
@@ -24,6 +21,7 @@ const chatgptNavigationRecoveryApi = globalThis.BrowserAiBridgeChatGptNavigation
 const providerTargetListApi = globalThis.BrowserAiBridgeProviderTargetList || (typeof module !== 'undefined' && module.exports ? require('./provider-target-list.js') : null);
 const chatgptAppMirrorWorkerApi = globalThis.BrowserAiBridgeChatGptAppMirrorWorker || (typeof module !== 'undefined' && module.exports ? require('./chatgpt-app-mirror-worker.js') : null);
 const backgroundDispatchApi = globalThis.BrowserAiBridgeBackgroundDispatch || (typeof module !== 'undefined' && module.exports ? require('./background-dispatch.js') : null);
+const novaWatchBridgeApi = globalThis.BrowserAiBridgeNovaWatchBridge || (typeof module !== 'undefined' && module.exports ? require('./novawatch-bridge.js') : null);
 const finalWiringApi = globalThis.BrowserAiBridgeDexFinalDeliveryWiring || (typeof module !== 'undefined' && module.exports ? require('./dex-final-delivery-wiring.js') : null);
 const requestOwnershipApi = globalThis.BrowserAiBridgeRequestOwnership || (typeof module !== 'undefined' && module.exports ? require('./request-ownership.js') : null);
 const providerReturnRoutingApi = globalThis.BrowserAiBridgeProviderReturnRouting || (typeof module !== 'undefined' && module.exports ? require('./provider-return-routing.js') : null);
@@ -60,23 +58,12 @@ async function restoreSelectedTarget() {
   targetTabId = tab.id; targetProviderId = provider.id;
   await selectedTargetStore.write(targetTabId, targetProviderId, tab.url || tab.pendingUrl || saved.url || '');
 }
-function safeSend(payload) {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-  socket.send(JSON.stringify(payload));
-  return true;
-}
-function emitError(code, message, requestId = null, detail = null) {
-  safeSend({ type: 'error', code, message, requestId, detail });
-}
+const novaWatchBridge = novaWatchBridgeApi ? novaWatchBridgeApi.createNovaWatchBridge({ backgroundDispatchApi, safeSend, getTarget: () => ({ tabId: targetTabId, providerId: targetProviderId }), getChrome: () => chrome }) : null;
+function safeSend(payload) { if (!socket || socket.readyState !== WebSocket.OPEN) return false; socket.send(JSON.stringify(payload)); return true; }
+function emitError(code, message, requestId = null, detail = null) { safeSend({ type: 'error', code, message, requestId, detail }); }
 let loadProviderTargets = null;
-async function getProviderTabs() {
-  if (!loadProviderTargets) throw new Error('Provider target loader is not initialized.');
-  return loadProviderTargets();
-}
-function currentTargetFromTabs(tabs) {
-  if (targetTabId == null || !targetProviderId) return null;
-  return tabs.find((tab) => tab.id === targetTabId && tab.providerId === targetProviderId) || null;
-}
+async function getProviderTabs() { if (!loadProviderTargets) throw new Error('Provider target loader is not initialized.'); return loadProviderTargets(); }
+function currentTargetFromTabs(tabs) { return (targetTabId == null || !targetProviderId) ? null : tabs.find((tab) => tab.id === targetTabId && tab.providerId === targetProviderId) || null; }
 function getTabPublishController() {
   if (tabPublishController) return tabPublishController;
   tabPublishController = createTabPublishController({
@@ -302,6 +289,7 @@ async function handleBridgeCommand(msg) {
       safeSend({ type: 'prompt_accepted', requestId: msg.requestId, tabId: Number(tab.id), providerId: provider.id, providerName: provider.name, submissionMode, deliveryProof, observedAt: Date.now() });
       return;
     }
+    if (novaWatchBridge && await novaWatchBridge.handleBridgeCommand(msg)) return;
     if (msg.type === 'capture_latest') {
       const warmQualification = msg.qualification?.targetMode === 'preexisting-warm';
       const authorized = msg.qualification?.runId ? await qualificationControl.assertPromptTarget({ runId: msg.qualification.runId }) : null;
@@ -361,26 +349,20 @@ async function connect() {
     }
     socket = new WebSocket(WS_URL);
     socket.addEventListener('open', () => {
-      socket.send(JSON.stringify({ type: 'hello', role: 'extension' }));
+      socket.send(JSON.stringify({ type: 'hello', role: 'extension', novawatchReceiptV2: true }));
       safeSend({ type: 'extension_hello', version: chrome.runtime.getManifest().version });
       clearInterval(heartbeatTimer);
       heartbeatTimer = setInterval(() => { safeSend({ type: 'ping', at: Date.now() }); finalDelivery.flush(); }, 20000); finalDelivery.restoreSoon();
     });
     socket.addEventListener('message', (event) => { try { const msg = JSON.parse(event.data); if (!finalDelivery.onReceipt(msg)) handleBridgeCommand(msg); } catch (error) { emitError('BAD_SERVER_MESSAGE', error.message); } });
-    socket.addEventListener('close', () => {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-      socket = null;
-      tabPublishController?.reset();
-      reconnectTimer = setTimeout(connect, 1200);
-    });
+    socket.addEventListener('close', () => { clearInterval(heartbeatTimer); heartbeatTimer = null; socket = null; tabPublishController?.reset(); reconnectTimer = setTimeout(connect, 1200); });
     socket.addEventListener('error', () => {});
-  } finally {
-    connectInFlight = false;
-  }
+  } finally { connectInFlight = false; }
 }
 if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    const novaHandled = novaWatchBridge?.handleRuntimeMessage(msg, sender, sendResponse);
+    if (novaHandled !== null && novaHandled !== undefined) return novaHandled || undefined;
     if (providerHealthApi.handle(msg, sender, { providerForUrl, safeSend, scheduleTabPublish })) return;
     const allowed = new Set(['response_partial', 'response_final', 'response_activity', 'activity_update', 'adapter_error']);
     if (!allowed.has(msg?.type)) return;
@@ -438,3 +420,4 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { getSearchResultsWithCollapsedRecovery, isAiStudioTarget, prepareProviderTab, PROVIDERS, getProvider, providerForUrl };
 }
+
