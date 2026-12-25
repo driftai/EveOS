@@ -174,6 +174,8 @@ def main():
     assert_true(health["withProgress"] == 1, "Nexus progress signal missing")
     assert_true(health["withRelatedUrls"] == 1, "Nexus related-url signal missing")
     assert_true(branch["breakdown"]["nexusSignals"]["topTags"]["Video"] == 1, "Nexus tag signal missing")
+    assert_true(branch["breakdown"]["libraryByStatus"]["Reading"] == 1, "library status count missing")
+    assert_true(branch["breakdown"]["libraryByStatus"]["Unknown"] == 2, "library unknown status count missing")
 
     assert_true("bookmarks" not in branch["samples"], "samples.bookmarks should be dropped (bookmarks ship in cardTrees)")
 

@@ -231,12 +231,24 @@ async function probeProgressDispatch(browser) {
                 visible:getComputedStyle(document.querySelector('[data-piano-frontend] > header')).display !== 'none' };
             send({ queue:{ items:[{ queueId:'fixture', label:'Fixture' }] } });
             send({ progress: { status:'complete', index:100, total:100 } });
-            return { during, finalStatic:staticUpdates, finalIndex:live.at(-1), finalState:ports.snapshot().progress.status };
+            const controlsMounted = Boolean(document.querySelector('[data-pxp-workspace-body] > details.piano-pxp-controls'));
+            const sentActions = [];
+            const origPost = document.querySelector('iframe').contentWindow.postMessage;
+            document.querySelector('iframe').contentWindow.postMessage = (msg) => {
+                if (msg && msg.type === 'eveos:piano-frontend-port-command') sentActions.push(msg.action);
+            };
+            window.EveAudioflixPianoFrontend.sync(document.querySelector('#host'));
+            document.querySelector('iframe').contentWindow.postMessage = origPost;
+            return { during, finalStatic:staticUpdates, finalIndex:live.at(-1), finalState:ports.snapshot().progress.status,
+                controlsMounted, syncActions:sentActions };
         });
         assert.deepEqual(result.during, {
             staticUpdates:0, scans:0, live:Array.from({length:30},(_,index)=>index+1),
             label:'30 / 100 events', visible:true,
         });
+        assert.equal(result.controlsMounted, true, 'extended controls details panel must mount in workspace body');
+        assert.ok(result.syncActions.includes('controls:get') && result.syncActions.includes('queue:get'),
+            'front.sync must refresh controls and queue from the iframe');
         assert.equal(result.finalStatic, 2, 'queue updates and completion must still reach static consumers');
         assert.equal(result.finalIndex, 100);
         assert.equal(result.finalState, 'complete');
