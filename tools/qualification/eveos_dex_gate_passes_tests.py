@@ -138,6 +138,27 @@ class DexGatePassesTests(unittest.TestCase):
             self.assertFalse(passes.enabled('verify', False))
             self.assertFalse(passes.enabled('nexus', False))
 
+    def test_guardrails_reuse_and_killed_fixture_isolation_stay_locked(self):
+        import eveos_publication_scope as pub
+        expanded = pub.expand_guardrail_commands(['test:guardrails'])
+        labels = [label for label, _ in expanded]
+        self.assertGreaterEqual(len(expanded), 20)
+        self.assertNotIn('test:guardrails', labels)
+        self.assertNotIn('test:guardrails:shared', labels)
+        self.assertIn('smoke:timed-qualification-contract', labels)
+        with patch.dict(os.environ, {}, clear=False):
+            for key in ('DEX_FULL', 'EVEOS_PUSH_FULL_GUARDRAILS', 'DEX_OBSERVE'):
+                os.environ.pop(key, None)
+            self.assertTrue(pub._can_reuse(False))
+            self.assertFalse(pub._can_reuse(True))
+            for key, val in (('DEX_FULL', '1'), ('EVEOS_PUSH_FULL_GUARDRAILS', '1'), ('DEX_OBSERVE', '0')):
+                with patch.dict(os.environ, {key: val}):
+                    self.assertFalse(pub._can_reuse(False))
+        runner_src = (passes.ROOT / 'tools/smoke/eveos_profile_runner.mjs').read_text(encoding='utf-8')
+        self.assertIn("eveos_publication_scope.py', '--guardrails'", runner_src)
+        ev_src = (passes.ROOT / 'tools/qualification/eveos_timed_qualification_evidence_tests.py').read_text(encoding='utf-8')
+        self.assertIn("slow=runner.gate('slow-fixture',[sys.executable,'-I','-c'", ev_src)
+
 
 if __name__ == '__main__':
     unittest.main()

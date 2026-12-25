@@ -372,6 +372,34 @@ class FootprintTransactions(unittest.TestCase):
             self.assertEqual(check_reuse.record_cases(root, argv, {'': dict(files=[], reads=[])},
                                                       source_stable=True), 0)
 
+    def test_case_shards_deduplicate_shared_files_migrate_inline_and_invalidate(self):
+        import json
+        root = self.repo()
+        argv = ['node', 'suite.js']
+        cmd = ' '.join(argv)
+        check_reuse.record(root, argv, 0, {'fixture.txt': 1}, source_stable=True)
+        rows = {'': dict(files=['fixture.txt'], reads=[]),
+                'node:a.js': dict(files=['other.py'], reads=[], outcome='pass'),
+                'node:b.js': dict(files=['lib.py'], reads=[], outcome='pass')}
+        self.assertEqual(check_reuse.record_cases(root, argv, rows, source_stable=True), 2)
+        raw_main = json.loads((root / store.STORE).read_text(encoding='utf-8'))
+        self.assertFalse(any(' :: ' in k for k in raw_main['checks']), 'cases must stay out of footprints.json')
+        shard = store.shard_path(root / store.STORE, cmd)
+        raw_shard = json.loads(shard.read_text(encoding='utf-8'))
+        self.assertIn('fixture.txt', raw_shard['shared'])
+        self.assertTrue(all('fixture.txt' not in c['files'] for c in raw_shard['cases'].values()))
+        self.assertEqual(sorted(check_reuse.case_carry(root, argv)), ['node:a.js', 'node:b.js'])
+        # Legacy inline case rows in footprints.json must auto-migrate into shards.
+        raw_main['checks']['legacy cmd :: c1'] = dict(exit=0, sourceStable=True, files={'fixture.txt': {'blob': 'x', 'weight': 1}})
+        (root / store.STORE).write_text(json.dumps(raw_main), encoding='utf-8')
+        check_reuse.update_checks(root, {})
+        self.assertNotIn('legacy cmd :: c1', json.loads((root / store.STORE).read_text(encoding='utf-8'))['checks'])
+        self.assertIn('legacy cmd :: c1', store.load_cases(root, 'legacy cmd'))
+        # Invalidating a suite must also invalidate its sharded cases.
+        check_reuse.mark_unstable(root, argv, 1)
+        self.assertEqual(check_reuse.case_carry(root, argv), [])
+        self.assertTrue(all(not r['sourceStable'] for r in store.load_cases(root, cmd).values()))
+
 
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[2] in ('a', 'b', 'hold', 'crash-before', 'crash-after'):
