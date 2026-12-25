@@ -30,15 +30,16 @@ function assert(condition, message) {
 
     const domainCases = [
       ['', ''], ['https://WWW.Mixed.test:9443/path', 'mixed.test'],
-      ['example.com/section', 'example.com'], ['file:///example.html', ''],
-      ['mailto:fixture@example.test', '']
+      ['example.com/section', 'example.com'], ['bücher.example.com/section', 'xn--bcher-kva.example.com'],
+      ['file:///example.html', ''], ['mailto:fixture@example.test', '']
     ];
     const hostPolicyMatches = domainCases.every(([url, expected]) =>
       faviconUtils.getDomainFromUrl(url) === expected && cacheCore.getDomainFromUrl(url) === expected)
       && ['example', 'x.example', 'x.test', 'x.invalid'].every((domain) =>
         faviconUtils.isReservedTestDomain(domain) && cacheCore.buildRemoteUrls(domain).length === 0)
       && cacheCore.buildRemoteUrls('example.com').length === 2
-      && faviconUtils.isLocalContext() === cacheCore.isLocalContext();
+      && faviconUtils.isLocalContext() === true
+      && cacheCore.isLocalContext() === true;
 
     const helperFactory = window.UnidexViewModules?.createCoreHelperFormat;
     const unidexHelpers = typeof helperFactory === 'function' ? helperFactory() : null;
