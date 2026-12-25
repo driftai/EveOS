@@ -352,6 +352,28 @@ def main():
     assert_true(manual_group["counts"]["bookmarks"] == 3, "manual group should include only its selected tab branches")
     assert_true("other" not in manual_group["breakdown"]["bookmarksByWorkspace"], "manual group leaked unrelated workspace")
 
+    nested_state = build_state()
+    nested_state["bookmarks"]["folders"]["main::Alpha"] = {
+        "nodes": [
+            "malformed-non-dict-entry",
+            None,
+            {
+                "id": "fa",
+                "name": "Alpha Folder",
+                "children": [
+                    {"id": "fa-nested", "name": "Nested Child", "subFolders": [{"id": "fa-leaf", "name": "Leaf"}]}
+                ],
+            },
+        ]
+    }
+    nested_summary = build_gemini_context_from_state(
+        nested_state, mode="summary", sample_limit=25, scope="workspace", workspace_id="main"
+    )["payload"]
+    assert_true(
+        nested_summary["breakdown"]["folders"]["byCard"]["main::Alpha"]["folderCount"] == 3,
+        "folder overview must count nested children/subFolders and skip malformed non-dict entries",
+    )
+
     print("GEMINI_CONTEXT_SCOPE_SMOKE_OK")
 
 

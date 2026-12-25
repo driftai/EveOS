@@ -19,7 +19,7 @@
         "js/modules/features/constellation-map/constellation-map.shared.geometry.js",
         "js/modules/features/constellation-map/constellation-map.shared.state.config.js"
       ],
-      "reviewedAt": "c7a1217220ce514be473c917b1b46906da1e0a3b",
+      "reviewedAt": "30518155abde9aca50ac58cafeaf325ae40f0495",
       "contract": "On Nexus projection rejection or synchronous failure after partial rendering, rebuild the selected folder and nested bookmarks from raw data, without projected nodes or the outside root bookmark; retain one tag edge through the shared linker."
     },
     {
