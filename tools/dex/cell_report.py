@@ -12,6 +12,7 @@ The CSV is rebuilt only when the commit or the evidence changed, so asking again
 from collections import defaultdict
 import argparse
 import csv
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -22,6 +23,8 @@ EVIDENCE = ('data/runtime/dex-observations/store.json', 'data/runtime/dex-observ
 COLUMNS = ('cell', 'state', 'fresh_pct', 'band', 'evidence', 'basis', 'sites', 'ran_pct', 'guarded_pct',
            'lines', 'dup_lines', 'unused_defs', 'outdated', 'spread', 'probabilistic_pct', 'dup_peers', 'doc_stale')
 ASSETS = ('.css', '.json', '.html', '.bat', '.cmd', '.ps1', '.sh', '.vbs', '.txt', '.md')
+ATTENTION_BANDS = frozenset(('NEEDS_ACTION', 'RISK', 'PRACTICALLY_DEAD'))
+LINE_CAP = 450
 
 
 def catch_rates(repo):
@@ -111,6 +114,132 @@ def documentation_reading(docs, markdown_files):
                 measuredDocuments=len(docs), checkableReferences=sum(d['refs'] for d in docs.values()),
                 staleReferences=sum(len(d['stale']) for d in docs.values()))
 
+def _num(value):
+    return float(value) if value not in ('', None) else None
+
+
+def area_rollup(rows):
+    """Per-subsystem health summary reusing usefulness.area(path)."""
+    from usefulness import area
+    buckets = defaultdict(list)
+    for r in rows:
+        buckets[area(r['cell'])].append(r)
+    rollup = {}
+    for name, items in sorted(buckets.items()):
+        scored = [r for r in items if _num(r.get('fresh_pct')) is not None]
+        code = [r for r in scored if int(r.get('sites') or 0)]
+        sites = sum(int(r['sites']) for r in code) or 1
+        lines = sum(int(r.get('lines') or 0) for r in scored) or 1
+        w = lambda r: int(r.get('sites') or 0) or int(r.get('lines') or 0) or 1
+        g_rows = [r for r in code if _num(r.get('guarded_pct')) is not None]
+        rollup[name] = dict(
+            cells=len(items), scored=len(scored), unscored=len(items) - len(scored),
+            fresh=round(sum(_num(r['fresh_pct']) * w(r) for r in scored) / (sum(w(r) for r in scored) or 1), 1) if scored else None,
+            probabilistic=round(sum(_num(r['probabilistic_pct']) * (int(r.get('lines') or 0) or 1) for r in scored
+                                    if _num(r.get('probabilistic_pct')) is not None) / lines, 1) if scored else None,
+            ran=round(sum((_num(r.get('ran_pct')) or 0) * int(r['sites']) for r in code) / sites, 1) if code else None,
+            guarded=round(sum(_num(r['guarded_pct']) * int(r['sites']) for r in g_rows) / sites, 1) if g_rows else None,
+            dupCells=sum(1 for r in items if r.get('dup_lines') not in ('', None, 0, '0')),
+            outdatedCells=sum(1 for r in items if r.get('outdated')),
+            spreadCells=sum(1 for r in items if r.get('spread')),
+            needsAttention=sum(1 for r in items if r.get('band') in ATTENTION_BANDS))
+    return rollup
+
+
+def worst_cells(rows, limit, area_name=None):
+    """Lowest-health and investigation-needed cells so aggregates never conceal risk."""
+    from usefulness import area
+    pool = [r for r in rows if (not area_name or area(r['cell']) == area_name) and _num(r.get('fresh_pct')) is not None]
+    pool.sort(key=lambda r: (_num(r['fresh_pct']), _num(r.get('probabilistic_pct')) or 100.0,
+                             -(int(r.get('dup_lines') or 0)), r['cell']))
+    return pool[:limit]
+
+
+def history_path(out):
+    return Path(out).with_name('history.jsonl')
+
+
+def load_history(out):
+    path = history_path(out)
+    if not path.exists():
+        return []
+    entries = []
+    for line in path.read_text(encoding='utf-8').splitlines():
+        try:
+            if line.strip():
+                entries.append(json.loads(line))
+        except ValueError:
+            pass
+    return entries
+
+
+def record_history(out, key, summary):
+    """Append one compact trend snapshot when the commit or evidence fingerprint changes."""
+    entries = load_history(out)
+    if entries and entries[-1].get('fingerprint') == key and entries[-1].get('commit') == summary['commit']:
+        return entries
+    parts = summary['parts']
+    entry = dict(at=datetime.now(timezone.utc).isoformat(timespec='seconds'), commit=summary['commit'],
+                 fingerprint=key, cells=summary['cells'], scored=summary['scored'],
+                 unscored=summary['bands'].get('UNSCORED', 0), life=parts['life'], meanLife=parts.get('meanLife'),
+                 probabilistic=parts['probabilistic'], meanProbabilistic=parts.get('meanProbabilistic'),
+                 ran=summary['ran'], testVitality=parts['testVitality'], dexterity=summary['dexterity'],
+                 docVitality=summary['docVitality'], dupCells=summary['dupCells'],
+                 outdatedCells=summary['outdatedCells'], spreadCells=summary['spreadCells'], probes=summary['probes'])
+    path = history_path(out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as fh:
+        fh.write(json.dumps(entry, sort_keys=True) + '\n')
+    entries.append(entry)
+    return entries
+
+
+def trend_delta(entries):
+    if len(entries) < 2:
+        return None
+    prev, curr = entries[-2], entries[-1]
+    diff = lambda k: (round(curr[k] - prev[k], 1)
+                      if curr.get(k) is not None and prev.get(k) is not None else None)
+    return dict(previousCommit=prev['commit'][:8], previousAt=prev.get('at'),
+                life=diff('life'), probabilistic=diff('probabilistic'), ran=diff('ran'),
+                testVitality=diff('testVitality'), dexterity=diff('dexterity'),
+                unscored=diff('unscored'), dupCells=diff('dupCells'))
+
+
+def load_csv_rows(out):
+    with Path(out).open('r', encoding='utf-8', newline='') as fh:
+        return list(csv.DictReader(fh))
+
+
+def cell_profile(repo, commit, rows, target):
+    """Unified cellular profile: permanent identity, size, clauses, consumers and tests."""
+    from checkout_discovery import CheckoutView
+    from living_identity import derive
+    from usefulness import area
+    norm = target.replace('\\', '/').removeprefix('./')
+    match = next((r for r in rows if r['cell'] == norm), None)
+    if match is None:
+        raise ValueError(f'Cell not found in snapshot: {norm}')
+    ledger, _ = derive(repo, commit)
+    ident = next((rec for rec in ledger['records'] if rec['path'] == norm and rec['state'] == 'active'), None)
+    view = CheckoutView(repo, commit)
+    desc = view.describe(view.paths[norm], 5) if norm in view.paths else {}
+    counts = desc.get('counts', {})
+    as_int = lambda k: int(match[k]) if match.get(k) not in ('', None) else 0
+    return dict(
+        cell=norm, dexId=ident['id'] if ident else None, born=ident['born'][:12] if ident else None,
+        area=area(norm), state=match['state'], band=match['band'],
+        lines=as_int('lines') if match.get('lines') not in ('', None) else None, lineCap=LINE_CAP,
+        freshPct=_num(match.get('fresh_pct')), evidence=match.get('evidence', ''), basis=match.get('basis', ''),
+        sites=as_int('sites'), ranPct=_num(match.get('ran_pct')), guardedPct=_num(match.get('guarded_pct')),
+        probabilisticPct=_num(match.get('probabilistic_pct')), dupLines=as_int('dup_lines'),
+        dupPeers=match.get('dup_peers', '').split() if match.get('dup_peers') else [],
+        unusedDefs=as_int('unused_defs'), outdated=match.get('outdated', ''), spread=bool(match.get('spread')),
+        docStale=match.get('doc_stale', '').split() if match.get('doc_stale') else [],
+        consumers=counts.get('consumers', 0), tests=counts.get('tests', 0),
+        candidateTests=[t['path'] for t in desc.get('candidateTests', ())])
+
+
 def build(repo, ref, parser_path):
     from analyzer_evidence import duplicates
     from freshness import Snapshot, report
@@ -157,17 +286,30 @@ def build(repo, ref, parser_path):
     by_sites = lambda key: round(sum((r[key] or 0) * r['sites'] for r in code if r[key] != '') / sites, 1)
     life = round(sum(r['fresh_pct'] * (r['sites'] or r['lines']) for r in scored) /
                  (sum(r['sites'] or r['lines'] for r in scored) or 1), 1)
+    mean_life = round(sum(r['fresh_pct'] for r in scored) / len(scored), 1) if scored else None
     prob = round(sum(r['probabilistic_pct'] * r['lines'] for r in scored) / lines, 1)
+    mean_prob = round(sum(r['probabilistic_pct'] for r in scored) / len(scored), 1) if scored else None
     guarded = by_sites('guarded_pct') if rate else None
+    direct_cells = sum(1 for r in scored if (r.get('ran_pct') not in ('', None, 0, 0.0)
+                                             or r.get('evidence') == 'DOC_REFERENCES'))
+    evidence_cov = round(100 * direct_cells / len(scored), 1) if scored else 0.0
     bands = defaultdict(int)
     for r in rows:
         bands[r['band']] += 1
-    parts = dict(life=life, probabilistic=prob, testVitality=guarded)
+    dup_cells = sum(1 for r in rows if r.get('dup_lines') not in ('', None))
+    outdated_cells = sum(1 for r in rows if r.get('outdated'))
+    spread_cells = sum(1 for r in rows if r.get('spread'))
+    attention = dict(nearDead=bands.get('PRACTICALLY_DEAD', 0), risk=bands.get('RISK', 0),
+                     needsAction=bands.get('NEEDS_ACTION', 0), unscored=bands.get('UNSCORED', 0),
+                     dupCells=dup_cells, outdatedCells=outdated_cells, spreadCells=spread_cells,
+                     staleDocRefs=doc_evidence['staleReferences'])
+    parts = dict(life=life, meanLife=mean_life, probabilistic=prob, meanProbabilistic=mean_prob,
+                 testVitality=guarded)
     summary = dict(schema='eveos.dex.cells.v2', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
-                   scored=len(scored), fresh=life, ran=by_sites('ran_pct'), guarded=guarded,
-                   probes=probe_sample['measured'], probeEvidence=probe_sample, overlapEvidence=overlap,
-                   bands=dict(sorted(bands.items())), dupCells=sum(1 for r in rows if r.get('dup_lines') not in ('', None)),
-                   outdatedCells=sum(1 for r in rows if r.get('outdated')), spreadCells=sum(1 for r in rows if r.get('spread')),
+                   scored=len(scored), fresh=life, meanFresh=mean_life, ran=by_sites('ran_pct'), guarded=guarded,
+                   evidenceCoverage=evidence_cov, probes=probe_sample['measured'], probeEvidence=probe_sample,
+                   overlapEvidence=overlap, bands=dict(sorted(bands.items())), needsAttention=attention,
+                   areas=area_rollup(rows), dupCells=dup_cells, outdatedCells=outdated_cells, spreadCells=spread_cells,
                    docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
                    staleDocRefs=doc_evidence['staleReferences'], docEvidence=doc_evidence,
                    parts=parts, dexterity=None if guarded is None else round((life + prob + guarded) / 3, 1),
@@ -181,6 +323,10 @@ def arguments(sub):
     p.add_argument('--ref', default='HEAD')
     p.add_argument('--flow-parser', type=Path)
     p.add_argument('--out', type=Path, help='CSV path (default data/runtime/dex-cells/cells.csv)')
+    p.add_argument('--cell', help='Show full cellular profile (DEX ID, clauses, consumers, tests) for one path')
+    p.add_argument('--area', help='Filter summary and worst list to one subsystem area (e.g. js/audioflix)')
+    p.add_argument('--worst', type=int, metavar='N', help='Show N lowest-health cells needing attention')
+    p.add_argument('--history', action='store_true', help='Show recent historical Dexterity score snapshots')
     p.add_argument('--json', action='store_true', help='Print the summary as JSON')
 
 
@@ -193,6 +339,7 @@ def cli(args):
     meta = out.with_suffix('.json')
     key = fingerprint(repo, commit)
     cached = json.loads(meta.read_text()) if meta.exists() else {}
+    rows = None
     if cached.get('fingerprint') == key and out.exists():
         summary = cached['summary']
     else:
@@ -203,16 +350,68 @@ def cli(args):
             writer.writeheader()
             writer.writerows(sorted(rows, key=lambda r: r['cell']))
         meta.write_text(json.dumps(dict(fingerprint=key, summary=summary), indent=1))
+    history = record_history(out, key, summary)
+    if getattr(args, 'cell', None):
+        rows = rows if rows is not None else load_csv_rows(out)
+        profile = cell_profile(repo, commit, rows, args.cell)
+        if args.json:
+            print(json.dumps(profile, sort_keys=True))
+            return
+        print(f"DEX_CELL {profile['cell']} | id={profile['dexId']} | area={profile['area']} | band={profile['band']}")
+        print(f"  size={profile['lines']}/{LINE_CAP} lines | fresh={profile['freshPct']}% ({profile['evidence']}/{profile['basis']}) "
+              f"| sites={profile['sites']} ran={profile['ranPct']}% guarded={profile['guardedPct']}%")
+        print(f"  probabilistic={profile['probabilisticPct']}% | dupLines={profile['dupLines']} unusedDefs={profile['unusedDefs']} "
+              f"outdated={profile['outdated'] or 'no'} spread={profile['spread']} | consumers={profile['consumers']} tests={profile['tests']}")
+        if profile['dupPeers']:
+            print(f"  dupPeers: {', '.join(profile['dupPeers'][:5])}")
+        if profile['candidateTests']:
+            print(f"  testLeads: {', '.join(profile['candidateTests'][:5])}")
+        if profile['docStale']:
+            print(f"  staleDocRefs: {', '.join(profile['docStale'][:5])}")
+        return
+    if getattr(args, 'history', False):
+        recent = history[-10:]
+        if args.json:
+            print(json.dumps(recent, sort_keys=True))
+            return
+        print(f"DEX_HISTORY {len(recent)} of {len(history)} snapshots:")
+        for h in recent:
+            print(f"  {h['at']} {h['commit'][:8]} dex={h['dexterity']} life={h['life']} prob={h['probabilistic']} "
+                  f"ran={h['ran']}% tv={h['testVitality']} unscored={h['unscored']} probes={h['probes']}")
+        return
+    area_name = getattr(args, 'area', None)
+    worst_n = getattr(args, 'worst', None)
+    if area_name or worst_n:
+        rows = rows if rows is not None else load_csv_rows(out)
+        area_stats = summary.get('areas', {}).get(area_name) if area_name else None
+        if area_name and area_stats is None:
+            raise ValueError(f'Unknown area {area_name!r}; known: {", ".join(sorted(summary.get("areas", {}))[:10])}')
+        picks = worst_cells(rows, worst_n or 10, area_name=area_name)
+        payload = dict(commit=summary['commit'], area=area_name, areaSummary=area_stats, worst=picks)
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+            return
+        if area_stats:
+            print(f"DEX_AREA {area_name}: cells={area_stats['cells']} scored={area_stats['scored']} "
+                  f"fresh={area_stats['fresh']}% prob={area_stats['probabilistic']}% ran={area_stats['ran']}% "
+                  f"guarded={area_stats['guarded']}% attention={area_stats['needsAttention']}")
+        for r in picks:
+            print(f"  {r['band']:<16} fresh={r['fresh_pct']}% prob={r['probabilistic_pct']}% "
+                  f"ran={r['ran_pct'] or '-'}% dup={r['dup_lines'] or 0} {r['cell']}")
+        return
+    delta = trend_delta(history)
     if args.json:
-        print(json.dumps(summary, sort_keys=True))
+        print(json.dumps(dict(summary, trend=delta) if delta else summary, sort_keys=True))
         return
     parts, score = summary['parts'], summary['dexterity']
-    print(f"DEX_DEXTERITY {score if score is not None else 'UNMEASURED'} = mean(life {parts['life']}, "
-          f"probabilistic {parts['probabilistic']}, testVitality {parts['testVitality']}) advisory, {summary['commit'][:8]}")
+    print(f"DEX_DEXTERITY {score if score is not None else 'UNMEASURED'} = mean(life {parts['life']} [mean {parts.get('meanLife')}], "
+          f"probabilistic {parts['probabilistic']} [mean {parts.get('meanProbabilistic')}], testVitality {parts['testVitality']}) advisory, {summary['commit'][:8]}")
     print(f"DEX_CELLS cells={summary['cells']} scored={summary['scored']} ran={summary['ran']}% "
-          f"dupCells={summary['dupCells']} spreadCells={summary['spreadCells']} outdatedCells={summary['outdatedCells']} "
-          f"bands={summary['bands']} csv={out}")
-
+          f"evidenceCov={summary.get('evidenceCoverage')}% dupCells={summary['dupCells']} "
+          f"spreadCells={summary['spreadCells']} outdatedCells={summary['outdatedCells']} bands={summary['bands']} csv={out}")
+    if delta:
+        print(f"DEX_TREND vs {delta['previousCommit']}: dex={delta['dexterity']} life={delta['life']} "
+              f"ran={delta['ran']}% tv={delta['testVitality']} unscored={delta['unscored']}")
     docs = summary['docEvidence']
     print(f"DEX_DOCUMENTATION_VITALITY {summary['docVitality']} measuredDocs={docs['measuredDocuments']}/"
           f"{docs['markdownFiles']} references={docs['checkableReferences']} stale={docs['staleReferences']}")

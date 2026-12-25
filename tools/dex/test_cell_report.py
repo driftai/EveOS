@@ -106,6 +106,43 @@ class CellReport(unittest.TestCase):
         self.assertEqual((estimate['percent'], estimate['evidenceLevel'], estimate['priorBasis']),
                          (75.0, 'THIN', 'observed-read'))
 
+    def test_area_rollup_and_worst_cells_surface_risks(self):
+        rows = [
+            dict(cell='js/modules/features/audioflix/a.js', fresh_pct=90.0, band='MAINTAINABLE',
+                 sites=20, lines=30, ran_pct=80.0, guarded_pct=40.0, probabilistic_pct=100.0, dup_lines='', outdated='', spread=''),
+            dict(cell='js/modules/features/audioflix/b.js', fresh_pct=45.0, band='RISK',
+                 sites=10, lines=15, ran_pct=0.0, guarded_pct=0.0, probabilistic_pct=70.0, dup_lines=5, outdated='yes', spread='yes'),
+            dict(cell='server/x.py', fresh_pct='', band='UNSCORED',
+                 sites=0, lines='', ran_pct='', guarded_pct='', probabilistic_pct='', dup_lines='', outdated='', spread=''),
+        ]
+        rollup = cell_report.area_rollup(rows)
+        af = rollup['js/audioflix']
+        self.assertEqual((af['cells'], af['scored'], af['unscored'], af['needsAttention']), (2, 2, 0, 1))
+        self.assertEqual((af['dupCells'], af['outdatedCells'], af['spreadCells']), (1, 1, 1))
+        self.assertEqual(rollup['server']['unscored'], 1)
+        worst = cell_report.worst_cells(rows, 5, area_name='js/audioflix')
+        self.assertEqual([r['cell'] for r in worst],
+                         ['js/modules/features/audioflix/b.js', 'js/modules/features/audioflix/a.js'])
+
+    def test_history_records_once_per_fingerprint_and_computes_trend(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'cells.csv'
+            base = dict(commit='a' * 40, cells=10, scored=9, ran=40.0, dexterity=60.0, docVitality=99.0,
+                        dupCells=2, outdatedCells=1, spreadCells=0, probes=10, bands={'UNSCORED': 1},
+                        parts=dict(life=75.0, meanLife=74.0, probabilistic=99.0, meanProbabilistic=98.0, testVitality=10.0))
+            entries = cell_report.record_history(out, 'fp1', base)
+            self.assertEqual(len(entries), 1)
+            self.assertIsNone(cell_report.trend_delta(entries))
+            entries = cell_report.record_history(out, 'fp1', base)  # Deduplicated on same commit+fingerprint.
+            self.assertEqual(len(entries), 1)
+            newer = dict(base, commit='b' * 40, ran=50.0, dexterity=65.0,
+                         parts=dict(base['parts'], life=80.0, testVitality=15.0))
+            entries = cell_report.record_history(out, 'fp2', newer)
+            self.assertEqual(len(entries), 2)
+            delta = cell_report.trend_delta(entries)
+            self.assertEqual((delta['dexterity'], delta['life'], delta['ran'], delta['testVitality']),
+                             (5.0, 5.0, 10.0, 5.0))
+
 
 if __name__ == '__main__':
     unittest.main()
