@@ -240,9 +240,13 @@ class Usefulness(unittest.TestCase):
 
     def test_windows_npm_footprint_routes(self):
         self.assertEqual(usefulness.runner('npm.cmd run --silent smoke:fixture'),'npm run --silent smoke:fixture')
+        self.assertEqual(usefulness.runner('node tools/smoke/x_smoke.js'), 'node tools/smoke/x_smoke.js')
+        self.assertEqual(usefulness.runner('python -B tools/dex/test_x.py'), 'python -B tools/dex/test_x.py')
         with patch.object(usefulness.os,'name','nt'):
             self.assertEqual(usefulness.command_of('npm run --silent smoke:fixture',{})[0],
                              ['npm.cmd','run','--silent','smoke:fixture'])
+        self.assertEqual(usefulness.command_of('python -B tools/dex/test_x.py', {})[0][1:],
+                         ['-B', 'tools/dex/test_x.py'])
         self.assertEqual(usefulness.command_of('node --test path with space.js',{})[0],
                          ['node','--test','path with space.js'])
 

@@ -277,6 +277,8 @@ def _run_probes(args, root, worktree):
     pool = candidates(root, parser, args.budget, timings, args.max_checks)
     if crit_filter := getattr(args, 'criticality', None):
         pool = [r for r in pool if r.get('criticality') == crit_filter]
+    if area_filter := getattr(args, 'area', None):
+        pool = [r for r in pool if r.get('area') in set(area_filter)]
     random.Random(args.seed).shuffle(pool)
     pool.sort(key=lambda r: CRITICALITY_ORDER.get(r.get('criticality', 'STANDARD'), 2))
     by_area = {}
@@ -433,5 +435,6 @@ def arguments(sub):
     p.add_argument('--max-checks', type=int, default=6)
     p.add_argument('--group', type=int, default=4, help='statements removed together per run (1 = one at a time)')
     p.add_argument('--criticality', choices=('CRITICAL', 'HIGH', 'STANDARD', 'LOW'), help='focus probes on one criticality tier')
+    p.add_argument('--area', action='append', help='focus probes on one or more subsystem areas (repeatable)')
 
 COMMAND = 'useful'
