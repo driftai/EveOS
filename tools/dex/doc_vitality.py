@@ -47,11 +47,25 @@ def join(base, value):
     return posixpath.normpath(posixpath.join(base, value)).rstrip('/') if base else posixpath.normpath(value).rstrip('/')
 
 
+def resolve_relative(doc, value):
+    """Resolve a ./ or ../ relative path against the document's folder; None if it escapes repo root."""
+    norm = posixpath.normpath(posixpath.join(posixpath.dirname(doc), value)).rstrip('/')
+    if not norm or norm == '.' or norm == '..' or norm.startswith('../'):
+        return None
+    return norm
+
+
 def checkable(doc, kind, value, ctx):
     """Only references that clearly point into this repository count: a model id or a runtime path does not."""
     paths, dirs, scripts, commands = ctx
     if kind != 'path':
         return True
+    if value.startswith('../'):
+        rel = resolve_relative(doc, value)
+        if not rel:
+            return False
+        head = rel.split('/')[0]
+        return head in paths or head in dirs
     value = value[2:] if value.startswith('./') else value
     head = value.split('/')[0]
     return head not in ('.', '..') and any(join(b, head) in paths or join(b, head) in dirs for b in bases(doc))
@@ -63,6 +77,9 @@ def resolves(doc, kind, value, ctx):
         return any(value in names for names in scripts.values())  # Docs often `cd` into a subproject first.
     if kind == 'dex':
         return value in commands
+    if value.startswith('../'):
+        rel = resolve_relative(doc, value)
+        return bool(rel and (rel in paths or rel in dirs))
     value = value[2:] if value.startswith('./') else value
     return any(join(b, value) in paths or join(b, value) in dirs for b in bases(doc))
 
@@ -101,21 +118,29 @@ def measure_all(repo, docs, text, paths, retired=()):
     """
     ctx = context(list(paths) + list(retired), text)
     refs = {doc: {(k, v) for k, v in references(doc, text.get(doc, '')) if checkable(doc, k, v, ctx)} for doc in docs}
-    wanted = sorted({candidate + tail for doc in docs for k, v in refs[doc] if k == 'path'
-                     for b in bases(doc)[:1] + [''] for candidate in [join(b, v[2:] if v.startswith('./') else v)]
-                     for tail in ('', '/')})
-    # Git's -z protocol is byte-exact on Windows too: text-mode stdin turns LF
-    # into CRLF and check-ignore quotes the resulting literal carriage returns.
-    payload = b'\0'.join(p.encode('utf-8') for p in wanted) + (b'\0' if wanted else b'')
-    result = subprocess.run(['git', '-C', str(repo), 'check-ignore', '--no-index', '-z', '--stdin'],
-                            input=payload, capture_output=True)
-    if result.returncode not in (0, 1):
-        raise ValueError('Could not determine ignored documentation references')
-    ignored = {p.decode('utf-8') for p in result.stdout.split(b'\0') if p}
+    def candidates(doc, v):
+        if v.startswith('../'):
+            rel = resolve_relative(doc, v)
+            return [rel] if rel else []
+        v = v[2:] if v.startswith('./') else v
+        return [join(b, v) for b in bases(doc)[:1] + ['']]
+    wanted = sorted({candidate + tail for doc in docs for k, v in refs[doc]
+                     if k == 'path' and not resolves(doc, k, v, ctx)
+                     for candidate in candidates(doc, v) for tail in ('', '/')})
+    ignored = set()
+    if wanted:
+        # Git's -z protocol is byte-exact on Windows too: text-mode stdin turns LF
+        # into CRLF and check-ignore quotes the resulting literal carriage returns.
+        payload = b'\0'.join(p.encode('utf-8') for p in wanted) + b'\0'
+        result = subprocess.run(['git', '-C', str(repo), 'check-ignore', '--no-index', '-z', '--stdin'],
+                                input=payload, capture_output=True)
+        if result.returncode not in (0, 1):
+            raise ValueError('Could not determine ignored documentation references')
+        ignored = {p.decode('utf-8') for p in result.stdout.split(b'\0') if p}
     results = {}
     for doc in docs:
-        keep = {(k, v) for k, v in refs[doc] if k != 'path' or not any(
-            join(b, v[2:] if v.startswith('./') else v) + tail in ignored for b in bases(doc)[:1] + [''] for tail in ('', '/'))}
+        keep = {(k, v) for k, v in refs[doc] if k != 'path' or resolves(doc, k, v, ctx) or not any(
+            candidate + tail in ignored for candidate in candidates(doc, v) for tail in ('', '/'))}
         if len(keep) >= MIN_REFS:
             stale = sorted(f'{k}:{v}' for k, v in keep if not resolves(doc, k, v, ctx))
             results[doc] = dict(refs=len(keep), stale=stale, percent=round(100 * (len(keep) - len(stale)) / len(keep), 1))

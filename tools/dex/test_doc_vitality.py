@@ -51,6 +51,12 @@ class DocVitality(unittest.TestCase):
                         '`npm run smoke:core`', retired=['tools/old.py'])
         self.assertEqual((got['refs'], got['stale']), (3, []))
 
+    def test_parent_relative_markdown_links_resolve_and_flag_stale_targets(self):
+        got = self.read('docs/GUIDE.md', '[main](../tools/app/main.py) [cli](../tools/dex/cli.py) '
+                        '[gone](../tools/app/gone.py) [escape](../../outside/secret.py)')
+        self.assertEqual((got['refs'], got['stale'], got['percent']),
+                         (3, ['path:../tools/app/gone.py'], 66.7))
+
 
 if __name__ == '__main__':
     unittest.main()
