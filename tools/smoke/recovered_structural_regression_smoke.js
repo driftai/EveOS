@@ -64,7 +64,7 @@ run(
 
 run(
     resolvePython(ROOT),
-    ['-m', 'pytest', ...pythonContracts, '-q'],
+    ['-B', '-m', 'pytest', '-p', 'no:cacheprovider', ...pythonContracts, '-q'],
     'recovered structural Python contracts'
 );
 

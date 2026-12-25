@@ -97,7 +97,7 @@ function prunePublishFootprints(fpPath) {
         const kept = {};
         let dropped = 0;
         for (const [k, v] of Object.entries(doc.checks)) {
-            if (k.startsWith('npm run --silent smoke:') || /browser_smoke\.(?:c|m)?js\b/.test(k)) {
+            if (/^npm(?:\.cmd)? run\b/.test(k) || /browser_smoke\.(?:c|m)?js\b/.test(k)) {
                 dropped += 1;
                 continue;
             }

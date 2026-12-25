@@ -204,7 +204,7 @@ def run_publication(scripts, *, fresh=False):
         pending.append((label, argv))
     # Longest Processing Time first minimizes parallel makespan across workers.
     pending.sort(key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
-    child_env = {**os.environ, 'DEX_SKIP_WHOLE_DECIDE': '1'} if dex_reuse is not None else None
+    child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if dex_reuse is not None else {})}
 
     def execute_one(item):
         label, argv = item
@@ -291,7 +291,7 @@ def run_profile_leaves(scripts, *, fresh=False):
     parallel_items = sorted([it for it in pending if is_parallel_safe_leaf(it[1])],
                             key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
     serial_items = [it for it in pending if not is_parallel_safe_leaf(it[1])]
-    child_env = {**os.environ, 'DEX_SKIP_WHOLE_DECIDE': '1'} if use_reuse else None
+    child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if use_reuse else {})}
 
     def execute_one(item):
         label, argv = item
