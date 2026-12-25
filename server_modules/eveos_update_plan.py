@@ -22,8 +22,11 @@ from .eveos_web_fingerprint import (
     _IGNORED_TOP_LEVEL,
     _SOURCE_SUFFIXES,
     _file_digest,
+    _git_ls_files,
     _is_ignored,
     _is_source,
+    _make_gitignore_matcher,
+    _walk_unignored,
 )
 
 
@@ -130,29 +133,11 @@ def _classify(relative: str) -> tuple[str, ...]:
 
 
 def _git_source_paths(root: Path) -> list[Path] | None:
-    """Respect checkout ignore rules without hashing downloaded runtimes or user state.
-
-    Tracked files remain visible even when an ignore pattern matches them. New untracked
-    source is included; a source archive without Git retains the filesystem fallback.
-    """
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3.0,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except (OSError, subprocess.SubprocessError):
+    """Respect checkout ignore rules without hashing downloaded runtimes or user state."""
+    entries = _git_ls_files(root)
+    if entries is None:
         return None
-    if result.returncode != 0:
-        return None
-    paths = []
-    for relative in sorted(set(result.stdout.decode("utf-8").split("\0"))):
-        parts = Path(relative).parts
-        if not parts or Path(relative).is_absolute() or ".." in parts:
-            continue
-        if relative in _ROOT_SOURCES or parts[0] in _SCAN_ROOTS:
-            paths.append(root / relative)
-    return paths
+    return [root / rel for rel in entries if rel in _ROOT_SOURCES or Path(rel).parts[0] in _SCAN_ROOTS]
 
 
 def _iter_source_paths(root: Path):
@@ -160,47 +145,13 @@ def _iter_source_paths(root: Path):
     if checkout is not None:
         yield from checkout
         return
-    # Without Git metadata, conservatively honor literal root ignore paths. This
-    # is not a replacement for Git's full wildmatch/nested-ignore semantics.
-    try:
-        rules = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
-        rules = []
-    excluded, restored = set(), set()
-    for rule in rules:
-        rule = rule.strip()
-        if not rule or rule.startswith("#") or any(char in rule for char in "*?["):
-            continue
-        destination = restored if rule.startswith("!") else excluded
-        relative = rule.lstrip("!").strip("/")
-        if relative:
-            destination.add(relative)
-    def ignored(path, directory=False):
-        relative = path.relative_to(root).as_posix()
-        if any(relative == entry or relative.startswith(entry + "/") for entry in restored):
-            return False
-        # Traverse to explicit re-inclusions without unignoring their siblings.
-        if directory and any(entry.startswith(relative + "/") for entry in restored):
-            return False
-        return any(relative == entry or relative.startswith(entry + "/") for entry in excluded)
-
+    ignored = _make_gitignore_matcher(root)
     for filename in _ROOT_SOURCES:
         candidate = root / filename
         if not ignored(candidate) and candidate.is_file():
             yield candidate
     for root_name in _SCAN_ROOTS:
-        base = root / root_name
-        if not base.is_dir():
-            continue
-        for directory, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(name for name in dirnames
-                                 if name not in _IGNORED_PARTS and not name.endswith("-venv")
-                                 and name != ".browser-ai-bridge" and not name.startswith(".camofox-staging-")
-                                 and not ignored(Path(directory) / name, directory=True))
-            for filename in sorted(filenames):
-                candidate = Path(directory) / filename
-                if not ignored(candidate):
-                    yield candidate
+        yield from _walk_unignored(root / root_name, ignored)
 
 
 def _source_record(root: Path, path: Path):

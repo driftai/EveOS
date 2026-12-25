@@ -1,8 +1,4 @@
-const path = require('path');
-const { launchChromiumOrConnect } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { FILE_URL, buildGridSeedPayload, openSeededDashboardContext } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildPayload() {
     const links = [];
@@ -24,34 +20,15 @@ function buildPayload() {
         }
     }
 
-    return {
-        links,
-        bookmarkFolders: {},
-        config: {
-            activeWorkspace: 'main',
-            viewMode: 'grid',
-            workspaces: [{ id: 'main', name: 'Main', icon: 'M', subTabs: [] }],
-            categoryOrder,
-            collapsed: [],
-            collapsedTabs: [],
-            foldersCollapsed: [],
-            linksCollapsed: [],
-            hideStats: [],
-            scrollableCategories: false
-        }
-    };
+    return buildGridSeedPayload(links, categoryOrder);
 }
 
 (async () => {
-    const { browser } = await launchChromiumOrConnect({ headless: true });
-    const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
     const payload = buildPayload();
-
-    await context.addInitScript((seed) => {
-        localStorage.setItem('eveV22Data', JSON.stringify(seed.links));
-        localStorage.setItem('eveV22Config', JSON.stringify(seed.config));
-        localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(seed.bookmarkFolders));
-
+    const { browser, context, page, warnings } = await openSeededDashboardContext({
+        payload,
+        viewport: { width: 1500, height: 1000 },
+        initScript: () => {
         window.__delayedUnloadRenderEvents = [];
         window.__delayedUnloadGridEvents = [];
         const start = Date.now();
@@ -90,14 +67,8 @@ function buildPayload() {
             observer.observe(grid, { childList: true, subtree: false });
             clearInterval(gridWrapTimer);
         }, 5);
-    }, payload);
-
-    const page = await context.newPage();
-    const warnings = [];
-    page.on('console', (message) => {
-        if (['error', 'warning'].includes(message.type())) warnings.push(`${message.type()}: ${message.text()}`);
+        }
     });
-    page.on('pageerror', (error) => warnings.push(`pageerror: ${error.message}`));
 
     try {
         await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });

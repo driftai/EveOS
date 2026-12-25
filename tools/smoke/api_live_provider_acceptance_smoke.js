@@ -1,43 +1,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
-const net = require('net');
 const { spawn } = require('child_process');
 const { launchChromiumOrConnect } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-async function getFreePort() {
-    return new Promise((resolve, reject) => {
-        const probe = net.createServer();
-        probe.unref();
-        probe.once('error', reject);
-        probe.listen(0, '127.0.0.1', () => {
-            const { port } = probe.address();
-            probe.close((error) => error ? reject(error) : resolve(port));
-        });
-    });
-}
-
-async function waitForStatus(url, timeoutMs = 30000) {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-        const ok = await new Promise((resolve) => {
-            const req = http.get(url, (res) => {
-                res.resume();
-                resolve(res.statusCode === 200);
-            });
-            req.on('error', () => resolve(false));
-            req.setTimeout(1000, () => {
-                req.destroy();
-                resolve(false);
-            });
-        });
-        if (ok) return;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    throw new Error(`Timed out waiting for ${url}`);
-}
+const { REPO_ROOT, getFreePort, waitForStatus } = require('./helpers/file-url-seed-smoke.cjs');
 
 async function main() {
     const port = await getFreePort();

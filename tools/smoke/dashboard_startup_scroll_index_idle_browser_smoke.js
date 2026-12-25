@@ -1,8 +1,4 @@
-const path = require('path');
-const { launchChromiumOrConnect } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { FILE_URL, buildGridSeedPayload, openSeededDashboardContext } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildPayload() {
     const links = [];
@@ -23,61 +19,27 @@ function buildPayload() {
         }
     }
 
-    return {
-        links,
-        bookmarkFolders: {},
-        config: {
-            activeWorkspace: 'main',
-            viewMode: 'grid',
-            workspaces: [{ id: 'main', name: 'Main', icon: 'M', subTabs: [] }],
-            categoryOrder,
-            collapsed: [],
-            collapsedTabs: [],
-            foldersCollapsed: [],
-            linksCollapsed: [],
-            hideStats: [],
-            scrollableCategories: false
-        }
-    };
+    return buildGridSeedPayload(links, categoryOrder);
 }
 
 (async () => {
-    const { browser } = await launchChromiumOrConnect({ headless: true });
-    const context = await browser.newContext({ viewport: { width: 1500, height: 900 } });
-    const payload = buildPayload();
-
-    await context.addInitScript((seed) => {
-        localStorage.setItem('eveV22Data', JSON.stringify(seed.links));
-        localStorage.setItem('eveV22Config', JSON.stringify(seed.config));
-        localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(seed.bookmarkFolders));
-
-        window.__startupScrollProbe = {
-            ticks: [],
-            longTasks: [],
-            indexStates: []
-        };
-
-        try {
-            const observer = new PerformanceObserver((list) => {
-                list.getEntries().forEach((entry) => {
-                    window.__startupScrollProbe.longTasks.push({
-                        startTime: entry.startTime,
-                        duration: entry.duration
+    const { browser, context, page, warnings } = await openSeededDashboardContext({
+        payload: buildPayload(),
+        viewport: { width: 1500, height: 900 },
+        initScript: () => {
+            window.__startupScrollProbe = { ticks: [], longTasks: [], indexStates: [] };
+            try {
+                const observer = new PerformanceObserver((list) => {
+                    list.getEntries().forEach((entry) => {
+                        window.__startupScrollProbe.longTasks.push({ startTime: entry.startTime, duration: entry.duration });
                     });
                 });
-            });
-            observer.observe({ entryTypes: ['longtask'] });
-        } catch (error) {
-            window.__startupScrollProbe.longTaskObserverError = String(error && error.message || error);
+                observer.observe({ entryTypes: ['longtask'] });
+            } catch (error) {
+                window.__startupScrollProbe.longTaskObserverError = String(error && error.message || error);
+            }
         }
-    }, payload);
-
-    const page = await context.newPage();
-    const warnings = [];
-    page.on('console', (message) => {
-        if (['error', 'warning'].includes(message.type())) warnings.push(`${message.type()}: ${message.text()}`);
     });
-    page.on('pageerror', (error) => warnings.push(`pageerror: ${error.message}`));
 
     try {
         await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });

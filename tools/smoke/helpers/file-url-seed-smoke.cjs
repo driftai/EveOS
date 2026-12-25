@@ -1,6 +1,89 @@
 'use strict';
+const http = require('http');
+const net = require('net');
 const path = require('path');
 const { chromium, launchChromiumOrConnect } = require('../playwright-browser');
+
+async function getFreePort() {
+    return new Promise((resolve, reject) => {
+        const probe = net.createServer();
+        probe.unref();
+        probe.once('error', reject);
+        probe.listen(0, '127.0.0.1', () => {
+            const { port } = probe.address();
+            probe.close((error) => (error ? reject(error) : resolve(port)));
+        });
+    });
+}
+
+async function waitForStatus(url, timeoutMs = 30000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+        const ok = await new Promise((resolve) => {
+            const req = http.get(url, (res) => { res.resume(); resolve(res.statusCode === 200); });
+            req.on('error', () => resolve(false));
+            req.setTimeout(1000, () => { req.destroy(); resolve(false); });
+        });
+        if (ok) return;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw new Error(`Timed out waiting for ${url}`);
+}
+
+function buildGridSeedPayload(links, categoryOrder) {
+    return {
+        links,
+        bookmarkFolders: {},
+        config: {
+            activeWorkspace: 'main',
+            viewMode: 'grid',
+            workspaces: [{ id: 'main', name: 'Main', icon: 'M', subTabs: [] }],
+            categoryOrder,
+            collapsed: [],
+            collapsedTabs: [],
+            foldersCollapsed: [],
+            linksCollapsed: [],
+            hideStats: [],
+            scrollableCategories: false
+        }
+    };
+}
+
+async function openSeededDashboardContext({ payload, viewport = { width: 1500, height: 1000 }, initScript = null } = {}) {
+    const { browser } = await launchChromiumOrConnect({ headless: true });
+    const context = await browser.newContext({ viewport });
+    await context.addInitScript((seed) => {
+        localStorage.setItem('eveV22Data', JSON.stringify(seed.links));
+        localStorage.setItem('eveV22Config', JSON.stringify(seed.config));
+        localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(seed.bookmarkFolders));
+    }, payload);
+    if (typeof initScript === 'function') await context.addInitScript(initScript, payload);
+    const page = await context.newPage();
+    const warnings = [];
+    page.on('console', (message) => {
+        if (['error', 'warning'].includes(message.type())) warnings.push(`${message.type()}: ${message.text()}`);
+    });
+    page.on('pageerror', (error) => warnings.push(`pageerror: ${error.message}`));
+    return { browser, context, page, warnings };
+}
+
+async function openNexusFilePage({ viewport = { width: 1320, height: 900 }, requireCategoryOrder = false } = {}) {
+    const { browser } = await launchChromiumOrConnect({ headless: true });
+    const page = await browser.newPage({ viewport });
+    const pageErrors = [];
+    page.on('pageerror', (error) => {
+        pageErrors.push(error && error.message ? error.message : String(error));
+    });
+    await page.goto(FILE_URL, { waitUntil: 'load', timeout: 180000 });
+    await page.waitForFunction((needOrder) => (
+        typeof window.openExpandedSearchModal === 'function'
+        && typeof window.renderDashboard === 'function'
+        && !!window.EveOS?.SearchAdvanced?.DatapackView
+        && !!window.EveOS?.SearchAdvanced?.Index
+        && (!needOrder || (!!window.EveCategoryOrder && !!window.EveLibrary?.State))
+    ), requireCategoryOrder, { timeout: 180000 });
+    return { browser, page, pageErrors };
+}
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -122,4 +205,7 @@ async function runJsonFileUrlSmoke({ waitForApp, seed, seedState, runSmoke }) {
     }
 }
 
-module.exports = { REPO_ROOT, FILE_URL, seedFileOriginState, appendDriftLink, runFileUrlSmoke, runJsonFileUrlSmoke };
+module.exports = {
+    REPO_ROOT, FILE_URL, getFreePort, waitForStatus, buildGridSeedPayload,
+    openSeededDashboardContext, openNexusFilePage, seedFileOriginState, appendDriftLink, runFileUrlSmoke, runJsonFileUrlSmoke
+};

@@ -59,7 +59,7 @@ def _is_web_source(relative: str) -> bool:
     return normalized == "server/python-server.py" or normalized.startswith("server_modules/")
 
 
-def _git_web_paths(root: Path) -> list[Path] | None:
+def _git_ls_files(root: Path) -> list[str] | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -70,24 +70,16 @@ def _git_web_paths(root: Path) -> list[Path] | None:
         return None
     if result.returncode != 0:
         return None
-
-    paths = []
+    entries = []
     for relative in sorted(set(result.stdout.decode("utf-8").split("\0"))):
         parts = Path(relative).parts
-        if not parts or Path(relative).is_absolute() or ".." in parts:
-            continue
-        if _is_web_source(relative):
-            paths.append(root / relative)
-    return paths
+        if parts and not Path(relative).is_absolute() and ".." not in parts:
+            entries.append(relative)
+    return entries
 
 
-def _iter_web_paths(root: Path):
-    checkout = _git_web_paths(root)
-    if checkout is not None:
-        yield from checkout
-        return
-
-    # Match the update planner's source-archive fallback for the web subset.
+def _make_gitignore_matcher(root: Path):
+    """Conservative literal root .gitignore matcher for git-less source archives."""
     try:
         rules = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
@@ -110,11 +102,10 @@ def _iter_web_paths(root: Path):
             return False
         return any(relative == entry or relative.startswith(entry + "/") for entry in excluded)
 
-    server_entry = root / "server" / "python-server.py"
-    if not ignored(server_entry) and server_entry.is_file():
-        yield server_entry
+    return ignored
 
-    base = root / "server_modules"
+
+def _walk_unignored(base: Path, ignored):
     if not base.is_dir():
         return
     for directory, dirnames, filenames in os.walk(base):
@@ -128,6 +119,25 @@ def _iter_web_paths(root: Path):
             candidate = Path(directory) / filename
             if not ignored(candidate):
                 yield candidate
+
+
+def _git_web_paths(root: Path) -> list[Path] | None:
+    entries = _git_ls_files(root)
+    if entries is None:
+        return None
+    return [root / rel for rel in entries if _is_web_source(rel)]
+
+
+def _iter_web_paths(root: Path):
+    checkout = _git_web_paths(root)
+    if checkout is not None:
+        yield from checkout
+        return
+    ignored = _make_gitignore_matcher(root)
+    server_entry = root / "server" / "python-server.py"
+    if not ignored(server_entry) and server_entry.is_file():
+        yield server_entry
+    yield from _walk_unignored(root / "server_modules", ignored)
 
 
 def _file_digest(path: Path) -> str:

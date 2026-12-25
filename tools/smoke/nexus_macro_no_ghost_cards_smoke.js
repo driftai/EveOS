@@ -1,31 +1,13 @@
-const path = require('path');
-const { launchChromiumOrConnect } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { openNexusFilePage } = require('./helpers/file-url-seed-smoke.cjs');
 
 function assert(condition, message) {
     if (!condition) throw new Error(message);
 }
 
 async function main() {
-    const { browser } = await launchChromiumOrConnect({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 1320, height: 900 } });
-    const pageErrors = [];
-    page.on('pageerror', (error) => {
-        pageErrors.push(error && error.message ? error.message : String(error));
-    });
+    const { browser, page, pageErrors } = await openNexusFilePage({ requireCategoryOrder: true });
 
     try {
-        await page.goto(FILE_URL, { waitUntil: 'load', timeout: 180000 });
-        await page.waitForFunction(() => (
-            typeof window.openExpandedSearchModal === 'function'
-            && typeof window.renderDashboard === 'function'
-            && !!window.EveOS?.SearchAdvanced?.DatapackView
-            && !!window.EveOS?.SearchAdvanced?.Index
-            && !!window.EveCategoryOrder
-            && !!window.EveLibrary?.State
-        ), undefined, { timeout: 180000 });
 
         await page.evaluate(() => {
             window.config = config = {
