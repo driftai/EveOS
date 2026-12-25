@@ -94,9 +94,16 @@ def load(root):
 def save(root, data):
     path = Path(root) / STORE
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.tmp')
+    tmp = path.with_name(f'store.{os.getpid()}.tmp')
     tmp.write_text(json.dumps(data, sort_keys=True) + '\n', encoding='utf-8')
-    tmp.replace(path)
+    for attempt in range(6):
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError as error:
+            if getattr(error, 'winerror', None) not in (5, 32) or attempt == 5:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def blob_counts(snap):
@@ -194,30 +201,34 @@ def merge(root, snap, parser, py, js, command):
         return True
     # Only files whose working copy is the committed blob: ordinals must describe what actually ran.
     paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
-    store = load(root)
-    counts = blob_counts(snap)
-    for oid, row in store['blobs'].items():
-        if counts[oid] > 1:
-            row['ambiguous'] = True
-    added = files = 0
-    # The same command can exercise new routes through an unchanged blob after its
-    # fixture or another dependency changes. Only carried runs can skip collection.
-    for path, data in measurements(snap, paths, parser):
-        hits = [u['ordinal'] for u in data.get('units', []) if unit_hit(u, py.get(path, set()), js.get(path, []))]
-        if not hits:
-            continue
-        oid = snap.by_path[path].oid
-        entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
-        if counts[oid] > 1 or entry['path'] != path:
-            entry['ambiguous'] = True
-        before = set(entry['hits'])
-        entry['hits'] = sorted(before | set(hits))
-        entry['commands'] = sorted(set(entry['commands']) | {command})[-20:]
-        added += len(entry['hits']) - len(before)
-        files += 1
-    live = {entry.oid for entry in snap.by_path.values()}
-    store['blobs'] = {oid: row for oid, row in store['blobs'].items() if oid in live}
-    save(root, store)
+    from check_reuse_store import shared_root_lock
+    target = Path(root).resolve() / STORE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with shared_root_lock()(target, timeout=60):
+        store = load(root)
+        counts = blob_counts(snap)
+        for oid, row in store['blobs'].items():
+            if counts[oid] > 1:
+                row['ambiguous'] = True
+        added = files = 0
+        # The same command can exercise new routes through an unchanged blob after its
+        # fixture or another dependency changes. Only carried runs can skip collection.
+        for path, data in measurements(snap, paths, parser):
+            hits = [u['ordinal'] for u in data.get('units', []) if unit_hit(u, py.get(path, set()), js.get(path, []))]
+            if not hits:
+                continue
+            oid = snap.by_path[path].oid
+            entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
+            if counts[oid] > 1 or entry['path'] != path:
+                entry['ambiguous'] = True
+            before = set(entry['hits'])
+            entry['hits'] = sorted(before | set(hits))
+            entry['commands'] = sorted(set(entry['commands']) | {command})[-20:]
+            added += len(entry['hits']) - len(before)
+            files += 1
+        live = {entry.oid for entry in snap.by_path.values()}
+        store['blobs'] = {oid: row for oid, row in store['blobs'].items() if oid in live}
+        save(root, store)
     return dict(files=files, newlyObserved=added, retainedBlobs=len(store['blobs']))
 
 

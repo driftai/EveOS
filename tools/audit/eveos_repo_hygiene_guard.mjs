@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
@@ -56,9 +56,16 @@ const ignoreContract = [
     '.openclaw/workspace/AGENTS.md', '.hermes/state.json', 'nested/SOUL.md',
     'config/agents/iris/RUNTIME.json', 'config/agents/tlo/session.json'
 ];
+const ignoreCheck = spawnSync('git', ['-C', ROOT, 'check-ignore', '-z', '--stdin'], {
+    input: `${ignoreContract.join('\0')}\0`,
+    encoding: 'utf8',
+    windowsHide: true
+});
+const ignoredSet = ignoreCheck.status === 0 || ignoreCheck.status === 1
+    ? new Set(String(ignoreCheck.stdout || '').split('\0').filter(Boolean))
+    : new Set();
 for (const probe of ignoreContract) {
-    try { runGit(['check-ignore', '-q', '--', probe]); }
-    catch { fail.push(`required local/runtime ignore boundary is missing: ${probe}`); }
+    if (!ignoredSet.has(probe)) fail.push(`required local/runtime ignore boundary is missing: ${probe}`);
 }
 
 const qualificationRoots = [

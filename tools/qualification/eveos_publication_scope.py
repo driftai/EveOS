@@ -2,6 +2,7 @@
 
 import argparse
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import os
@@ -95,6 +96,15 @@ def _can_reuse(fresh):
             and (ROOT / 'tools/dex/check_reuse.py').is_file())
 
 
+def _guardrail_jobs(pending_count):
+    raw = os.environ.get('EVEOS_GUARDRAIL_JOBS', '4').strip()
+    try:
+        limit = max(1, min(8, int(raw)))
+    except ValueError:
+        limit = 4
+    return max(1, min(limit, pending_count))
+
+
 def run_publication(scripts, *, fresh=False):
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     evidence = ROOT/'data/runtime/smoke-results/publication'/stamp
@@ -113,7 +123,7 @@ def run_publication(scripts, *, fresh=False):
             whole_checks = dex_reuse.load(ROOT, include_cases=False)['checks']
         except Exception:
             dex_reuse = None
-    warnings, reused, ran, blob_cache = 0, 0, 0, {}
+    reused, pending, blob_cache = 0, [], {}
     for label, argv in commands:
         if dex_reuse is not None:
             key = ' '.join(argv)
@@ -124,20 +134,51 @@ def run_publication(scripts, *, fresh=False):
             if carry:
                 reused += 1
                 continue
-        ran += 1
+        pending.append((label, argv))
+
+    def execute_one(item):
+        label, argv = item
         safe = re.sub(r'[^A-Za-z0-9._-]+', '-', label).strip('-') or 'check'
         log = evidence / f'{safe}.log'
         run_argv = ([sys.executable, '-B', str(ROOT / 'tools/dex/dex.py'), 'observe', '--reuse', '--', *argv]
                     if dex_reuse is not None else argv)
         with log.open('wb') as stream:
             result = subprocess.run(run_argv, cwd=ROOT, check=False, stdout=stream, stderr=subprocess.STDOUT)
+        warn = 0
+        tail = deque(maxlen=24)
         with log.open(encoding='utf-8', errors='replace') as stream:
-            if result.returncode:
-                print('EVEOS_PUBLICATION_CHECKS FAIL', label, log.relative_to(ROOT), file=sys.stderr)
-                for line in deque(stream, maxlen=24):
-                    print(line.rstrip()[:700], file=sys.stderr)
-                return result.returncode
-            warnings += sum('_WARNING' in line for line in stream)
+            for line in stream:
+                if '_WARNING' in line:
+                    warn += 1
+                tail.append(line.rstrip()[:700])
+        return label, log, result.returncode, warn, list(tail)
+
+    warnings, ran, failure = 0, len(pending), None
+    if pending:
+        jobs = _guardrail_jobs(len(pending)) if dex_reuse is not None else 1
+        if jobs == 1:
+            for item in pending:
+                label, log, rc, warn, tail = execute_one(item)
+                warnings += warn
+                if rc:
+                    failure = (label, log, rc, tail)
+                    break
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                futures = [pool.submit(execute_one, item) for item in pending]
+                for future in as_completed(futures):
+                    label, log, rc, warn, tail = future.result()
+                    warnings += warn
+                    if rc and failure is None:
+                        failure = (label, log, rc, tail)
+                        for pending_future in futures:
+                            pending_future.cancel()
+    if failure is not None:
+        label, log, rc, tail = failure
+        print('EVEOS_PUBLICATION_CHECKS FAIL', label, log.relative_to(ROOT), file=sys.stderr)
+        for line in tail:
+            print(line, file=sys.stderr)
+        return rc
     reuse_note = f' reused {reused}/{reused + ran}' if dex_reuse is not None else ''
     print(f"EVEOS_PUBLICATION_CHECKS PASS {', '.join(scripts)} warnings {warnings}{reuse_note} logs {evidence.relative_to(ROOT)}")
     if dex_reuse is not None and ran == 0:

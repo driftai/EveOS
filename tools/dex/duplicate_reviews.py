@@ -21,6 +21,12 @@ def review_contexts(repo, commit, tracked, raw, *, rows=None, subjects=None):
             and isinstance(data['reviews'], list) and len(data['reviews']) <= 48,
             'Invalid retained duplicate review data')
     histories, seen = {}, set()
+    # Pre-resolve unique review origins in one batched rev-list + SQLite cache lookup.
+    if repo is not None:
+        from dex_blob_cache import cached_linear_changes
+        origins = {r.get('reviewedAt') for r in data['reviews'] if isinstance(r, dict)
+                   and isinstance(r.get('reviewedAt'), str) and re.fullmatch(r'[a-f0-9]{40}', r['reviewedAt'])}
+        histories.update(cached_linear_changes(repo, commit, origins, limit=512))
     for review in data['reviews']:
         disposition, sources, tests, origin = (review[key] for key in ('disposition', 'sources', 'tests', 'reviewedAt'))
         repair = disposition == 'avoidable-duplication'

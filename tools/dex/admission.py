@@ -141,10 +141,13 @@ def cross_system_deletion_problems(repo, rows, retirements):
 def review(repo, lane_check=True, cross_system_check=True):
     problems, notes = [], []
     rows = staged(repo)
-    if blob(repo, 'HEAD:' + GENESIS) is not None and any(GENESIS in (old, new) and kind in 'MDR' for kind, old, new in rows):
+    if not rows:
+        return problems, notes
+    if any(GENESIS in (old, new) and kind in 'MDR' for kind, old, new in rows) and blob(repo, 'HEAD:' + GENESIS) is not None:
         problems.append('Genesis is sealed; editing or removing genesis.json needs a new owner-authorized generation')
-    problems += decision_problems(repo)
-    retirements = approved_retirements(repo)
+    if any(DECISIONS in (old, new) for _, old, new in rows):
+        problems += decision_problems(repo)
+    retirements = approved_retirements(repo) if any(kind in 'DR' for kind, _, _ in rows) else {}
     added = []
     for kind, old, new in rows:
         if kind == 'D' and is_check(old) and old not in retirements:

@@ -54,9 +54,9 @@ def add_reviewed_read_arguments(sub):
     for name in ('inputs-sha256','review-sha256','authority-sha256','producer','reviewer'):
         command.add_argument('--'+name,required=True,help='Independently provisioned operator expectation')
 
-
-
 def main():
+    import cli_extensions
+    if cli_extensions.fast_dispatch(): return
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest='command',required=True)
     from identity_readiness_preview import arguments as readiness_arguments

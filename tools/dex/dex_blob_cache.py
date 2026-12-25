@@ -250,3 +250,59 @@ def cached_reexports(snap, paths, extract_fn):
             out[path] = raw == b'1'
         _store(conn, 'reexp', ver, added)
     return out
+
+
+def cached_linear_changes(repo, commit, origins, limit=512):
+    """Resolve linear_changes(repo, origin, commit, limit) for many origins with one rev-list and SQLite cache."""
+    from snapshot import git
+    if not origins:
+        return {}
+    ver = _ver('linchg', 'historical_qualification_evidence.py')
+    result = {}
+    missing = []
+    with _connect(repo) as conn:
+        cached = _load(conn, 'linchg', ver)
+        for origin in sorted(set(origins)):
+            if origin == commit:
+                result[origin] = set()
+                continue
+            key = f'{origin}:{commit}:{limit}'
+            raw = cached.get(key)
+            if raw is not None:
+                parsed = json.loads(raw.decode('utf-8'))
+                result[origin] = None if parsed is None else set(parsed)
+            else:
+                missing.append(origin)
+        if missing:
+            try:
+                history = git(repo, 'rev-list', '--first-parent', '--parents', f'--max-count={limit + 1}',
+                              commit, '--').decode('ascii').splitlines()
+            except Exception:
+                history = []
+            linear_ancestors = set()
+            expected = commit
+            for line in history:
+                c, *parents = line.split()
+                if c != expected:
+                    break
+                linear_ancestors.add(c)
+                if len(parents) != 1:
+                    break
+                expected = parents[0]
+            added = {}
+            for origin in missing:
+                if origin in linear_ancestors:
+                    try:
+                        raw_out = git(repo, 'log', '--format=', '--no-show-signature', '--no-notes',
+                                      '--full-history', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
+                                      '--name-only', '-z', f'{origin}..{commit}', '--')
+                        changed = {p.decode('utf-8') for p in raw_out.split(b'\0') if p}
+                    except Exception:
+                        changed = None
+                else:
+                    changed = None
+                result[origin] = changed
+                added[f'{origin}:{commit}:{limit}'] = json.dumps(
+                    None if changed is None else sorted(changed), separators=(',', ':')).encode('utf-8')
+            _store(conn, 'linchg', ver, added)
+    return result
