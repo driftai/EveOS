@@ -67,27 +67,9 @@
     function isRejectedCoverUrl(url) {
         const raw = String(url || '').trim();
         if (!raw) return false;
-        const variants = new Set([raw.toLowerCase()]);
-        try {
-            variants.add(decodeURIComponent(raw).toLowerCase());
-        } catch (e) { }
-        try {
-            const parsed = new URL(raw);
-            variants.add((parsed.href || '').toLowerCase());
-            variants.add((parsed.pathname || '').toLowerCase());
-            variants.add((parsed.search || '').toLowerCase());
-            try {
-                variants.add(decodeURIComponent(parsed.pathname || '').toLowerCase());
-                variants.add(decodeURIComponent(parsed.search || '').toLowerCase());
-            } catch (e) { }
-        } catch (e) { }
-        for (const low of variants) {
-            if (/\/cover\/\d+\/_s\d+\.(jpg|jpeg|png|webp|avif)(?:[?#].*)?$/i.test(low)) return true;
-            if (/\/cover\/avif\/[^/?#]+\.(?:jpe?g|png|webp)(?:[?#].*)?$/i.test(low)) return true;
-            if (/\/cover\/webp\/[^/?#]+\.(?:jpe?g|png|avif)(?:[?#].*)?$/i.test(low)) return true;
-            if (/noimage|no-image|nocover|no-cover|placeholder|default-cover/i.test(low)) return true;
-        }
-        return false;
+        const shared = window.EveOS?.Autotitle?.HtmlParse;
+        if (typeof shared?.isRejectedCoverUrl === 'function') return shared.isRejectedCoverUrl(raw);
+        return /noimage|no-image|nocover|no-cover|placeholder|default-cover/i.test(raw);
     }
 
     function extractImageCandidates(doc, baseUrl) {

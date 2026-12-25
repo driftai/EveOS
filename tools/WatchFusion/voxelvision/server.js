@@ -1,9 +1,8 @@
 import http from 'http';
 import fs from 'fs';
 import { parseByteRange, streamMedia } from './media-range.js';
+import { MIME_TYPES, buildContentSecurityPolicy, getSystemHardware } from './shared-http.js';
 import path from 'path';
-import os from 'os';
-import { spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import {
   getYoutubeStatus,
@@ -20,51 +19,10 @@ const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_JSON_BODY = 16 * 1024;
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=UTF-8',
-  '.css': 'text/css; charset=UTF-8',
-  '.js': 'text/javascript; charset=UTF-8',
-  '.mjs': 'text/javascript; charset=UTF-8',
-  '.json': 'application/json; charset=UTF-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/x-m4v',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-  '.gz': 'application/gzip',
-  '.zip': 'application/zip',
-  '.bin': 'application/octet-stream'
-};
-
 let youtubeImportBusy = false;
 
-function buildContentSecurityPolicy() {
-  return [
-    "default-src 'self'",
-    "base-uri 'none'",
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-    "form-action 'none'",
-    // ONNX Runtime loads its cross-origin execution-provider module through a
-    // same-origin Blob URL. worker-src permits the worker itself; script-src
-    // must separately permit that worker's dynamic module import.
-    "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net",
-    "style-src 'self'",
-    "img-src 'self' data: blob:",
-    "media-src 'self' blob:",
-    "worker-src 'self' blob:",
-    "connect-src 'self' blob: https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co"
-  ].join('; ');
-}
-
 const SECURITY_HEADERS = Object.freeze({
-  'Content-Security-Policy': buildContentSecurityPolicy(),
+  'Content-Security-Policy': buildContentSecurityPolicy({ allowFraming: false }),
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',
   'Referrer-Policy': 'no-referrer',
@@ -106,52 +64,6 @@ function json(res, statusCode, payload) {
     'Cache-Control': 'no-store'
   }));
   res.end(body);
-}
-
-function runTextCommand(command, args = []) {
-  try {
-    const result = spawnSync(command, args, {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 5000,
-      maxBuffer: 1024 * 1024
-    });
-    if (result.error || result.status !== 0) return '';
-    return String(result.stdout || '').trim();
-  } catch {
-    return '';
-  }
-}
-
-function detectSystemGpus() {
-  let output = '';
-
-  if (process.platform === 'win32') {
-    output = runTextCommand('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      "$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"
-    ]);
-  } else if (process.platform === 'darwin') {
-    output = runTextCommand('sh', ['-lc', "system_profiler SPDisplaysDataType 2>/dev/null | awk -F': ' '/Chipset Model/{print $2}'"]);
-  } else if (process.platform === 'linux') {
-    output = runTextCommand('sh', ['-lc', "lspci 2>/dev/null | grep -Ei 'VGA|3D|Display' | sed 's/^.*: //' "]);
-  }
-
-  return [...new Set(output.split(/\r?\n/).map(line => line.trim()).filter(Boolean))].slice(0, 8);
-}
-
-function getSystemHardware() {
-  const cpus = os.cpus() || [];
-  return {
-    platform: process.platform,
-    arch: process.arch,
-    cpuModel: cpus[0]?.model?.trim() || null,
-    logicalCores: cpus.length || null,
-    totalMemoryGb: Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10,
-    gpuLabels: detectSystemGpus()
-  };
 }
 
 const SYSTEM_HARDWARE = getSystemHardware();

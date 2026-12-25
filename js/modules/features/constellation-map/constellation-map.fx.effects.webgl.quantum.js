@@ -20,23 +20,12 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
             const { OutputPass } = await import('three/addons/postprocessing/OutputPass.js');
             if (!this.running) return; // The selection may have changed during import.
-            this.THREE = THREE;
-            this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-            this.renderer.setSize(window.innerWidth, window.innerHeight);
-            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-            this.renderer.setClearColor(0x000000, 0);
-            this.canvas = this.renderer.domElement;
-            this.canvas.className = 'map-fx-layer map-engine-layer';
-            container.prepend(this.canvas);
-            this.scene = new THREE.Scene();
-            this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
-            this.camera.position.set(0, 8, 45);
+            this.setupThreeRenderer(container, THREE, { fov: 65, far: 1000, camPos: [0, 8, 45] });
             this.composer = new EffectComposer(this.renderer);
             this.composer.addPass(new RenderPass(this.scene, this.camera));
             this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.8, 0.6, 0.7);
             this.composer.addPass(this.bloomPass);
             this.composer.addPass(new OutputPass());
-            this.clock = new THREE.Clock();
             this.pulseUniforms = {
                 uTime: { value: 0.0 },
                 uPulsePositions: { value: [new THREE.Vector3(1e3, 1e3, 1e3), new THREE.Vector3(1e3, 1e3, 1e3), new THREE.Vector3(1e3, 1e3, 1e3)] },
@@ -75,30 +64,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             };
             this.canvas.addEventListener('click', this.onMapClick);
             this.addCleanup(() => this.canvas?.removeEventListener('click', this.onMapClick));
-            this.onResize = () => this.resize();
-            window.addEventListener('resize', this.onResize);
-            this.addCleanup(() => window.removeEventListener('resize', this.onResize));
-            this.resize();
-            const animate = () => {
-                if (!this.running) return;
-                this.animationFrame = requestAnimationFrame(animate);
-                const t = this.clock.getElapsedTime();
-                this.updateFrame(t);
-                this.composer.render();
-            };
-            animate();
-        }
-
-        resize() {
-            if (!this.renderer || !this.camera) return;
-            this.width = window.innerWidth;
-            this.height = window.innerHeight;
-            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-            this.renderer.setSize(this.width, this.height);
-            this.camera.aspect = this.width / Math.max(1, this.height);
-            this.camera.updateProjectionMatrix();
-            this.composer.setSize(this.width, this.height);
-            this.bloomPass.resolution.set(this.width, this.height);
+            this.startThreeLoop();
         }
 
         updateFrame(timeSeconds) {

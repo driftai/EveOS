@@ -13,26 +13,16 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
             const { AfterimagePass } = await import('three/addons/postprocessing/AfterimagePass.js');
             if (!this.running) return; // The selection may have changed during import.
-            this.THREE = THREE;
-            this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-            this.renderer.setSize(window.innerWidth, window.innerHeight);
-            this.renderer.setClearColor(0x000000, 0);
-            this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            this.renderer.toneMappingExposure = 1.08;
-            this.canvas = this.renderer.domElement;
-            this.canvas.className = 'map-fx-layer map-engine-layer';
-            container.prepend(this.canvas);
-            this.scene = new THREE.Scene();
-            this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 3000);
-            this.camera.position.set(0, 10, 120);
+            this.setupThreeRenderer(container, THREE, {
+                fov: 70, far: 3000, camPos: [0, 10, 120],
+                toneMapping: THREE.ACESFilmicToneMapping, exposure: 1.08
+            });
             this.composer = new EffectComposer(this.renderer);
             this.composer.addPass(new RenderPass(this.scene, this.camera));
             this.afterimage = new AfterimagePass(0.9);
             this.composer.addPass(this.afterimage);
             this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.2, 0.8, 0.05);
             this.composer.addPass(this.bloomPass);
-            this.clock = new THREE.Clock();
             this.bindPointer(this.canvas);
             this.coreGroup = new THREE.Group();
             this.scene.add(this.coreGroup);
@@ -53,30 +43,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 depthWrite: false
             });
             this.coreGroup.add(new THREE.Mesh(new THREE.IcosahedronGeometry(35, 5), this.shellMat));
-            this.onResize = () => this.resize();
-            window.addEventListener('resize', this.onResize);
-            this.addCleanup(() => window.removeEventListener('resize', this.onResize));
-            this.resize();
-            const animate = () => {
-                if (!this.running) return;
-                this.animationFrame = requestAnimationFrame(animate);
-                const t = this.clock.getElapsedTime();
-                this.updateFrame(t);
-                this.composer.render();
-            };
-            animate();
-        }
-
-        resize() {
-            if (!this.renderer || !this.camera) return;
-            this.width = window.innerWidth;
-            this.height = window.innerHeight;
-            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-            this.renderer.setSize(this.width, this.height);
-            this.camera.aspect = this.width / Math.max(1, this.height);
-            this.camera.updateProjectionMatrix();
-            if (this.composer) this.composer.setSize(this.width, this.height);
-            if (this.bloomPass?.resolution) this.bloomPass.resolution.set(this.width, this.height);
+            this.startThreeLoop();
         }
 
         updateFrame(timeSeconds) {

@@ -57,13 +57,9 @@
     function isRejectedCoverUrl(url) {
         const low = String(url || '').trim().toLowerCase();
         if (!low) return true;
-        if (/\/g\/ygm\.png(?:[?#].*)?$/i.test(low)) return true;
-        if (/\/cover\/\d+\/_s\d+\.(jpg|jpeg|png|webp|avif)(?:[?#].*)?$/i.test(low)) return true;
-        if (/\/g\/[a-z0-9_-]{1,12}\.(jpg|jpeg|png|webp|avif)(?:[?#].*)?$/i.test(low)) return true;
-        if (/\/cover\/avif\/[^/?#]+\.(?:jpe?g|png|webp)(?:[?#].*)?$/i.test(low)) return true;
-        if (/\/cover\/webp\/[^/?#]+\.(?:jpe?g|png|avif)(?:[?#].*)?$/i.test(low)) return true;
-        if (/noimage|no-image|nocover|no-cover|placeholder|default-cover/i.test(low)) return true;
-        return false;
+        const shared = window.EveOS?.Autotitle?.HtmlParse;
+        if (typeof shared?.isRejectedCoverUrl === 'function') return shared.isRejectedCoverUrl(url);
+        return /noimage|no-image|nocover|no-cover|placeholder|default-cover/i.test(low);
     }
 
     function scoreCoverCandidate(url) {

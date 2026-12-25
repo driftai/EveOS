@@ -95,7 +95,7 @@
         "tools/smoke/gemini_deep_nesting_payload_smoke.py"
       ],
       "beforeCommit": "6229fa6453387a1a09b6c0f50d1e749a7ffdab21",
-      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
+      "reviewedAt": "7735986db9a486a2431f564236cd798de4c1f3d4",
       "contract": "Both Gemini context paths share list, first-value, timestamp, progress and text primitives. Related URL, alias and cover policies remain distinct."
     },
     {

@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { VOXELVISION_PUBLIC } from './config.js';
 import { json, readBody } from './http-utils.js';
 import { isHostLocalRequest } from './local-request.js';
 import { youtubeStatusOffThread } from './youtube-status-worker.js';
 import { parseByteRange, streamMedia } from '../../voxelvision/media-range.js';
+import { MIME_TYPES, buildContentSecurityPolicy, getSystemHardware } from '../../voxelvision/shared-http.js';
 import {
   DEFAULT_YOUTUBE_QUALITY, getYoutubeQualityProfiles,
   isSupportedYoutubeUrl,
@@ -18,28 +17,6 @@ import {
 
 const VERSION = '1.9.7';
 const MAX_SOURCE_URL_LENGTH = 2048;
-const MIME_TYPES = Object.freeze({
-  '.html': 'text/html; charset=UTF-8',
-  '.css': 'text/css; charset=UTF-8',
-  '.js': 'text/javascript; charset=UTF-8',
-  '.mjs': 'text/javascript; charset=UTF-8',
-  '.json': 'application/json; charset=UTF-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/x-m4v',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime',
-  '.gz': 'application/gzip',
-  '.zip': 'application/zip',
-  '.bin': 'application/octet-stream',
-  '.wasm': 'application/wasm'
-});
 
 let youtubeImportBusy = false;
 let youtubeStreamBusy = false;
@@ -74,30 +51,9 @@ function youtubeStreamMaster(stream) {
   return lines.join('\n');
 }
 
-function buildContentSecurityPolicy() {
-  const directives = [
-    "default-src 'self'",
-    "base-uri 'none'",
-    "object-src 'none'",
-    "form-action 'none'",
-    "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net",
-    "style-src 'self'",
-    "img-src 'self' data: blob:",
-    "media-src 'self' blob:",
-    "worker-src 'self' blob:",
-    "connect-src 'self' blob: https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co"
-  ];
-
-  // EveOS can be a file:// top-level document. That origin is opaque, so a
-  // frame-ancestors allow-list blocks this public shell whenever WatchFusion is
-  // reached over LAN or a tunnel. Sensitive VoxelVision APIs retain their
-  // same-origin and host-local checks below; this CSP covers static UI only.
-  return directives.join('; ');
-}
-
 function securityHeaders(req) {
   return {
-    'Content-Security-Policy': buildContentSecurityPolicy(),
+    'Content-Security-Policy': buildContentSecurityPolicy({ allowFraming: true }),
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',
     'Referrer-Policy': 'no-referrer',
@@ -120,47 +76,7 @@ function requestHasTrustedOrigin(req) {
   }
 }
 
-function runTextCommand(command, args = []) {
-  try {
-    const result = spawnSync(command, args, {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 5000,
-      maxBuffer: 1024 * 1024
-    });
-    if (result.error || result.status !== 0) return '';
-    return String(result.stdout || '').trim();
-  } catch {
-    return '';
-  }
-}
-
-function detectSystemGpus() {
-  let output = '';
-  if (process.platform === 'win32') {
-    output = runTextCommand('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      "$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"
-    ]);
-  } else if (process.platform === 'darwin') {
-    output = runTextCommand('sh', ['-lc', "system_profiler SPDisplaysDataType 2>/dev/null | awk -F': ' '/Chipset Model/{print $2}'"]);
-  } else if (process.platform === 'linux') {
-    output = runTextCommand('sh', ['-lc', "lspci 2>/dev/null | grep -Ei 'VGA|3D|Display' | sed 's/^.*: //' "]);
-  }
-  return [...new Set(output.split(/\r?\n/).map(line => line.trim()).filter(Boolean))].slice(0, 8);
-}
-
-const cpus = os.cpus() || [];
-const SYSTEM_HARDWARE = Object.freeze({
-  platform: process.platform,
-  arch: process.arch,
-  cpuModel: cpus[0]?.model?.trim() || null,
-  logicalCores: cpus.length || null,
-  totalMemoryGb: Math.round((os.totalmem() / (1024 ** 3)) * 10) / 10,
-  gpuLabels: detectSystemGpus()
-});
+const SYSTEM_HARDWARE = getSystemHardware();
 const REDACTED_HARDWARE = Object.freeze({
   platform: null,
   arch: null,
