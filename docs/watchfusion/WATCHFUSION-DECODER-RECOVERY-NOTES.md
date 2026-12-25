@@ -25,3 +25,8 @@ The decoder file retains its executable code, including linked-host acquisition 
 The running WatchFusion server reads the existing client-file list on demand. Moving executable functions into a new file before a coordinated server restart would risk serving an incomplete bundle. This checkpoint therefore relocates historical prose and adjusts source layout only. A later responsibility split should qualify both the server bundle inventory and direct test consumers and activate via guarded maintenance.
 
 Source bytes (and the content-derived client build ID) change, but the JavaScript tokens and parsed AST are unchanged. Do not interpret this as a new physical acceptance test. The FS22/FS23 continuity evidence and outstanding full-room reconnect work remain recorded in the continuity baseline and engineering backlog.
+
+## Verified Implementation Entry Points
+- [watchfusion.resilience.js](../../js/modules/features/watchfusion/watchfusion.resilience.js) — WatchFusion frontend resilience
+- [run.js](../../tools/WatchFusion/tests/smoke/run.js) — WatchFusion smoke runner
+- [watchfusion.js](../../js/modules/features/watchfusion/watchfusion.js) — WatchFusion frontend entry point

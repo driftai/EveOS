@@ -86,3 +86,8 @@ preflight changes unexpectedly, the activation record is incomplete or stale,
 both routes appear authoritative, history digests diverge, a handoff
 acknowledgement is lost, or any turn is pending/unknown. Never delete or reset
 durable ownership records to force activation.
+
+## Verified Implementation Entry Points
+- [tlo-production-assembly.js](../tools/Nexus-Browser/dex/tlo-production-assembly.js) — TLO production assembly
+- [tlo-activation-runner-gate.js](../tools/Nexus-Browser/dex/tlo-activation-runner-gate.js) — TLO activation runner gate
+- [tlo-deployment-qualify.js](../tools/Nexus-Browser/scripts/tlo-deployment-qualify.js) — TLO deployment qualification runner

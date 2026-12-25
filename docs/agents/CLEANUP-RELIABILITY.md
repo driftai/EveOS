@@ -28,3 +28,8 @@ An agent may run through a Codex/Claude/Gemini/other host tool. The chain is: **
 - When an avoidable problem recurs, improve the smallest shared document or deterministic guard, not another sprawling agent-specific mission log.
 
 Reference: [shared rules](AGENTS.md), [browser profile qualification](EVEOS-PLAYWRIGHT-QUALIFICATION.md), [public docs index](../README.md). Related upstream Codex Windows incident: https://github.com/openai/codex/issues/45403.
+
+## Verified Implementation Entry Points
+- [eveos_local_hygiene.mjs](../../tools/setup/eveos_local_hygiene.mjs) — EveOS local hygiene utility
+- [eveos_engineering_safeguards.py](../../tools/qualification/eveos_engineering_safeguards.py) — Engineering safeguards contract
+- [eveos_doctor.mjs](../../tools/setup/eveos_doctor.mjs) — EveOS environment doctor

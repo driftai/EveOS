@@ -11,3 +11,8 @@ Scope: local presentation and exact-outcome correlation on `eve/nexus-machine-sp
 Validation: focused deterministic tests. Full `npm run verify`, Windows interactive TUI and live Search Monitor reconnect acceptance **not yet qualified**; do not promote to `main`. The two historical pending provider-control receipts are not mutated.
 
 Regression correction: legacy `REPLY_OBSERVED_NOT_FINAL` and `AWAITING_REPLY_OR_RECOVERY` remain valid without an authoritative final or stop signal. A stopped turn with no final becomes `TURN_OUTCOME_UNKNOWN`. Response-partial preview capture precedes the scheduler activity early return. Focused tests must pass locally before full qualification.
+
+## Verified Implementation Entry Points
+- [terminal-operator.js](../tools/Nexus-Browser/dex/terminal-operator.js) — Dex terminal operator
+- [server-terminal-operator-route.js](../tools/Nexus-Browser/dex/server-terminal-operator-route.js) — Terminal operator server route
+- [terminal-relay.test.js](../tools/Nexus-Browser/tests/terminal-relay.test.js) — Terminal relay reliability tests

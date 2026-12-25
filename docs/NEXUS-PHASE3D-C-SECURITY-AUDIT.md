@@ -224,3 +224,8 @@ backend activation and stale-browser denial. Smoke registry coverage is
   executed or accepted.
 - Gate 3 runtime activation: **NOT AUTHORIZED**.
 - Gate 4 live browser-closed TLO acceptance: **NOT RUN**.
+
+## Verified Implementation Entry Points
+- [tlo-activation-runner-gate.js](../tools/Nexus-Browser/dex/tlo-activation-runner-gate.js) — Activation runner security gate
+- [tlo-production-assembly.test.js](../tools/Nexus-Browser/tests/tlo-production-assembly.test.js) — Production assembly contract tests
+- [tlo-runner-gate.test.js](../tools/Nexus-Browser/tests/tlo-runner-gate.test.js) — Runner gate security tests

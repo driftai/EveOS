@@ -33,3 +33,8 @@ Post-restart trace ends aligned at 0 ms and -1 ms each, but first two tracks acq
 ## Release policy
 
 Protect 397-file FS22 baseline and two exact postimages. Candidate-only qualification first; docs can be installed without runtime restart. Require actual targeted browser UI/clipboard, permissions, outage/recovery and relevant existing regressions for new source changes; no replay of old activation packages. Publish only scoped product/tests/docs after physical verification and preserve unrelated dirty work. Library baseline and backlog are durable pointers; old receipts remain historical evidence. Do not save raw private user logs in public repo.
+
+## Verified Implementation Entry Points
+- [watchfusion.runtime-sensing.js](../../js/modules/features/watchfusion/watchfusion.runtime-sensing.js) — WatchFusion runtime sensing
+- [watchfusion.continuity.js](../../js/modules/features/watchfusion/watchfusion.continuity.js) — WatchFusion continuity controller
+- [watchfusion.bootstrap.js](../../js/modules/features/watchfusion/watchfusion.bootstrap.js) — WatchFusion frontend bootstrap

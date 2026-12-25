@@ -66,3 +66,8 @@ The B3 regression uses the real durable ownership store, owner fence, Dex turn l
 ## Next authorized live step
 
 After review and a separate authorization, implement the durable conversation-history owner and backend transport behind the existing seam. At an idle boundary, prove browser history persistence, acknowledged ownership handoff, exact source identity, one live turn, authoritative receipt settlement, browser reconnect without ownership theft, and fail-closed restart recovery. Keep activation disabled until that acceptance is ready.
+
+## Verified Implementation Entry Points
+- [tlo-backend-ownership-seam.test.js](../tools/Nexus-Browser/tests/tlo-backend-ownership-seam.test.js) — Backend ownership seam tests
+- [server-local-relay.js](../tools/Nexus-Browser/dex/server-local-relay.js) — Server local relay ownership integration
+- [tlo-ownership-fence.test.js](../tools/Nexus-Browser/tests/tlo-ownership-fence.test.js) — Ownership fence verification tests

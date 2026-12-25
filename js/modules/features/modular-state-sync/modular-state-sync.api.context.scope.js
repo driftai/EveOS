@@ -58,7 +58,9 @@ window.EveDataStore = window.EveDataStore || {};
         if (!target) return null;
         for (const workspace of Array.isArray(nodes) ? nodes : []) {
             if (text(workspace?.id, '').toLowerCase() === target) return workspace;
-            const nested = findContextWorkspace(workspaceId, workspace?.subTabs);
+            const nested = Array.isArray(workspace?.subTabs) && workspace.subTabs.length
+                ? findContextWorkspace(workspaceId, workspace.subTabs)
+                : null;
             if (nested) return nested;
         }
         return null;

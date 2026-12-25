@@ -9,3 +9,8 @@ Scope: small presentation-and-access slice on `eve/nexus-machine-spaces` followi
 - This feature is not a grant to run terminal commands, publish source changes, use Playwright, or impersonate providers. Machine Spaces authorization, Dex routing, and Governor policy remain their original owners.
 
 Acceptance: new TUI response tests, server launch security tests, ordinary-room send tests, existing terminal operator tests, Nexus suite, security suite, repository verify; live Windows click/open and live TLO receipt remain **UNQUALIFIED** until independently demonstrated. Back up and preserve runtime data.
+
+## Verified Implementation Entry Points
+- [room-tui-launch.js](../tools/Nexus-Browser/dex/room-tui-launch.js) — Dex Room TUI launcher
+- [server.js](../tools/Nexus-Browser/server.js) — Nexus Browser WebSocket server
+- [server-routing.js](../tools/Nexus-Browser/dex/server-routing.js) — Dex server room routing

@@ -202,3 +202,92 @@ test('api.context handles HTTP fetch, local fallback on failed sync, tier auto-d
     const ctxFail = loadApiContext({ http: false, buildLocal: () => ({ ok: false, error: 'no local' }) });
     assert.equal((await ctxFail.ns.fetchGeminiContext('summary', 10)).ok, false);
 });
+
+test('contextScopeApi normalizes modes/scopes, filters inactive/hidden tabs, describes paths, and resolves active surfaces', () => {
+    const cfg = {
+        activeWorkspace: 'w1',
+        viewMode: 'grid',
+        sidebarGroups: [{ id: 'gVis', name: 'Visible', hidden: false }, { id: 'gHid', name: 'Hidden', hidden: true }],
+        workspaces: [
+            {
+                id: 'w1', name: 'Root', groupId: 'gVis',
+                subTabs: [
+                    { id: 'w1a', name: 'SubA', subTabs: [{ id: 'w1a1', name: 'Deep', linkedTo: 'w2' }] },
+                    { id: 'w1h', name: 'HiddenSub', inactive: true }
+                ]
+            },
+            { id: 'w2', name: 'Target', groupId: 'gVis', subTabs: [] },
+            { id: 'wHid', name: 'Secret', groupId: 'gHid', subTabs: [] }
+        ]
+    };
+    const findNode = (nodes, id) => {
+        for (const n of nodes || []) {
+            if (n.id === id) return n;
+            const nested = findNode(n.subTabs, id);
+            if (nested) return nested;
+        }
+        return null;
+    };
+    const findParent = (nodes, id, parent = null) => {
+        for (const n of nodes || []) {
+            if (n.id === id) return parent;
+            const nested = findParent(n.subTabs, id, n);
+            if (nested) return nested;
+        }
+        return null;
+    };
+    const sandbox = {
+        window: {},
+        eveState: { config: cfg },
+        EveWorkspaceHelpers: { findById: findNode, findParent },
+        EveSidebarGroups: {
+            getGroupRoots: (gid, c) => (c.workspaces || []).filter((w) => w.groupId === gid),
+            findGroupById: (gid, c) => (c.sidebarGroups || []).find((g) => g.id === gid) || null
+        },
+        Set, Array, Object, String, Number, Math
+    };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, `${MSS}/modular-state-sync.api.context.scope.js`), 'utf8'), sandbox, { filename: 'modular-state-sync.api.context.scope.js' });
+    const api = sandbox.EveDataStore._modularSync.contextScopeApi;
+
+    assert.equal(api.normalizeContextMode('json'), 'full');
+    assert.equal(api.normalizeContextMode('complete'), 'full');
+    assert.equal(api.normalizeContextMode('brief'), 'brief');
+    assert.equal(api.normalizeContextMode('bogus'), 'summary');
+    assert.equal(api.modeLimit('brief'), 10);
+    assert.equal(api.modeLimit('full', 500), 200);
+    assert.equal(api.modeLimit('brief', 1), 5);
+    assert.equal(api.normalizeContextScope('datapack'), 'all');
+    assert.equal(api.normalizeContextScope('category'), 'card');
+    assert.equal(api.normalizeContextScope('group'), 'group');
+    assert.equal(api.normalizeContextScope('other'), 'workspace');
+
+    assert.deepEqual(api.getVisibleContextWorkspaceIds(), ['w1', 'w1a', 'w1a1', 'w2']);
+    assert.equal(api.isWorkspaceContextEligible(cfg.workspaces[2], cfg), false);
+    assert.match(api.describeWorkspaceTabPath('w1'), /root tab "Root".*inside group "Visible"/);
+    assert.match(api.describeWorkspaceTabPath('w1a1'), /shortcut sub\^2 tab \(pointing to tab "Target"\) "Deep"/);
+    assert.equal(api.describeWorkspaceTabPath('missing'), 'tab "missing"');
+
+    // Search monitor workspace scope
+    const sm = api.getCurrentGeminiContextScope();
+    assert.equal(sm.source, 'search-monitor');
+    assert.deepEqual(sm.workspaceIds, ['w1', 'w1a', 'w1a1']);
+
+    // Unidex entries / cards / global scopes
+    cfg.viewMode = 'unidex';
+    cfg.unidexStage = 'entries';
+    cfg.unidexSelectedWorkspaceId = 'w1';
+    cfg.unidexSelectedCategory = 'Read';
+    assert.equal(api.getCurrentGeminiContextScope().source, 'unidex-card');
+    cfg.unidexStage = 'cards';
+    assert.equal(api.getCurrentGeminiContextScope().source, 'unidex-workspace');
+    cfg.unidexStage = 'tabs';
+    assert.deepEqual(api.getCurrentGeminiContextScope().workspaceIds, ['w1', 'w1a', 'w1a1', 'w2']);
+
+    // Group overview takes precedence
+    cfg.groupOverviewId = 'gVis';
+    const grp = api.getCurrentGeminiContextScope();
+    assert.equal(grp.source, 'group-overview');
+    assert.match(grp.label, /Group tab "Visible"/);
+});

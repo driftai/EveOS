@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test');
-const assert = require('node:assert/strict');
+const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -116,4 +116,40 @@ test('BackupMismatchReportCore escapes HTML, classifies healthy/warning/broken/r
     );
     assert.equal(healthy.ok, true);
     assert.equal(healthy.records[0].status, 'Healthy');
+});
+
+test('data-transfer shared remap helpers parse scoped/folder targets, infer restore scopes, and extract tree roots', () => {
+    const sandbox = { window: {}, JSON, Object, Array, String };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(
+        fs.readFileSync(path.join(ROOT, 'js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js'), 'utf8'),
+        sandbox,
+        { filename: 'data-transfer.shared.remap.helpers.js' }
+    );
+    const h = sandbox.EveDataTransfer._sharedRemapHelpers;
+    const cyc = {}; cyc.self = cyc;
+    assert.deepEqual(h.cloneStructuredData({ a: 1 }), { a: 1 });
+    assert.equal(h.cloneStructuredData(cyc, 'fb'), 'fb');
+    assert.equal(h.buildScopedCategoryKey('ws1', 'Read'), 'ws1::Read');
+    assert.equal(h.buildScopedCategoryKey('', ''), 'main::Unsorted');
+    assert.deepEqual(h.parseScopedCategoryKey('ws2::Watch'), { workspaceId: 'ws2', categoryName: 'Watch' });
+    assert.deepEqual(h.parseScopedCategoryKey('SoloCat'), { workspaceId: 'main', categoryName: 'SoloCat' });
+    assert.deepEqual(h.parseScopedCategoryKey(''), { workspaceId: 'main', categoryName: 'Unsorted' });
+
+    assert.equal(h.buildFolderTargetId('w', 'c', 'f1'), 'w::c::f1');
+    assert.equal(h.buildFolderTargetId('w', 'c', ''), 'w::c');
+    assert.deepEqual(h.parseFolderTargetId('w::c::f1'), { workspaceId: 'w', categoryName: 'c', folderId: 'f1' });
+    assert.deepEqual(h.parseFolderTargetId('w::c'), { workspaceId: 'w', categoryName: 'c', folderId: '' });
+    assert.deepEqual(h.parseFolderTargetId('onlyFold'), { workspaceId: 'main', categoryName: 'Unsorted', folderId: 'onlyFold' });
+    assert.deepEqual(h.parseFolderTargetId(''), { workspaceId: 'main', categoryName: 'Unsorted', folderId: '' });
+
+    assert.deepEqual(h.inferRestoreScope({ metadata: { workspaceId: 'wM', categoryName: 'cM' } }), { workspaceId: 'wM', categoryName: 'cM' });
+    assert.deepEqual(h.inferRestoreScope({ bookmarks: { folders: { 'wF::cF': {} } } }), { workspaceId: 'wF', categoryName: 'cF' });
+    assert.deepEqual(h.inferRestoreScope({ library: { categories: { 'wL::cL': {} } } }), { workspaceId: 'wL', categoryName: 'cL' });
+    assert.deepEqual(h.inferRestoreScope({}), { workspaceId: 'main', categoryName: 'Unsorted' });
+
+    assert.equal(h.getRootFolderIdFromTree({ nodes: [{ id: 'c1', parentId: 'r1' }, { id: 'r1', parentId: '' }] }), 'r1');
+    assert.equal(h.getRootFolderIdFromTree([{ id: 'only' }]), 'only');
+    assert.equal(h.getRootFolderIdFromTree(null), '');
 });

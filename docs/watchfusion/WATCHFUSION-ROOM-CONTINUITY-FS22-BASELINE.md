@@ -25,3 +25,8 @@ FS22 first activation installed both files and restored the captured room, then 
 User's post-restart trace (2026-11-30 00:47:39Z) ended at 0 ms room spread, host and viewer -1 ms source error, source tab muted, host audible, 2/2 reporting. TV mode `wf-viewport`, one transition; host windowed. 90/115 comparable samples <=50 ms, 22 >100 ms; 142 unmeasured of 257. First qualified locks 116.258, 101.494, 30.800, 28.698 seconds from first observed song sample. Player timeline is not measured speaker phase. Keep target <=50 ms, monitor 50–100, act >100 only under qualified correction policy. Do not change sync algorithm in UI/noise lane. Acquisition remains a separate improvement.
 
 See `WATCHFUSION-FS23-ENGINEERING-BACKLOG.md` for next work and gates.
+
+## Verified Implementation Entry Points
+- [watchfusion.continuity.js](../../js/modules/features/watchfusion/watchfusion.continuity.js) — WatchFusion room continuity baseline
+- [watchfusion.mode-select.js](../../js/modules/features/watchfusion/watchfusion.mode-select.js) — WatchFusion exposure mode selector
+- [run.js](../../tools/WatchFusion/tests/smoke/run.js) — WatchFusion smoke suite

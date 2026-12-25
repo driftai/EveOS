@@ -65,11 +65,14 @@ test('audioflix.soundlab.proxy handshakes, relays commands/messages, and rejects
 
     const msgs = [];
     const closedEvents = [];
+    const seenSockets = [];
     const connP = proxy.connect({
         model: 'lyria-test',
+        onSocket: (s) => seenSockets.push(s),
         callbacks: { onmessage: (m) => msgs.push(m), onclose: (e) => closedEvents.push(e) }
     });
     const ws = sockets[0];
+    assert.equal(seenSockets[0], ws);
     ws.emit('open');
     assert.deepEqual(ws.sent[0], { sessionRole: 'sonic_forge', model: 'lyria-test', voice: 'Aoede' });
     ws.emit('message', { data: 'not-json' });
@@ -81,14 +84,19 @@ test('audioflix.soundlab.proxy handshakes, relays commands/messages, and rejects
     assert.deepEqual(msgs[1], { chunk: 1 });
 
     await session.setWeightedPrompts({ weightedPrompts: [{ text: 'rain', weight: 1 }] });
+    await session.setWeightedPrompts([{ text: 'wind', weight: 0.5 }]);
     await session.setMusicGenerationConfig({ musicGenerationConfig: { bpm: 90 } });
+    await session.setMusicGenerationConfig({ bpm: 120 });
     await session.play();
     await session.pause();
     await session.stop();
     await session.resetContext();
     assert.deepEqual(ws.sent.slice(1).map((m) => m.action), [
-        'set_weighted_prompts', 'set_music_generation_config', 'play', 'pause', 'stop', 'reset_context'
+        'set_weighted_prompts', 'set_weighted_prompts', 'set_music_generation_config',
+        'set_music_generation_config', 'play', 'pause', 'stop', 'reset_context'
     ]);
+    assert.deepEqual(ws.sent[2].prompts, [{ text: 'wind', weight: 0.5 }]);
+    assert.deepEqual(ws.sent[4].config, { bpm: 120 });
 
     session.close();
     assert.equal(ws.sent.at(-1).action, 'close');
@@ -96,28 +104,39 @@ test('audioflix.soundlab.proxy handshakes, relays commands/messages, and rejects
     ws.emit('close', { code: 1000, reason: 'done', wasClean: true });
     assert.equal(closedEvents[0].code, 1000);
 
-    // Error & premature close reject cleanly.
+    // Error event, is_error payload, & premature close reject cleanly.
     const errSeen = [];
     const pErr = proxy.connect({ callbacks: { onerror: (e) => errSeen.push(e.reason) } });
     sockets[1].emit('message', { data: JSON.stringify({ type: 'sonic_forge_error', message: 'bad key' }) });
     await assert.rejects(pErr, /bad key/);
     assert.equal(errSeen[0], 'bad key');
 
+    const pNetErr = proxy.connect({ callbacks: { onerror: (e) => errSeen.push(e.reason) } });
+    sockets[2].emit('error');
+    await assert.rejects(pNetErr, /Could not reach/);
+
     const pClose = proxy.connect({});
-    sockets[2].emit('close', { code: 1006, reason: 'dropped', wasClean: false });
+    sockets[3].emit('close', { code: 1006, reason: 'dropped', wasClean: false });
     await assert.rejects(pClose, /dropped/);
 });
 
 test('audioflix.audio.bridge encodes clamped PCM, tracks timelines, pumps stream chunks, and propagates rejections', async () => {
     const { bridge, timers, setClock } = loadAudioBridge();
+    assert.equal(bridge.CHUNK_SECONDS, 0.5);
+    assert.equal(bridge.LEAD_SECONDS, 3.0);
     const samples = new Float32Array([2.0, -2.0, 0.5, 0]);
     const b64 = bridge.encodePcm(samples, 0, 4, 0.5);
-    const bytes = Buffer.from(b64, 'base64');
+    const bytes = Buffer.from(b64, 'binary' ? 'base64' : 'base64');
     const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2);
     assert.equal(pcm[0], 32767);
     assert.equal(pcm[1], -32768);
     assert.equal(Math.round(pcm[2] / 100), 82);
     assert.equal(pcm[3], 0);
+
+    // Zero-duration timeline does not arm an interval; stopped timeline freezes time.
+    const zeroTl = bridge.createTimeline({ duration: 0, startAt: 0 });
+    assert.equal(zeroTl.currentTime(), 0);
+    zeroTl.stop();
 
     const progress = [];
     let ended = 0;
@@ -133,18 +152,22 @@ test('audioflix.audio.bridge encodes clamped PCM, tracks timelines, pumps stream
 
     const chunks = [];
     let stopRemoteCalls = 0;
+    let streamEnded = 0;
     const audioBuf = { sampleRate: 100, getChannelData: () => new Float32Array(100) };
     const stream = bridge.createStream({
         buffer: audioBuf,
         volume: 0.8,
         stopRemote: async () => { stopRemoteCalls += 1; },
-        sendChunk: async (data, meta) => { chunks.push({ data, meta }); return true; }
+        sendChunk: async (data, meta) => { chunks.push({ data, meta }); return true; },
+        onEnded: () => { streamEnded += 1; }
     });
     assert.equal(await stream.ready, true);
     assert.equal(stopRemoteCalls, 1);
     assert.equal(chunks.length, 2);
     assert.deepEqual(chunks[0].meta, { sampleRate: 100, channels: 1 });
     stream.setVolume(0.2);
+    for (const entry of Array.from(timers.values())) entry.fn();
+    assert.equal(streamEnded, 1);
     await stream.stop({ clearRemote: false });
     assert.equal(stopRemoteCalls, 1);
 

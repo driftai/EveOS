@@ -134,3 +134,8 @@ their accepted identities without making private model output or mutable runtime
 state part of Git. Mode A and Mode B now exercise the same recovery engine and
 both have a real failure → authorized repair → targeted verification → safe
 retry → GREEN proof.
+
+## Verified Implementation Entry Points
+- [engineering-cycle.js](../tools/Nexus-Browser/dex/engineering-cycle.js) — Supervised engineering cycle
+- [engineering-incident.js](../tools/Nexus-Browser/dex/engineering-incident.js) — Engineering incident bridge
+- [post-idle-maintenance.js](../tools/Nexus-Browser/dex/post-idle-maintenance.js) — Post-idle maintenance coordinator

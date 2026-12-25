@@ -17,41 +17,45 @@ function loadLibraryModules() {
     sandbox.window = sandbox;
     sandbox.EveLibrary = {
         RatingsEngineFoundation: {
-            PROVIDERS: ['mal', 'anilist', 'tmdb'],
+            PROVIDERS: ['myanimelist', 'anilist', 'tmdb'],
+            clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
             round: (v, d = 2) => Number(Number(v).toFixed(d)),
-            sanitizeApiRatings: (r) => ({ mal: r?.mal ?? null, anilist: r?.anilist ?? null, tmdb: r?.tmdb ?? null }),
+            toNumberOrNull: (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)),
+            SIGNAL_COUNT_CAPS: { popularity: 500000, members: 1000000, favorites: 100000 },
+            SIGNAL_RANK_CAP: 10000,
+            CONFIDENCE_WEIGHTS: { coverage: 0.2, agreement: 0.2, metadata: 0.2, apiSignals: 0.15, status: 0.1, insight: 0.15 },
+            sanitizeApiRatings: (r) => ({ myanimelist: r?.myanimelist ?? null, anilist: r?.anilist ?? null, tmdb: r?.tmdb ?? null }),
             mergeSourceSignals: (a, b) => ({ ...(a || {}), ...(b || {}) }),
             extractSourceSignalsFromSources: (s) => (Array.isArray(s) ? { count: s.length } : {}),
-            normalizeSourceStatus: (s) => (s === 'Releasing' || s === 'Completed' ? s : '')
+            normalizeSourceStatus: (s) => (['Completed', 'Ongoing', 'Hiatus', 'Cancelled', 'Upcoming', 'Releasing'].includes(s) ? s : '')
         },
         RatingsEngineSettings: {
             getSettings: (cfg) => ({
                 activeScale: cfg?.activeScale || 'hybrid10',
                 personalWeight: 0.6,
-                enabledProviders: { mal: true, anilist: true, tmdb: false },
-                providerWeights: { mal: 2, anilist: 1, tmdb: 1 }
+                enabledProviders: { myanimelist: true, anilist: true, tmdb: false },
+                providerWeights: { myanimelist: 2, anilist: 1, tmdb: 1 }
             }),
+            getEnabledProviders: (s) => Object.keys(s?.enabledProviders || {}).filter((k) => s.enabledProviders[k]),
             normalizePersonalRatingTo10: (r) => (Number.isFinite(Number(r)) && Number(r) > 0 ? Number(r) * 2 : null),
             pickActiveScaleValue: (scale, vals) => (vals[scale] ?? null)
         },
-        RatingsEngineConfidence: {
-            computeConfidence: (_e, _s, api) => ({
-                value: api.mal !== null ? 0.85 : 0.4,
-                breakdown: { hasMal: api.mal !== null }
-            })
-        },
         StatsCalcShared: {
             toNumber: (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)),
+            clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
             round: (v, d = 2) => Number(Number(v).toFixed(d)),
             parseUniqueCsvList: (v) => Array.from(new Set(String(v || '').split(',').map((s) => s.trim()).filter(Boolean))),
-            ensureDerivedRatings: (e) => e.derivedRatings || {}
+            ensureDerivedRatings: (e) => e.derivedRatings || {},
+            calcStatusCounts: (entries) => entries.reduce((acc, e) => { const k = e.status || 'Planned'; acc[k] = (acc[k] || 0) + 1; return acc; }, {})
         }
     };
     vm.createContext(sandbox);
     for (const rel of [
         `${LIB}/library-ui.shared.js`,
+        `${LIB}/ratings/engine-components/engine-confidence.js`,
         `${LIB}/ratings/engine-components/engine-derived.js`,
         `${LIB}/stats/stats-calc.ratings.overview.js`,
+        `${LIB}/stats/stats-calc.ratings.distribution.js`,
         `${LIB}/stats/stats-renderer-kpi.js`
     ]) {
         vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), sandbox, { filename: rel });
@@ -78,23 +82,59 @@ test('library-ui.shared normalizes country languages, CSV lists, timestamps, and
     assert.equal(UIShared.formatOptionalScore('bad'), '');
 });
 
-test('RatingsEngineDerived computes weighted/average/hybrid ratings and preserves sourceStatus rules', () => {
-    const { RatingsEngineDerived: Derived } = loadLibraryModules();
-    const res = Derived.computeDerivedRatings({
+test('RatingsEngineDerived and RatingsEngineConfidence compute weighted/hybrid ratings and confidence breakdowns', () => {
+    const { RatingsEngineDerived: Derived, RatingsEngineConfidence: Conf, RatingsEngineSettings: Settings } = loadLibraryModules();
+    const richEntry = {
         rating: 4.5,
-        apiRatings: { mal: 8.0, anilist: 5.0, tmdb: 10.0 },
-        sourceStatus: 'Releasing'
-    });
-    // tmdb is disabled; avg=(8+5)/2=6.5; weighted=(8*2+5*1)/3=7.0; hybrid=0.6*9 + 0.4*7 = 8.2
+        author: 'Oda', genre: 'Action', tags: ['shounen'], summary: 'Epic',
+        sourceUrl: 'https://mal.test/1', image: 'https://img.test/1.png', language: 'Japanese',
+        apiRatings: { myanimelist: 8.0, anilist: 5.0, tmdb: 10.0 },
+        sourceSignals: {
+            myanimelist: { popularity: 10, members: 500000, favorites: 50000, rank: 5, status: 'Ongoing' },
+            anilist: { popularity: 250000, members: 400000, favorites: 20000, rank: 20, status: 'Ongoing' }
+        },
+        sourceStatus: 'Ongoing'
+    };
+    const res = Derived.computeDerivedRatings(richEntry);
+    // tmdb disabled; avg=(8+5)/2=6.5; weighted=(8*2+5*1)/3=7.0; hybrid=0.6*9 + 0.4*7 = 8.2
     assert.equal(res.personal10, 9);
     assert.equal(res.apiAverage10, 6.5);
     assert.equal(res.apiWeighted10, 7);
     assert.equal(res.hybrid10, 8.2);
     assert.equal(res.activeValue, 8.2);
-    assert.equal(res.confidence, 0.85);
-    assert.equal(res.sourceStatus, 'Releasing');
+    assert.ok(res.confidence > 0.7 && res.confidence <= 1);
+    assert.equal(res.confidenceBreakdown.coverage, 1);
+    assert.equal(res.confidenceBreakdown.agreement, 0.25);
+    assert.equal(res.confidenceBreakdown.metadata, 1);
+    assert.equal(res.confidenceBreakdown.status, 1);
+    assert.equal(res.sourceStatus, 'Ongoing');
 
-    const apiOnly = Derived.computeDerivedRatings({ apiRatings: { mal: 7.5 } });
+    // Confidence edge cases: zero providers, single provider, disagreeing statuses, missing metadata, null hybrid.
+    const emptyConf = Conf.computeConfidence({}, { enabledProviders: {} }, { myanimelist: null, anilist: null }, {}, null);
+    assert.equal(emptyConf.breakdown.coverage, 0);
+    assert.equal(emptyConf.breakdown.agreement, 0);
+    assert.equal(emptyConf.breakdown.metadata, 0);
+    assert.equal(emptyConf.breakdown.apiSignals, 0);
+    assert.equal(emptyConf.breakdown.status, 0.35);
+    assert.equal(emptyConf.breakdown.insight, 0);
+
+    const splitConf = Conf.computeConfidence(
+        { artist: 'Art', tags: 't1', imageUrl: 'x.png', sourceStatus: 'Hiatus' },
+        Settings.getSettings(),
+        { myanimelist: 8.0, anilist: null },
+        { myanimelist: { status: 'Hiatus', rank: 50 }, anilist: { status: 'Cancelled', members: 100 } },
+        null
+    );
+    assert.equal(splitConf.breakdown.coverage, 0.5);
+    assert.equal(splitConf.breakdown.agreement, 0.6);
+    assert.equal(splitConf.breakdown.status, 0.7);
+    assert.ok(splitConf.breakdown.apiSignals > 0);
+    for (const st of ['Completed', 'Ongoing', 'Hiatus', 'Cancelled', 'Upcoming', 'Releasing']) {
+        const c = Conf.computeConfidence({ sourceStatus: st }, Settings.getSettings(), { myanimelist: 7, anilist: 7 }, { myanimelist: { status: st } }, 7);
+        assert.ok(c.value > 0.5);
+    }
+
+    const apiOnly = Derived.computeDerivedRatings({ apiRatings: { myanimelist: 7.5 } });
     assert.equal(apiOnly.personal10, null);
     assert.equal(apiOnly.hybrid10, 7.5);
 
@@ -102,11 +142,10 @@ test('RatingsEngineDerived computes weighted/average/hybrid ratings and preserve
     assert.equal(personalOnly.apiAverage10, null);
     assert.equal(personalOnly.hybrid10, 6);
 
-    // applyDerivedRatings must NOT treat personal "Completed" status as sourceStatus, but does infer "Releasing".
-    const eCompleted = { status: 'Completed', apiRatings: { mal: 8 } };
+    const eCompleted = { status: 'Completed', apiRatings: { myanimelist: 8 } };
     Derived.applyDerivedRatings(eCompleted);
     assert.equal(eCompleted.sourceStatus, undefined);
-    const eReleasing = { status: 'Releasing', apiRatings: { mal: 8 } };
+    const eReleasing = { status: 'Releasing', apiRatings: { myanimelist: 8 } };
     Derived.applyDerivedRatings(eReleasing);
     assert.equal(eReleasing.sourceStatus, 'Releasing');
     assert.equal(Derived.getActiveScale({ activeScale: 'apiWeighted10' }), 'apiWeighted10');
@@ -151,4 +190,20 @@ test('StatsCalcRatingModules.overview and StatsRendererKpi aggregate discrepanci
     assert.match(html, /&lt;Oda&gt;/);
     assert.match(html, /80%/);
     assert.match(StatsRendererKpi.renderSummaryCards({}), /No author data/);
+
+    const dist = StatsCalcRatingModules.distribution;
+    const distEntries = [
+        { id: '1', title: 'High', status: 'Completed', rating: 5, derivedRatings: { personal10: 10, hybrid10: 9, confidence: 0.9 } },
+        { id: '2', title: 'Low', status: 'In Progress', rating: 2.5, derivedRatings: { hybrid10: 5, confidence: 0.4 } },
+        { id: '3', title: 'None', status: 'Planned', derivedRatings: { confidence: 0.2 } }
+    ];
+    const personalDist = dist.calcRatingDistribution(distEntries);
+    assert.equal(personalDist['10'], 1);
+    assert.equal(personalDist['5'], 1);
+    assert.equal(dist.calcUnifiedRatingDistribution(distEntries)['9'], 1);
+    const health = dist.calcLibraryHealth(distEntries);
+    assert.equal(health.averageConfidence, 0.5);
+    assert.equal(health.lowConfidenceEntries.map((e) => e.id).join(','), '3,2');
+    assert.equal(dist.calcLibraryHealth([]).averageConfidence, 0);
+    assert.deepEqual(dist.calcBacklogFunnel(distEntries), { planned: 1, inProgress: 1, completed: 1, paused: 0, dropped: 0 });
 });

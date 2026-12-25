@@ -58,3 +58,8 @@ The composition test uses the real ownership store, owner fence, Dex turn ledger
 6. Run one separately authorized browser-closed live turn, browser reconnect/view attachment, cancellation, Nexus restart, and Python service interruption acceptance.
 
 Until those boundaries are implemented and accepted, `active` must remain false and no production server registration should be added.
+
+## Verified Implementation Entry Points
+- [tlo-backend-runtime.test.js](../tools/Nexus-Browser/tests/tlo-backend-runtime.test.js) — Durable backend runtime tests
+- [tlo-ownership-durable-store.test.js](../tools/Nexus-Browser/tests/tlo-ownership-durable-store.test.js) — Ownership durable store tests
+- [tlo-production-assembly.js](../tools/Nexus-Browser/dex/tlo-production-assembly.js) — TLO production assembly wiring

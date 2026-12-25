@@ -27,3 +27,8 @@ node --test tools/Nexus-Browser/tests/tlo-ownership-fence.test.js tools/Nexus-Br
 ```
 
 Stop on a failing assertion. Do not start Nexus, TLO, or a model, and do not commit or push until all later ownership hooks have been reviewed.
+
+## Verified Implementation Entry Points
+- [turn-ledger.js](../tools/Nexus-Browser/dex/turn-ledger.js) — Durable turn ledger
+- [tlo-dex-ledger-gate.test.js](../tools/Nexus-Browser/tests/tlo-dex-ledger-gate.test.js) — Phase 3D-B2 ledger gate tests
+- [server-durability.js](../tools/Nexus-Browser/dex/server-durability.js) — Server durability boundary

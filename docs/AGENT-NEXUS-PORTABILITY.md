@@ -13,3 +13,8 @@ Exports contain conversation text and may therefore contain private material ent
 Stop Nexus Browser explicitly before export, preview, or apply. This is a safety boundary: a running server or browser tab must not race an on-disk import. The UI does not stop it automatically. Import is add-only by stable ID. Identical IDs are skipped, differing IDs or an existing private TLO definition conflict block the entire transaction. There is no blind last-write-wins merge. Preview reports counts and conflicts; Apply recomputes the plan under locks, makes ignored backups under `data/runtime/agent-management/import-backups/`, commits the changed local files, and restores originals if a write fails. Reimporting an identical bundle changes nothing and makes no new backup.
 
 For deterministic qualification use `python tools/smoke/agent_portability_smoke.py` and the Agent Nexus smoke profile. The smoke runs in temporary directories, not the real six-room Nexus store. The browser smoke exercises the definition editor and preview/apply controls with mocked API responses. Live export can be inspected without importing into personal data; an import proof should use an isolated temporary store.
+
+## Verified Implementation Entry Points
+- [eveos_repo_hygiene_guard.mjs](../tools/audit/eveos_repo_hygiene_guard.mjs) — Repository private-data hygiene guard
+- [agentNexus.js](../js/modules/gemini/search_monitor/agentNexus.js) — Agent Nexus search-monitor surface
+- [agent_nexus_surface_smoke.js](../tools/smoke/agent_nexus_surface_smoke.js) — Agent Nexus surface contract smoke
