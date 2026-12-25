@@ -85,7 +85,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/discovery/discovery-ui-components/dui-interface.js?v=66d98a4dea89",
     "js/modules/features/scraper/discovery/discovery-ui-components/dui-results.js?v=32dca47551a6",
     "js/modules/features/scraper/discovery/system/discovery-ui.js?v=fbe93fdefe9d",
-    "js/modules/features/scraper/discovery/system/discovery.js?v=813d027b4158",
+    "js/modules/features/scraper/discovery/system/discovery.js?v=b47015aa0b3b",
     "js/modules/features/scraper/discovery/domain-validator/domain-validator-components/dv-fetch.js?v=510e2fcdb8a6",
     "js/modules/features/scraper/discovery/domain-validator/domain-validator.js?v=a094c1389f2f",
     "js/modules/features/scraper/discovery/domain-generator/domain-generator-components/dg-formatter.js?v=90a63f8d204d",

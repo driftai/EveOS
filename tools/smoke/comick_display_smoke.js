@@ -1,8 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const repoRoot = path.resolve(__dirname, '..', '..');
+const { createComicKContext } = require('./helpers/api-core-fixture.cjs');
 
 function assert(condition, message) {
     if (!condition) {
@@ -89,63 +85,20 @@ const COMICK_PAGE_LINES = [
 const COMICK_PAGE_TEXT = COMICK_PAGE_LINES.join('\n');
 const COMICK_PAGE_HTML = `<html><head><meta property="og:title" content="My Cells Kingdom"><meta property="og:description" content="At the beginning of Lin Fan’s life, a sand world appeared, in which the biological cells unearthed from each sand tribe multiplied."></head><body>${COMICK_PAGE_LINES.join('\n')}</body></html>`;
 
-const fetchCalls = [];
-
-const context = {
-    window: {
-        EveOS: {
-            API: {
-                DisplayInternals: {
-                    cleanText: (text, limit) => String(text || '').slice(0, limit),
-                    uniqStrings(values) {
-                        const seen = new Set();
-                        const result = [];
-                        (Array.isArray(values) ? values : []).forEach((value) => {
-                            const next = String(value || '').trim();
-                            if (!next) return;
-                            const key = next.toLowerCase();
-                            if (seen.has(key)) return;
-                            seen.add(key);
-                            result.push(next);
-                        });
-                        return result;
-                    },
-                    limitList(values, max) {
-                        return this.uniqStrings(values).slice(0, max);
-                    }
-                },
-                Core: {
-                    get ACTIVE_PROXY_URL() {
-                        return 'http://127.0.0.1:8765/api/proxy?url=';
-                    },
-                    async ensureLocalServicesProbed() {
-                        return;
-                    },
-                    async fetchWithFallback(url) {
-                        fetchCalls.push({ type: 'search', url });
-                        return [sampleSearchItem];
-                    },
-                    async fetchTextWithFallback(url) {
-                        fetchCalls.push({ type: 'page', url });
-                        return COMICK_PAGE_HTML;
-                    }
-                }
-            }
-        }
+const { context, fetchCalls } = createComicKContext({
+    searchItem: sampleSearchItem,
+    pagePayload: COMICK_PAGE_HTML,
+    coreExtra: {
+        get ACTIVE_PROXY_URL() { return 'http://127.0.0.1:8765/api/proxy?url='; },
+        async ensureLocalServicesProbed() { return; }
     },
-    console,
     DOMParser: class {
         parseFromString(html) {
             if (html === COMICK_PAGE_HTML) {
                 return {
-                    body: {
-                        innerText: COMICK_PAGE_TEXT,
-                        textContent: COMICK_PAGE_TEXT
-                    },
+                    body: { innerText: COMICK_PAGE_TEXT, textContent: COMICK_PAGE_TEXT },
                     querySelector(selector) {
-                        if (selector === 'meta[property="og:title"]') {
-                            return new FakeNode({ attrs: { content: 'My Cells Kingdom' } });
-                        }
+                        if (selector === 'meta[property="og:title"]') return new FakeNode({ attrs: { content: 'My Cells Kingdom' } });
                         if (selector === 'meta[property="og:description"]') {
                             return new FakeNode({ attrs: { content: 'At the beginning of Lin Fan’s life, a sand world appeared, in which the biological cells unearthed from each sand tribe multiplied.' } });
                         }
@@ -153,24 +106,10 @@ const context = {
                     }
                 };
             }
-            return {
-                body: { innerText: '', textContent: '' },
-                querySelector() { return null; }
-            };
+            return { body: { innerText: '', textContent: '' }, querySelector() { return null; } };
         }
     }
-};
-context.window.window = context.window;
-const vmContext = vm.createContext(context);
-
-function loadScript(relPath) {
-    const fullPath = path.join(repoRoot, relPath);
-    const code = fs.readFileSync(fullPath, 'utf8');
-    vm.runInContext(code, vmContext);
-}
-
-loadScript('js/modules/features/api-search/comick.js');
-loadScript('js/modules/features/api-search/display-comick.js');
+});
 
 (async () => {
     const results = await context.window.EveOS.API.ComicK.searchComicK('my cells kingdom');

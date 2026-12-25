@@ -167,61 +167,11 @@
         };
     }
 
-    function fetchJsonViaXhr(url, timeoutMs, signal, attemptsLeft = 3) {
-        return new Promise((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            const retryOrReject = (error) => {
-                if (attemptsLeft > 1 && !(signal && signal.aborted)) {
-                    setTimeout(() => {
-                        fetchJsonViaXhr(url, timeoutMs, signal, attemptsLeft - 1).then(resolve).catch(reject);
-                    }, 350);
-                    return;
-                }
-                reject(error);
-            };
-            const onAbort = () => {
-                try { xhr.abort(); } catch (error) {}
-                reject(new DOMException('Aborted', 'AbortError'));
-            };
-
-            xhr.open('GET', url, true);
-            xhr.timeout = timeoutMs;
-            xhr.onreadystatechange = function () {
-                if (xhr.readyState !== 4) return;
-                if (signal) signal.removeEventListener('abort', onAbort);
-                if (xhr.status >= 200 && xhr.status < 300) {
-                    try {
-                        resolve(JSON.parse(xhr.responseText));
-                    } catch (error) {
-                        reject(error);
-                    }
-                    return;
-                }
-                retryOrReject(new Error(`XHR ${xhr.status}`));
-            };
-            xhr.onerror = function () {
-                if (signal) signal.removeEventListener('abort', onAbort);
-                retryOrReject(new TypeError('Failed to fetch'));
-            };
-            xhr.ontimeout = function () {
-                if (signal) signal.removeEventListener('abort', onAbort);
-                retryOrReject(new DOMException('Timed out', 'AbortError'));
-            };
-
-            if (signal) {
-                if (signal.aborted) return onAbort();
-                signal.addEventListener('abort', onAbort, { once: true });
-            }
-
-            xhr.send();
-        });
-    }
-
     window.EveOS.Autotitle.Strategies.GalleryPageHtml = async function (url, signal) {
         if (!looksLikeGalleryPage(url)) return null;
         try {
             const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`;
-            const payload = await fetchJsonViaXhr(proxyUrl, 32000, signal);
+            const payload = await window.EveOS.Autotitle.HtmlParse.fetchJsonViaXhr(proxyUrl, 32000, signal);
             const html = payload?.contents || '';
             if (!html) return null;
             return extractMetadata(html, url);

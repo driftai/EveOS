@@ -1,8 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const repoRoot = path.resolve(__dirname, '..', '..');
+const { createComicKContext } = require('./helpers/api-core-fixture.cjs');
 
 function assert(condition, message) {
     if (!condition) {
@@ -49,71 +45,18 @@ const COMICK_SNAPSHOT_TEXT = [
     '- heading "Reviews" [level=3]'
 ].join('\n');
 
-const fetchCalls = [];
-
-const context = {
-    window: {
-        EveOS: {
-            API: {
-                DisplayInternals: {
-                    cleanText: (text, limit) => String(text || '').slice(0, limit),
-                    uniqStrings(values) {
-                        const seen = new Set();
-                        const result = [];
-                        (Array.isArray(values) ? values : []).forEach((value) => {
-                            const next = String(value || '').trim();
-                            if (!next) return;
-                            const key = next.toLowerCase();
-                            if (seen.has(key)) return;
-                            seen.add(key);
-                            result.push(next);
-                        });
-                        return result;
-                    },
-                    limitList(values, max) {
-                        return this.uniqStrings(values).slice(0, max);
-                    }
-                },
-                Core: {
-                    async fetchWithFallback(url) {
-                        fetchCalls.push({ type: 'search', url });
-                        return [sampleSearchItem];
-                    },
-                    async fetchTextWithFallback(url) {
-                        fetchCalls.push({ type: 'page', url });
-                        return COMICK_SNAPSHOT_TEXT;
-                    }
-                }
-            }
-        }
-    },
-    console,
+const { context } = createComicKContext({
+    searchItem: sampleSearchItem,
+    pagePayload: COMICK_SNAPSHOT_TEXT,
     DOMParser: class {
         parseFromString(text) {
             return {
-                body: {
-                    innerText: String(text || ''),
-                    textContent: String(text || '')
-                },
-                querySelector() {
-                    return null;
-                }
+                body: { innerText: String(text || ''), textContent: String(text || '') },
+                querySelector() { return null; }
             };
         }
     }
-};
-
-context.window.window = context.window;
-const vmContext = vm.createContext(context);
-
-function loadScript(relPath) {
-    const fullPath = path.join(repoRoot, relPath);
-    const code = fs.readFileSync(fullPath, 'utf8');
-    vm.runInContext(code, vmContext);
-}
-
-loadScript('js/modules/features/api-search/comick.js');
-loadScript('js/modules/features/api-search/display-comick.js');
+});
 
 (async () => {
     const results = await context.window.EveOS.API.ComicK.searchComicK('kingdom');

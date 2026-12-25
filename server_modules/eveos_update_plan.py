@@ -16,6 +16,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
+from .eveos_web_fingerprint import (
+    _CONTROL_ONLY_MODULES,
+    _IGNORED_PARTS,
+    _IGNORED_TOP_LEVEL,
+    _SOURCE_SUFFIXES,
+    _file_digest,
+    _is_ignored,
+    _is_source,
+)
 
 
 _COMPONENT_ACTIONS = {
@@ -36,20 +45,6 @@ _COMPONENT_ACTIONS = {
 
 _SCAN_ROOTS = ("js", "css", "server", "server_modules", "config", "tools")
 _ROOT_SOURCES = ("EveOS.html", "package.json", "package-lock.json", "start-server.bat")
-_IGNORED_TOP_LEVEL = {".git", ".github", "data", "docs", "node_modules", "tests"}
-_IGNORED_PARTS = {
-    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv",
-    "node_modules", "dist", "build", ".cache", ".git",
-}
-_SOURCE_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".css", ".html", ".json", ".ps1", ".bat", ".cmd"}
-_CONTROL_ONLY_MODULES = {
-    "server/eveos-control-helper.py",
-    "server_modules/eveos_control_helper.py",
-    "server_modules/eveos_control_probe.py",
-    "server_modules/eveos_control_replace.py",
-    "server_modules/eveos_spotify_reload.py",
-    "server_modules/eveos_update_plan.py",
-}
 _WEB_ONLY_MODULES = {"server_modules/eveos_server_status.py"}
 _LOCK = threading.RLock()
 
@@ -60,23 +55,6 @@ def _root() -> Path:
 
 def _baseline_path() -> Path:
     return _root() / "data" / "runtime" / "eveos-update-baseline.json"
-
-
-def _is_ignored(relative: str) -> bool:
-    parts = Path(relative).parts
-    if not parts:
-        return True
-    if parts[0] in _IGNORED_TOP_LEVEL or any(part in _IGNORED_PARTS for part in parts):
-        return True
-    if relative.startswith(("tools/smoke/", "tools/audit/", "tools/setup/", "tools/qualification/")):
-        return True
-    return False
-
-
-def _is_source(path: Path, relative: str) -> bool:
-    if _is_ignored(relative):
-        return False
-    return (relative == "EveOS.html" or path.suffix.lower() in _SOURCE_SUFFIXES) and path.is_file()
 
 
 def _classify(relative: str) -> tuple[str, ...]:
@@ -149,14 +127,6 @@ def _classify(relative: str) -> tuple[str, ...]:
     if not components:
         components.add("review")
     return tuple(sorted(components))
-
-
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _git_source_paths(root: Path) -> list[Path] | None:

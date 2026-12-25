@@ -1,5 +1,5 @@
 const { buildScopedCategorySeed } = require('./helpers/category-workspace-fixture.cjs');
-const { runFileUrlSmoke } = require('./helpers/file-url-seed-smoke.cjs');
+const { runJsonFileUrlSmoke } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildSeedPayload() {
   const { links, config } = buildScopedCategorySeed({
@@ -126,28 +126,4 @@ async function runSmoke(page) {
   return snapshot;
 }
 
-async function main() {
-  try {
-    await runFileUrlSmoke({
-      onFailure: ({ error, consoleErrors, pageErrors }) => {
-        console.error(JSON.stringify({
-          ok: false,
-          error: String(error && error.stack ? error.stack : error),
-          consoleErrors,
-          pageErrors
-        }, null, 2));
-        process.exitCode = 1;
-      },
-      run: async ({ page, consoleErrors, pageErrors }) => {
-        await waitForApp(page);
-        await seedState(page, buildSeedPayload());
-        const smoke = await runSmoke(page);
-        console.log(JSON.stringify({ ok: true, smoke, consoleErrors, pageErrors }, null, 2));
-      }
-    });
-  } catch {
-    process.exitCode = 1;
-  }
-}
-
-main();
+runJsonFileUrlSmoke({ waitForApp, seed: buildSeedPayload(), seedState, runSmoke });

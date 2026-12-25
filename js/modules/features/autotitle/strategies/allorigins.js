@@ -325,11 +325,47 @@
             .find((candidate) => !isRejectedCoverUrl(candidate.url))?.url || null;
     };
 
-    // One shared HTML & cover parser for autotitle strategies (CorsProxy & ScraperEngine reuse it).
+    function fetchJsonViaXhr(url, timeoutMs, signal, attemptsLeft = 3) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            const retryOrReject = (error) => {
+                if (attemptsLeft > 1 && !(signal && signal.aborted)) {
+                    setTimeout(() => fetchJsonViaXhr(url, timeoutMs, signal, attemptsLeft - 1).then(resolve, reject), 350);
+                    return;
+                }
+                reject(error);
+            };
+            const onAbort = () => {
+                try { xhr.abort(); } catch (error) {}
+                reject(new DOMException('Aborted', 'AbortError'));
+            };
+            xhr.open('GET', url, true);
+            xhr.timeout = timeoutMs;
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState !== 4) return;
+                if (signal) signal.removeEventListener('abort', onAbort);
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    try { resolve(JSON.parse(xhr.responseText)); } catch (error) { reject(error); }
+                    return;
+                }
+                retryOrReject(new Error(`XHR ${xhr.status}`));
+            };
+            xhr.onerror = () => { if (signal) signal.removeEventListener('abort', onAbort); retryOrReject(new TypeError('Failed to fetch')); };
+            xhr.ontimeout = () => { if (signal) signal.removeEventListener('abort', onAbort); retryOrReject(new DOMException('Timed out', 'AbortError')); };
+            if (signal) {
+                if (signal.aborted) return onAbort();
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
+            xhr.send();
+        });
+    }
+
+    // One shared HTML & cover parser + XHR JSON helper for autotitle strategies.
     window.EveOS.Autotitle.HtmlParse = Object.freeze({
         cleanTitle, extractTitle, extractIcon, extractCover,
         decodeInlineHtmlEntities, sanitizeAssetUrlRaw, resolveAssetUrl,
-        scoreCoverCandidate, isRejectedCoverUrl, extractInlineImageCandidates
+        scoreCoverCandidate, isRejectedCoverUrl, extractInlineImageCandidates,
+        fetchJsonViaXhr
     });
 
     window.EveOS.Autotitle.Strategies.AllOrigins = async function (url, signal) {

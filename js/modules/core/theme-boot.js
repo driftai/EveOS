@@ -73,6 +73,8 @@
             return luminance >= 0.62 ? 'light' : 'dark';
         }
 
+        window.EveThemeColor = Object.freeze({ parseThemeColor, resolveThemeColorScheme, resolveSurfaceScheme });
+
         const storedConfig = localStorage.getItem(THEME_BOOT_KEY) || localStorage.getItem(LEGACY_CONFIG_KEY);
         const config = decodeStoredConfig(storedConfig);
 

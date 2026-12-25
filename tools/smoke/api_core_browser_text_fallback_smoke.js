@@ -1,9 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-const { API_CORE_SCRIPT_PATHS, makeResponse } = require('./helpers/api-core-fixture.cjs');
-
-const repoRoot = path.resolve(__dirname, '..', '..');
+const { createApiCoreContext, makeResponse } = require('./helpers/api-core-fixture.cjs');
 
 function assert(condition, message) {
     if (!condition) {
@@ -48,26 +43,7 @@ async function fetchStub(url, options = {}) {
     throw new Error('Unexpected fetch: ' + url);
 }
 
-const context = {
-    window: { EveOS: { API: {} } },
-    console,
-    fetch: fetchStub,
-    URL,
-    URLSearchParams,
-    AbortController,
-    setTimeout,
-    clearTimeout
-};
-context.window.window = context.window;
-context.globalThis = context;
-
-const vmContext = vm.createContext(context);
-function loadScript(relPath) {
-    const code = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
-    vm.runInContext(code, vmContext, { filename: relPath });
-}
-
-API_CORE_SCRIPT_PATHS.forEach(loadScript);
+const context = createApiCoreContext(fetchStub);
 
 (async () => {
     const Core = context.window.EveOS.API.Core;

@@ -98,4 +98,28 @@ async function runFileUrlSmoke({
     }
 }
 
-module.exports = { REPO_ROOT, FILE_URL, seedFileOriginState, appendDriftLink, runFileUrlSmoke };
+async function runJsonFileUrlSmoke({ waitForApp, seed, seedState, runSmoke }) {
+    try {
+        await runFileUrlSmoke({
+            onFailure: ({ error, consoleErrors, pageErrors }) => {
+                console.error(JSON.stringify({
+                    ok: false,
+                    error: String(error && error.stack ? error.stack : error),
+                    consoleErrors,
+                    pageErrors
+                }, null, 2));
+                process.exitCode = 1;
+            },
+            run: async ({ page, consoleErrors, pageErrors }) => {
+                await waitForApp(page);
+                await seedState(page, seed);
+                const smoke = await runSmoke(page);
+                console.log(JSON.stringify({ ok: true, smoke, consoleErrors, pageErrors }, null, 2));
+            }
+        });
+    } catch {
+        process.exitCode = 1;
+    }
+}
+
+module.exports = { REPO_ROOT, FILE_URL, seedFileOriginState, appendDriftLink, runFileUrlSmoke, runJsonFileUrlSmoke };

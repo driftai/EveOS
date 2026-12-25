@@ -30,52 +30,8 @@ Discovery.initPopularWikis = function () {
     }
 };
 
-// Array of CORS proxies to try
-Discovery.CORS_PROXIES = []; // Deprecated: Moved to FandomAPI.CORS_PROXIES
-
 // Local fallback for cases when all proxies fail
 Discovery.LOCAL_SEARCH_ENABLED = true;
-
-/**
- * Renders a Google-like search interface for Fandom wikis
- * @deprecated Use DiscoveryUI.renderGoogleSearchInterface instead
- * @param {string} searchTerm - The search term
- * @param {HTMLElement} container - The container to render in
- */
-Discovery.renderGoogleSearchInterface = function (searchTerm, container) {
-    if (window.DiscoveryUI && typeof DiscoveryUI.renderGoogleSearchInterface === 'function') {
-        return DiscoveryUI.renderGoogleSearchInterface(searchTerm, container);
-    }
-    console.warn('DiscoveryUI not available, cannot render interface');
-};
-
-/**
- * Renders Google-style search results
- * @deprecated Use DiscoveryUI.renderGoogleSearchResults instead
- * @param {Array} results - The results to display
- * @param {HTMLElement} container - The container to render in
- * @param {string} searchTerm - The search term
- */
-Discovery.renderGoogleSearchResults = function (results, container, searchTerm) {
-    if (window.DiscoveryUI && typeof DiscoveryUI.renderGoogleSearchResults === 'function') {
-        return DiscoveryUI.renderGoogleSearchResults(results, container, searchTerm);
-    }
-    console.warn('DiscoveryUI not available, cannot render results');
-};
-
-/**
- * Highlights search terms in text
- * @deprecated Use DiscoveryUI.highlightSearchTerms instead
- * @param {string} text - The text to highlight
- * @param {string} searchTerm - The search term
- * @returns {string} - Highlighted HTML
- */
-Discovery.highlightSearchTerms = function (text, searchTerm) {
-    if (window.DiscoveryUI && typeof DiscoveryUI.highlightSearchTerms === 'function') {
-        return DiscoveryUI.highlightSearchTerms(text, searchTerm);
-    }
-    return text || '';
-};
 
 /**
  * Search for real Fandom wikis using Google scraping

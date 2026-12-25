@@ -7,39 +7,14 @@ window.EveConstellationMap = window.EveConstellationMap || {};
     const world = ns._graphWorld || {};
 
     const {
-        state,
-        getViewportSize,
-        clearInspectorCoverRotation,
-        resetStaticLocks,
-        normalizeScope,
-        getScopedLinks,
-        text,
-        getWorkspaceName,
-        getAllWorkspaceIds,
-        placeOnRing,
-        createNode,
-        getCategoryNames,
-        getFolderView,
-        collectFolderSubtree,
-        addNode,
-        addEdge,
-        createManualAnchor,
-        getResolvedMapThemeColorValue,
-        getLinkColor,
-        getLinkMeta
+        state, text, getWorkspaceName, getAllWorkspaceIds, placeOnRing, createNode,
+        getFolderView, addNode, addEdge, createManualAnchor,
+        getResolvedMapThemeColorValue, getLinkColor, getLinkMeta
     } = shared;
 
-    const {
-        createBuildContext,
-        buildCoverCandidates,
-        getFolderBranchLinks,
-        addLinkNode,
-        addFolderBranch,
-        addCategoryBranch
-    } = builders;
-
+    const { buildCoverCandidates, getFolderBranchLinks } = builders;
     const { addDetachedParking } = detached;
-    const { initializeWorldField, getGraphBounds } = world;
+    const { initializeWorldField } = world;
 
     function getProjectionMapKind(node) {
         const kind = text(node?.kind || node?.sourceType, 'link');
