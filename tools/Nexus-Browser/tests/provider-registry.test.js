@@ -53,6 +53,7 @@ test('ChatGPT provider owns chatgpt.com root and conversation routes', () => {
     'content/chatgpt-answer.js',
     'content/chatgpt-return.js',
     'content/chatgpt-manual-commit.js',
+    'content/chatgpt-novawatch.js',
     'content/chatgpt.js',
     'content/chatgpt-stream-nudge.js',
     'content/dex-provider-control.js',

@@ -1,5 +1,6 @@
 const { createTurnLedger } = require('./turn-ledger');
 const { createIncidentStore } = require('./incident-store');
+const { providerForUrl } = require('../extension/providers');
 const failurePolicy = require('../public/dex-failure-policy');
 
 function createServerDurability({
@@ -35,6 +36,8 @@ function createServerDurability({
   // Match the NovaWatch owner bounds; legacy unbounded claims keep their smaller limits.
   const maxRecurringAttempts=500, maxRecurringDurationMs=1440*60*1000;
   const hash=x=>require('node:crypto').createHash('sha256').update(x).digest('hex');
+  const recurringProviderId=url=>providerForUrl(url)?.id||'';
+  const dotsProviderId=recurringProviderId('https://chatgpt.com/dots/');
   async function claimRecurring({grantId,ordinal,limit,url,expires,armedAt,initialExpires,firstExtensionAt,tabId,payload}={},ownerCheck){
     const now=Date.now();
     const bounded=Number.isSafeInteger(armedAt)&&armedAt<=now&&Number.isSafeInteger(initialExpires)&&
@@ -62,8 +65,10 @@ function createServerDurability({
       if(prior.length!==ordinal-1||prior.some(e=>e.recurring.limit!==limit||(e.recurring.expires!==expires&&
         !(extended&&e.recurring.expires>=initialExpires&&e.recurring.expires<expires))||
         (!e.recurringReceipt&&!retryable(e))||e.recurring.ordinal>=ordinal)||ownerCheck()!==true||expires<=Date.now())return {ok:false};
+      const providerId=recurringProviderId(url);
+      if(!providerId||providerId!==dotsProviderId)return {ok:false};
       const entry=await ledger.record(requestId,'dispatching',{targetClassId:'online-origin',targetId:tabId,
-        providerId:'chatgpt',recurring:{targetKey,grantId,ordinal,limit,expires,
+        providerId,recurring:{targetKey,grantId,ordinal,limit,expires,
           ...(typeof payload==='string'&&payload.length<=16000&&payload.trim()?{payloadDigest:hash(payload.replace(/\s+/gu,' ').trim())}:{})}});
       return {ok:entry?.recurring?.ordinal===ordinal,requestId};
     }catch{return {ok:false};}finally{busyRecurring.delete(targetKey);}
@@ -93,7 +98,7 @@ function createServerDurability({
     const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
     if(!old.reliable||!previous.reliable||!id.test(requestId||'')||!id.test(priorRequestId||'')||
        !uuid.test(armKey)||!arm||claim.dispatchAttempts!==1||claim.recurringClosed||
-       !['dispatching','accepted'].includes(claim.state)||claim.providerId!=='chatgpt'||
+       !['dispatching','accepted'].includes(claim.state)||!dotsProviderId||claim.providerId!==dotsProviderId||
        !prior?.recurring||prior.dispatchAttempts!==1||prior.state!=='accepted'||
        prior.recurring.grantId!==arm.grantId||prior.recurring.targetKey!==arm.targetKey||
        prior.recurring.ordinal!==arm.ordinal-1||prior.recurring.expires!==arm.expires||
@@ -156,7 +161,7 @@ function createServerDurability({
   function previewLegacyRecurring({requestId,binding,armId,ordinal,expiry,expectedText,transcript,transportHold,originalClaimAt,receiptKind}={}){
     const {entry,reliable}=ledger.status(requestId);
     const already=entry?.state==='accepted'&&typeof transcript?.rows?.[0]?.id==='string'&&entry.recurringReceipt===hash(transcript.rows[0].id);
-    if(!reliable||(!already&&entry?.state!=='dispatching')||entry.providerId!=='chatgpt'||entry.dispatchAttempts!==1||
+    if(!reliable||(!already&&entry?.state!=='dispatching')||!dotsProviderId||entry.providerId!==dotsProviderId||entry.dispatchAttempts!==1||
       !entry.recurring||(!already&&entry.recurringReceipt)||entry.recurringClosed||
       typeof binding?.url!=='string'||!/^https:\/\/chatgpt\.com\/dots\/[A-Za-z0-9_-]+~[A-Za-z0-9_-]+$/.test(binding.url)||
       !Number.isSafeInteger(binding.tabId)||binding.tabId!==entry.targetId||hash(binding.url)!==entry.recurring.targetKey||
@@ -204,7 +209,7 @@ function createServerDurability({
        !proof||typeof proof.messageId!=='string'||typeof proof.holdId!=='string')return false;
     const original=ledger.status(proof.requestId);
     const e=original.entry;
-    if(!original.reliable||e?.state!=='accepted'||e.providerId!=='chatgpt'||!e.recurring||
+    if(!original.reliable||e?.state!=='accepted'||!dotsProviderId||e.providerId!==dotsProviderId||!e.recurring||
        e.dispatchAttempts!==1||e.recurringClosed||e.recurringReceipt!==hash(proof.messageId)||
        e.recurring.targetKey!==proof.targetKey||e.recurring.grantId!==proof.armId||
        e.recurring.ordinal!==proof.ordinal||e.recurring.expires!==proof.expiry||
