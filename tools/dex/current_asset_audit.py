@@ -70,7 +70,7 @@ _DERIVED_PRODUCERS = {**_PROPORTIONAL, 'tools/dex/qualification_log_evidence.py'
 # Successor generation: --directory ignored walk and cached asset reads preserve exact reachability and version hashes.
 _FAST_ASSET_GRAPH = {**_DERIVED_PRODUCERS,
                      'tools/audit/runtime-asset-graph.js': 'e03b4e7eca30dc7cf10472fb10f9660362e69ae8',
-                     'tools/audit/sync-runtime-asset-versions.js': 'b06466a65608f2d415bc5b48e424e4b42c5843c3'}
+                     'tools/audit/sync-runtime-asset-versions.js': 'bdd0c36944eeb73a0c5a39decf15c8450835890e'}
 OWNERS = {p: oid for p, oid in _FAST_ASSET_GRAPH.items() if p not in DERIVED}
 
 

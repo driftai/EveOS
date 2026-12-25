@@ -187,6 +187,8 @@ def run_publication(scripts, *, fresh=False):
             with ThreadPoolExecutor(max_workers=jobs) as pool:
                 futures = [pool.submit(execute_one, item) for item in pending]
                 for future in as_completed(futures):
+                    if future.cancelled():
+                        continue
                     label, log, rc, warn, tail = future.result()
                     warnings += warn
                     if rc and failure is None:
