@@ -461,3 +461,8 @@ armed. Released Stopped events now preserve the stopped item's identity. Only th
 queue runtime consumes an explicit release matching its current entry: it invalidates
 pending completion work and clears Playing without advancing or inventing Play.
 Ordinary Stopped, unrelated tracks and ambiguous connection degradation do not retire it.
+
+## Verified Implementation Entry Points
+
+- Spotify edge & backend controllers: [audioflix.spotify.edge.js](../js/modules/features/audioflix/audioflix.spotify.edge.js), [server_modules/audioflix_spotify.py](../server_modules/audioflix_spotify.py)
+- Mode & transport tests: [tests/audioflix_universal_transport_control.test.js](../tests/audioflix_universal_transport_control.test.js), [tests/test_audioflix_spotify.py](../tests/test_audioflix_spotify.py)

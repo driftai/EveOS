@@ -830,3 +830,9 @@ That discipline keeps the repo fast to work in and prevents efficiency loss from
   - `server/gemini-backend/environment_setup/ssl/server.key`
   - `server/gemini-backend/environment_setup/ssl/server.crt`
 - If key rotation is done later, document regeneration steps here.
+
+## Verified Entry Points
+
+- Core server & control plane: [server/python-server.py](../server/python-server.py), [server_modules/eveos_update_plan.py](../server_modules/eveos_update_plan.py)
+- Smoke profile runner & guardrails: [tools/smoke/eveos_profile_runner.mjs](../tools/smoke/eveos_profile_runner.mjs), [tools/qualification/eveos_publication_scope.py](../tools/qualification/eveos_publication_scope.py)
+- DEX-terous Test Time CLI & publisher: [tools/dex/dex.py](../tools/dex/dex.py), [tools/setup/eveos_publish.mjs](../tools/setup/eveos_publish.mjs)

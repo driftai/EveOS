@@ -100,3 +100,8 @@ Never replace user data to roll back this performance optimization.
 Serialization and alias-safety references:
 [JSON.stringify](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/stringify),
 [Object.freeze is shallow](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze).
+
+## Verified Implementation Entry Points
+
+- Capture codec, cache, and worker: [modular-state-sync.capture.codec.js](../js/modules/features/modular-state-sync/modular-state-sync.capture.codec.js), [modular-state-sync.capture.cache.js](../js/modules/features/modular-state-sync/modular-state-sync.capture.cache.js), [modular-state-sync.capture.worker.js](../js/modules/features/modular-state-sync/modular-state-sync.capture.worker.js)
+- Worker & context contract tests: [modular_state_sync_worker_smoke.mjs](../tools/smoke/modular_state_sync_worker_smoke.mjs), [modular_state_sync_api_context.test.cjs](../tests/modular_state_sync_api_context.test.cjs)

@@ -135,3 +135,8 @@ Diagnostic candidates `238249ced30f263b369011cf78a121d6e6c1d3c3` and `a057c3916c
 Natural playback uses a native headed browser, a disposable companion tab in the verified same window, and minimization. Restoring the window therefore leaves the actual controller tab in the background. The browser's native visibility getter and Ended visibility are still required; any visible interval is retained as a violation, never silently re-hidden or accepted. The native-browser regression proves restoring the window stays hidden and explicitly activating the controller is rejected. This follows the [Page Visibility API's actual background-tab behavior](https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API), not emulated visibility. Failures retain bounded visibility transitions and native window bounds.
 
 Full diagnostics live in ignored `data/runtime/smoke-results/`. Qualification reports must distinguish synthetic library interaction, provider playback, seek-assisted completion and natural-duration playback. Functional success alone is not a performance seal.
+
+## Verified Implementation Entry Points
+
+- Audio bridge & SoundLab proxy: [audioflix.audio.bridge.js](../js/modules/features/audioflix/audioflix.audio.bridge.js), [audioflix.soundlab.proxy.js](../js/modules/features/audioflix/audioflix.soundlab.proxy.js)
+- Qualification & contract suites: [audioflix_typed_media_acceptance.mjs](../tools/qualification/audioflix_typed_media_acceptance.mjs), [audioflix_bridge_soundlab_ports.test.cjs](../tests/audioflix_bridge_soundlab_ports.test.cjs)

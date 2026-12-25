@@ -61,3 +61,8 @@ If remote enforcement is enabled later, an administrator should:
 
 Git history, the recovery reference, review, local pre-push enforcement, and future required CI
 are complementary layers; none should be presented as an absolute guarantee on its own.
+
+## Verified Implementation Entry Points
+
+- Safeguards registry & self-test: [tools/qualification/eveos_engineering_safeguards.v1.json](../tools/qualification/eveos_engineering_safeguards.v1.json), [tools/qualification/eveos_engineering_safeguards.py](../tools/qualification/eveos_engineering_safeguards.py)
+- Git hooks & authoring guard: [tools/hooks/pre-commit](../tools/hooks/pre-commit), [tools/hooks/pre-push](../tools/hooks/pre-push), [tools/setup/eveos_author_identity.mjs](../tools/setup/eveos_author_identity.mjs)

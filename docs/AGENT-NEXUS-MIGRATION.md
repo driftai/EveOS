@@ -93,3 +93,8 @@ desktop and narrow geometry, focus preservation, request counts, and failure
 artifacts. Backend persistence, stale-revision rejection, input validation and
 new-turn context assembly remain asserted by the isolated Python contract rather
 than being inferred from browser pixels.
+
+## Verified Implementation Entry Points
+
+- Agent capability & portability backend: [server_modules/agent_capability_registry.py](../server_modules/agent_capability_registry.py), [server_modules/agent_portability.py](../server_modules/agent_portability.py)
+- Integration & portability smokes: [tools/smoke/agent_nexus_integration_smoke.js](../tools/smoke/agent_nexus_integration_smoke.js), [tools/smoke/agent_portability_smoke.py](../tools/smoke/agent_portability_smoke.py)

@@ -157,3 +157,9 @@ This is the original acceptance procedure, not an instruction to rerun every com
 9. Piano/native audio/Matrix surfaces: disposable song/recording and explicitly selected target. Stop/pause/seek/crash cleanup releases held keys; canceled conversion does not replace the current choice; staged cache does not become library data. Repeated native route/device detach and window open/focus/close return handles/listeners/timers to baseline. These checks require local human/agent judgment.
 
 The main feature/core-hardening baseline seal does not assert a universal full-system/hardware seal. Broader crash-injection, provider endurance and physical resource-baseline claims require their own evidence. Preserve those explicit limitations without relabeling already completed feature/scale work as unfinished or treating an unexecuted scenario as a demonstrated product defect.
+
+## Verified Implementation Entry Points
+
+- Core storage & delta engine: [js/modules/core/storage.delta.js](../js/modules/core/storage.delta.js), [js/modules/core/favicon-utils.js](../js/modules/core/favicon-utils.js)
+- Scoped capture & mismatch verification: [js/modules/features/data-state/data-state.capture.scoped.js](../js/modules/features/data-state/data-state.capture.scoped.js), [js/modules/features/data-transfer/data-transfer.backup-mismatch-report.js](../js/modules/features/data-transfer/data-transfer.backup-mismatch-report.js)
+- Domain contract tests: [tests/core_storage_delta_favicon.test.cjs](../tests/core_storage_delta_favicon.test.cjs), [tests/data_state_scoped_capture.test.cjs](../tests/data_state_scoped_capture.test.cjs)

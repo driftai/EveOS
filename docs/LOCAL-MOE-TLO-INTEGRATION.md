@@ -83,3 +83,7 @@ Real runtime qualification additionally verifies explicit startup, verified owne
 The native-Windows qualification pass on 2026-09-19 booted the Harness from EveOS and completed real `MODEL_OK` chat responses with all four installed catalog entries: Qwen3.6 NVFP4, Qwen3 Coder FP8, GPT-OSS 20B MXFP4, and Gemma 4 Q4_0 GGUF. GPT-OSS uses a bounded 1K eager profile on the 6 GB RTX 4050 so its minimum MoE and KV cache plan fits while EveOS remains active. Failed model transitions retain the previously working model, and the final gate returns the Harness to the default Qwen3.6 profile before clean shutdown.
 
 The Phase 2 qualification pass on 2026-09-20 used the trusted `bonsai2-27b-ptq1` entry through the complete TLO route. It proved ordered streaming, a unique-token second-turn recall, in-flight cancellation, zero remaining active requests, unchanged managed-process identity across turns, clean Local MoE shutdown, and Agent Management persistence across an EveOS restart. The stopped view remained usable with Send disabled and did not auto-start either runtime.
+
+## Verified Implementation Entry Points
+
+- Local MoE controller & smokes: [server_modules/local_moe_control.py](../server_modules/local_moe_control.py), [tools/smoke/local_moe_integration_smoke.js](../tools/smoke/local_moe_integration_smoke.js), [tools/smoke/local_moe_control_smoke.py](../tools/smoke/local_moe_control_smoke.py)

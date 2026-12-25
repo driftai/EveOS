@@ -110,3 +110,8 @@ Provider contract references checked 2026-09-13:
 and [Live tools](https://ai.google.dev/gemini-api/docs/live-api/tools).
 Gemini output is PCM16LE at 24 kHz; Live tool results require explicit function
 responses; Gemini 3.1 Flash Live uses sequential tool calling.
+
+## Verified Implementation Entry Points
+
+- Gemini context & audio worklets: [modular-state-sync.api.context.js](../js/modules/features/modular-state-sync/modular-state-sync.api.context.js), [audioWorkletProcessor.js](../js/modules/gemini/agentic/audio_proc/context_mgmt/audioWorkletProcessor.js)
+- Stabilization smokes: [tools/smoke/gemini_audio_worklet_smoke.js](../tools/smoke/gemini_audio_worklet_smoke.js), [tools/smoke/search_monitor_runtime_harness_smoke.mjs](../tools/smoke/search_monitor_runtime_harness_smoke.mjs)

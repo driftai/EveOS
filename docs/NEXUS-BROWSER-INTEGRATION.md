@@ -255,3 +255,7 @@ and archive hashes only. It grants no deployment authority. Carry the authority
 as `sourceAuthority` in the candidate and its receipt. Recovery exports for held
 sources omit live source bytes. Keep requests, archives and recovery state private.
 Run the synthetic checks with `node --test tools/Nexus-Browser/tests/chatgpt-continuity*.test.js`.
+
+## Verified Implementation Entry Points
+
+- Runtime controller & integration smoke: [tools/runtime/nexus-browser-runtime.mjs](../tools/runtime/nexus-browser-runtime.mjs), [tools/smoke/nexus_browser_integration_smoke.js](../tools/smoke/nexus_browser_integration_smoke.js), [tools/smoke/nexus_browser_security_smoke.js](../tools/smoke/nexus_browser_security_smoke.js)

@@ -19,3 +19,8 @@ Outputs and per-gate logs are retained in ignored `data/runtime/smoke-results/ti
 5. This is the **instrumentation phase**, not a claim of a large speedup. Once timing reports identify true bottlenecks, introduce separate service/port namespaces and explicit isolation tests before enabling deeper parallelism.
 
 Current live Nexus TUI commit baseline: `244b46b0324972a503b144260bca47e0d2ea02a9`. The timed runner requires a fresh local qualification and cannot retroactively time the already published run.
+
+## Verified Implementation Entry Points
+
+- Timed qualification orchestrator: [tools/qualification/eveos_timed_qualification.py](../tools/qualification/eveos_timed_qualification.py), [tools/qualification/eveos_timed_qualification_execution.py](../tools/qualification/eveos_timed_qualification_execution.py)
+- DEX reuse gate & leaf runner: [tools/qualification/eveos_dex_gate_passes.py](../tools/qualification/eveos_dex_gate_passes.py), [tools/qualification/eveos_publication_scope.py](../tools/qualification/eveos_publication_scope.py)
