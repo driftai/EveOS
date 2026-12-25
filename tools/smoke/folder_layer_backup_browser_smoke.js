@@ -1,15 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const LOG_FILE = path.join(os.tmpdir(), 'eve-folder-layer-browser-smoke.log');
-
-function logStep(message) {
-    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\n`);
-}
+const { runModularBrowserSmoke } = require('./helpers/modular-browser-smoke.cjs');
 
 function buildSeedPayload() {
     return {
@@ -222,116 +214,72 @@ async function runBrowserSmoke(page, backupParent) {
 }
 
 async function main() {
-    const port = await getFreePort();
-    fs.writeFileSync(LOG_FILE, '');
-    const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-folder-layer-store-'));
     const backupParent = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-folder-layer-backups-'));
-    let browser = null;
-    const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
+    await runModularBrowserSmoke({
+        logName: 'eve-folder-layer-browser-smoke.log',
+        storePrefix: 'eve-folder-layer-store-',
+        seed: buildSeedPayload(),
+        extraInit: async (page, seed) => {
+            await page.addInitScript((knowledge) => {
+                localStorage.setItem('reading_wikiEntries', JSON.stringify(knowledge.wikiEntries));
+                localStorage.setItem('reading_fandomDomains', JSON.stringify(knowledge.fandomDomains));
+                localStorage.setItem('reading_wikiCategories', JSON.stringify(knowledge.wikiCategories));
+                localStorage.setItem('reading_wikiDataStore', JSON.stringify(knowledge.wikiDataStore));
+                localStorage.setItem('reading_wikiCacheStore', JSON.stringify(knowledge.wikiCacheStore));
+                localStorage.setItem('reading_apiSearchCachePool', JSON.stringify(knowledge.apiSearchCachePool));
+                localStorage.setItem('reading_apiSearchPrefs', JSON.stringify(knowledge.apiSearchPrefs));
+            }, seed.knowledge);
+        },
+        extraCleanup: () => fs.rmSync(backupParent, { recursive: true, force: true }),
+        run: async ({ page }) => {
+            await page.waitForFunction(() => (
+                !!window.EveDataStore &&
+                !!window.EveDataStore.Store &&
+                !!window.EveDataStore.Store.captureFolder &&
+                !!window.EveDataStore.Store.applyFolderState &&
+                !!window.EveDataStore.ModularSync &&
+                !!window.EveDataStore.ModularSync.syncNow &&
+                !!window.EveDataStore.ModularSync.backupLayer &&
+                !!window.EveLibrary?.Storage?.loadLibrary &&
+                typeof window.loadData === 'function' &&
+                typeof window.openSettings === 'function'
+            ), undefined, { timeout: 180000 });
+            await page.waitForTimeout(2000);
 
-    let serverStdout = '';
-    let serverStderr = '';
-    server.stdout.on('data', (chunk) => { serverStdout += String(chunk); });
-    server.stderr.on('data', (chunk) => { serverStderr += String(chunk); });
-
-    try {
-        logStep('main:waitForStatus:start');
-        await waitForStatus(`http://localhost:${port}/api/status`);
-        logStep('main:waitForStatus:done');
-
-        browser = await chromium.launch({ headless: true });
-        const page = await browser.newPage();
-        const seed = buildSeedPayload();
-
-        await page.addInitScript((payload) => {
-            localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-            localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-            localStorage.setItem('eveLibraryData', JSON.stringify(payload.libraries));
-            localStorage.setItem('eveLibraryConnections', JSON.stringify(payload.connections));
-            localStorage.setItem('reading_wikiEntries', JSON.stringify(payload.knowledge.wikiEntries));
-            localStorage.setItem('reading_fandomDomains', JSON.stringify(payload.knowledge.fandomDomains));
-            localStorage.setItem('reading_wikiCategories', JSON.stringify(payload.knowledge.wikiCategories));
-            localStorage.setItem('reading_wikiDataStore', JSON.stringify(payload.knowledge.wikiDataStore));
-            localStorage.setItem('reading_wikiCacheStore', JSON.stringify(payload.knowledge.wikiCacheStore));
-            localStorage.setItem('reading_apiSearchCachePool', JSON.stringify(payload.knowledge.apiSearchCachePool));
-            localStorage.setItem('reading_apiSearchPrefs', JSON.stringify(payload.knowledge.apiSearchPrefs));
-        }, seed);
-
-        await page.goto(`http://localhost:${port}/EveOS.html`, {
-            waitUntil: 'domcontentloaded',
-            timeout: 120000
-        });
-        await page.waitForFunction(() => (
-            !!window.EveDataStore &&
-            !!window.EveDataStore.Store &&
-            !!window.EveDataStore.Store.captureFolder &&
-            !!window.EveDataStore.Store.applyFolderState &&
-            !!window.EveDataStore.ModularSync &&
-            !!window.EveDataStore.ModularSync.syncNow &&
-            !!window.EveDataStore.ModularSync.backupLayer &&
-            !!window.EveLibrary?.Storage?.loadLibrary &&
-            typeof window.loadData === 'function' &&
-            typeof window.openSettings === 'function'
-        ), undefined, { timeout: 180000 });
-        await page.waitForTimeout(2000);
-
-        const result = await runBrowserSmoke(page, backupParent);
-        const exportedFiles = [];
-        const walk = (dir) => {
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                const fullPath = path.join(dir, entry.name);
-                if (entry.isDirectory()) {
-                    walk(fullPath);
-                    continue;
+            const result = await runBrowserSmoke(page, backupParent);
+            const exportedFiles = [];
+            const walk = (dir) => {
+                for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                    const fullPath = path.join(dir, entry.name);
+                    if (entry.isDirectory()) {
+                        walk(fullPath);
+                        continue;
+                    }
+                    exportedFiles.push(path.relative(result.backupDestinationPath, fullPath).replace(/\\/g, '/'));
                 }
-                exportedFiles.push(path.relative(result.backupDestinationPath, fullPath).replace(/\\/g, '/'));
+            };
+            walk(result.backupDestinationPath);
+
+            const hasFolderJson = exportedFiles.includes('folders/main-folder/folder.json')
+                || exportedFiles.includes('f/main-folder/folder.json')
+                || exportedFiles.some((file) => /\/folder\.json$/i.test(file));
+            if (!hasFolderJson) {
+                throw new Error(`Expected folder.json in exported folder subtree. Files: ${exportedFiles.join(', ')}`);
             }
-        };
-        walk(result.backupDestinationPath);
 
-        const hasFolderJson = exportedFiles.includes('folders/main-folder/folder.json')
-            || exportedFiles.includes('f/main-folder/folder.json')
-            || exportedFiles.some((file) => /\/folder\.json$/i.test(file));
-        if (!hasFolderJson) {
-            throw new Error(`Expected folder.json in exported folder subtree. Files: ${exportedFiles.join(', ')}`);
-        }
-
-        if (!exportedFiles.some((file) => /(?:entries|e)\/.+\.json$/i.test(file))) {
-            throw new Error(`Expected bookmark entry JSON files in exported subtree. Files: ${exportedFiles.join(', ')}`);
-        }
-        if (!exportedFiles.includes('knowledge/scoped-storage.json')) {
-            throw new Error(`Expected knowledge/scoped-storage.json in exported subtree. Files: ${exportedFiles.join(', ')}`);
-        }
-
-        console.log(`FOLDER_LAYER_BROWSER_SMOKE_OK ${JSON.stringify({
-            ...result,
-            exportedFiles
-        })}`);
-    } catch (error) {
-        console.error(error && error.stack ? error.stack : String(error));
-        console.error('--- SERVER STDOUT ---');
-        console.error(serverStdout);
-        console.error('--- SERVER STDERR ---');
-        console.error(serverStderr);
-        process.exitCode = 1;
-    } finally {
-        if (browser) {
-            try {
-                await browser.close();
-            } catch (error) {
-                logStep(`browserClose:error:${String(error)}`);
+            if (!exportedFiles.some((file) => /(?:entries|e)\/.+\.json$/i.test(file))) {
+                throw new Error(`Expected bookmark entry JSON files in exported subtree. Files: ${exportedFiles.join(', ')}`);
             }
+            if (!exportedFiles.includes('knowledge/scoped-storage.json')) {
+                throw new Error(`Expected knowledge/scoped-storage.json in exported subtree. Files: ${exportedFiles.join(', ')}`);
+            }
+
+            console.log(`FOLDER_LAYER_BROWSER_SMOKE_OK ${JSON.stringify({
+                ...result,
+                exportedFiles
+            })}`);
         }
-        server.kill('SIGTERM');
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (!server.killed) server.kill('SIGKILL');
-        fs.rmSync(modularRoot, { recursive: true, force: true });
-        fs.rmSync(backupParent, { recursive: true, force: true });
-    }
+    });
 }
 
 main();

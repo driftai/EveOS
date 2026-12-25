@@ -1,8 +1,5 @@
 const path = require('path');
-const { chromium } = require('playwright');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { REPO_ROOT, seedFileOriginState, runFileUrlSmoke } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildSeedPayload() {
   const now = Date.now();
@@ -84,30 +81,8 @@ async function waitForApp(page) {
 }
 
 async function seedState(page, seed) {
-  await page.evaluate(async (payload) => {
-    config = JSON.parse(JSON.stringify(payload.config));
-    links = JSON.parse(JSON.stringify(payload.links));
-    bookmarkFolders = JSON.parse(JSON.stringify(payload.bookmarkFolders || {}));
-    window.config = config;
-    window.links = links;
-    window.bookmarkFolders = bookmarkFolders;
-    if (window.eveState) {
-      window.eveState.config = config;
-      window.eveState.links = links;
-      window.eveState.bookmarkFolders = bookmarkFolders;
-    }
-
-    try {
-      localStorage.removeItem('eve.nexusIndex.v1');
-      localStorage.removeItem('eve.nexusIndex.v2');
-      localStorage.setItem('eveV22Data', JSON.stringify(links));
-      localStorage.setItem('eveV22Config', JSON.stringify(config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(bookmarkFolders));
-    } catch (error) {
-      // file:// can reject localStorage in some runs
-    }
-
-    window.EveLibrary.State.setAllLibraries(JSON.parse(JSON.stringify(payload.libraries || {})));
+  await seedFileOriginState(page, seed, { includeFolders: true, setLibraries: true });
+  await page.evaluate(async () => {
     await window.EveOS.API.SearchInternals.saveScopedStorageValueAsync('wikiEntries', [
       { title: 'Alpha Test Article', name: 'Alpha Test Article' }
     ], 'Alpha');
@@ -125,7 +100,7 @@ async function seedState(page, seed) {
     window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source: 'seed-state' } }));
     if (typeof window.renderSidebar === 'function') window.renderSidebar();
     if (typeof window.renderDashboard === 'function') window.renderDashboard();
-  }, seed);
+  });
 }
 
 async function openNexusFromMonitor(page) {
@@ -407,21 +382,15 @@ async function runSmoke(page) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 980 } });
   const screenshotPath = path.join(REPO_ROOT, 'output', 'playwright', 'nexus_index_smoke.png');
-
-  try {
-    await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
-    await waitForApp(page);
-    await seedState(page, buildSeedPayload());
-    await runSmoke(page);
-    await page.screenshot({ path: screenshotPath, fullPage: true });
-    console.log(JSON.stringify({
-      ok: true,
-      screenshotPath
-    }, null, 2));
-  } finally {
-    await browser.close();
-  }
+  await runFileUrlSmoke({
+    viewport: { width: 1600, height: 980 },
+    run: async ({ page }) => {
+      await waitForApp(page);
+      await seedState(page, buildSeedPayload());
+      await runSmoke(page);
+      await page.screenshot({ path: screenshotPath, fullPage: true });
+      console.log(JSON.stringify({ ok: true, screenshotPath }, null, 2));
+    }
+  });
 })();

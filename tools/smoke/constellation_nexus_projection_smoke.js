@@ -1,8 +1,4 @@
-const path = require('path');
-const { chromium } = require('playwright');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { seedFileOriginState, runFileUrlSmoke } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildSeedPayload() {
   return {
@@ -66,38 +62,14 @@ async function waitForApp(page) {
 }
 
 async function seedState(page, seed) {
-  await page.evaluate(async (payload) => {
-    config = JSON.parse(JSON.stringify(payload.config));
-    links = JSON.parse(JSON.stringify(payload.links));
-    bookmarkFolders = JSON.parse(JSON.stringify(payload.bookmarkFolders || {}));
-    window.config = config;
-    window.links = links;
-    window.bookmarkFolders = bookmarkFolders;
-    if (window.eveState) {
-      window.eveState.config = config;
-      window.eveState.links = links;
-      window.eveState.bookmarkFolders = bookmarkFolders;
-    }
-
-    try {
-      localStorage.removeItem('eve.nexusIndex.v1');
-      localStorage.removeItem('eve.nexusIndex.v2');
-      localStorage.setItem('eveV22Data', JSON.stringify(links));
-      localStorage.setItem('eveV22Config', JSON.stringify(config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(bookmarkFolders));
-    } catch (error) {
-      // file:// can reject localStorage writes
-    }
-
-    if (window.EveLibrary?.State?.setAllLibraries) {
-      window.EveLibrary.State.setAllLibraries(JSON.parse(JSON.stringify(payload.libraries || {})));
-    }
-
-    window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source: 'constellation-smoke-seed' } }));
-    if (typeof window.renderSidebar === 'function') window.renderSidebar();
-    if (typeof window.renderDashboard === 'function') window.renderDashboard();
-    await window.EveOS.SearchAdvanced.Index.rebuild({ reason: 'constellation-smoke' });
-  }, seed);
+  await seedFileOriginState(page, seed, {
+    includeFolders: true,
+    setLibraries: true,
+    mutationSource: 'constellation-smoke-seed',
+    renderSidebar: true,
+    renderDashboard: true,
+    rebuildSearch: 'constellation-smoke'
+  });
 }
 
 async function runSmoke(page) {
@@ -330,38 +302,25 @@ async function runSmoke(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
-  const consoleErrors = [];
-  const pageErrors = [];
-
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
+  await runFileUrlSmoke({
+    run: async ({ page, consoleErrors, pageErrors }) => {
+      await waitForApp(page);
+      await seedState(page, buildSeedPayload());
+      const smoke = await runSmoke(page);
+      const output = process.env.EVE_SMOKE_VERBOSE === '1'
+        ? { ok: true, smoke, consoleErrors, pageErrors }
+        : {
+            ok: true,
+            allProjection: smoke.allScope?.projectionStats?.projection,
+            folderProjection: smoke.folderScope?.projectionStats?.projection,
+            derivedProjection: smoke.derivedScope?.projectionStats?.projection,
+            rawFallback: smoke.rawFallback,
+            consoleErrorCount: consoleErrors.length,
+            pageErrorCount: pageErrors.length
+          };
+      console.log(`CONSTELLATION_NEXUS_PROJECTION_SMOKE_OK ${JSON.stringify(output)}`);
+    }
   });
-  page.on('pageerror', (error) => {
-    pageErrors.push(String(error && error.message ? error.message : error));
-  });
-
-  try {
-    await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
-    await waitForApp(page);
-    await seedState(page, buildSeedPayload());
-    const smoke = await runSmoke(page);
-    const output = process.env.EVE_SMOKE_VERBOSE === '1'
-      ? { ok: true, smoke, consoleErrors, pageErrors }
-      : {
-          ok: true,
-          allProjection: smoke.allScope?.projectionStats?.projection,
-          folderProjection: smoke.folderScope?.projectionStats?.projection,
-          derivedProjection: smoke.derivedScope?.projectionStats?.projection,
-          rawFallback: smoke.rawFallback,
-          consoleErrorCount: consoleErrors.length,
-          pageErrorCount: pageErrors.length
-        };
-    console.log(`CONSTELLATION_NEXUS_PROJECTION_SMOKE_OK ${JSON.stringify(output)}`);
-  } finally {
-    await browser.close();
-  }
 }
 
 main().catch((error) => {

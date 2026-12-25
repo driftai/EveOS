@@ -1,16 +1,4 @@
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-const LOG_FILE = path.join(os.tmpdir(), 'eve-backup-restore-target-remap-browser-smoke.log');
-
-function logStep(message) {
-    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\n`);
-}
+const { runModularBrowserSmoke } = require('./helpers/modular-browser-smoke.cjs');
 
 function buildSeedPayload() {
     return {
@@ -280,80 +268,32 @@ async function runBrowserSmoke(page) {
 }
 
 async function main() {
-    fs.writeFileSync(LOG_FILE, '');
-    const port = await getFreePort();
-    const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-backup-restore-remap-store-'));
-    let browser = null;
-    const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
-    });
+    await runModularBrowserSmoke({
+        logName: 'eve-backup-restore-target-remap-browser-smoke.log',
+        storePrefix: 'eve-backup-restore-remap-store-',
+        seed: buildSeedPayload(),
+        run: async ({ page }) => {
+            await page.waitForFunction(() => (
+                !!window.EveDataStore?.Store?.captureState
+                && !!window.EveDataStore?.Store?.captureWorkspace
+                && !!window.EveDataStore?.Store?.captureCard
+                && !!window.EveDataStore?.Store?.captureFolder
+                && !!window.EveDataStore?.Store?.applyState
+                && !!window.EveDataStore?.Store?.applyWorkspaceState
+                && !!window.EveDataStore?.Store?.applyCardState
+                && !!window.EveDataStore?.Store?.applyFolderState
+                && !!window.EveDataTransfer?.remapWorkspaceStateForRestore
+                && !!window.EveDataTransfer?.remapCardStateForRestore
+                && !!window.EveDataTransfer?.remapFolderStateForRestore
+                && !!window.EveLibrary?.State?.getAllLibraries
+                && typeof window.loadData === 'function'
+            ), undefined, { timeout: 180000 });
+            await page.waitForTimeout(1500);
 
-    let serverStdout = '';
-    let serverStderr = '';
-    server.stdout.on('data', (chunk) => { serverStdout += String(chunk); });
-    server.stderr.on('data', (chunk) => { serverStderr += String(chunk); });
-
-    try {
-        logStep('main:waitForStatus:start');
-        await waitForStatus(`http://localhost:${port}/api/status`);
-        logStep('main:waitForStatus:done');
-
-        browser = await chromium.launch({ headless: true });
-        const page = await browser.newPage();
-        const seed = buildSeedPayload();
-
-        await page.addInitScript((payload) => {
-            localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-            localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-            localStorage.setItem('eveLibraryData', JSON.stringify(payload.libraries));
-            localStorage.setItem('eveLibraryConnections', JSON.stringify(payload.connections));
-        }, seed);
-
-        await page.goto(`http://localhost:${port}/EveOS.html`, {
-            waitUntil: 'domcontentloaded',
-            timeout: 120000
-        });
-        await page.waitForFunction(() => (
-            !!window.EveDataStore?.Store?.captureState
-            && !!window.EveDataStore?.Store?.captureWorkspace
-            && !!window.EveDataStore?.Store?.captureCard
-            && !!window.EveDataStore?.Store?.captureFolder
-            && !!window.EveDataStore?.Store?.applyState
-            && !!window.EveDataStore?.Store?.applyWorkspaceState
-            && !!window.EveDataStore?.Store?.applyCardState
-            && !!window.EveDataStore?.Store?.applyFolderState
-            && !!window.EveDataTransfer?.remapWorkspaceStateForRestore
-            && !!window.EveDataTransfer?.remapCardStateForRestore
-            && !!window.EveDataTransfer?.remapFolderStateForRestore
-            && !!window.EveLibrary?.State?.getAllLibraries
-            && typeof window.loadData === 'function'
-        ), undefined, { timeout: 180000 });
-        await page.waitForTimeout(1500);
-
-        const result = await runBrowserSmoke(page);
-        console.log(`BACKUP_RESTORE_TARGET_REMAP_BROWSER_SMOKE_OK ${JSON.stringify(result)}`);
-    } catch (error) {
-        console.error(error && error.stack ? error.stack : String(error));
-        console.error('--- SERVER STDOUT ---');
-        console.error(serverStdout);
-        console.error('--- SERVER STDERR ---');
-        console.error(serverStderr);
-        process.exitCode = 1;
-    } finally {
-        if (browser) {
-            try {
-                await browser.close();
-            } catch (error) {
-                logStep(`browserClose:error:${String(error)}`);
-            }
+            const result = await runBrowserSmoke(page);
+            console.log(`BACKUP_RESTORE_TARGET_REMAP_BROWSER_SMOKE_OK ${JSON.stringify(result)}`);
         }
-        server.kill('SIGTERM');
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (!server.killed) server.kill('SIGKILL');
-        fs.rmSync(modularRoot, { recursive: true, force: true });
-    }
+    });
 }
 
 main();

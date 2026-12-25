@@ -1,17 +1,5 @@
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const { spawn } = require('child_process');
-const { chromium, getFreePort, waitForStatus } = require('./playwright-browser');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-const LOG_FILE = path.join(os.tmpdir(), 'eve-backup-restore-reload-persistence-browser-smoke.log');
-
-function logStep(message) {
-    fs.appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${message}\n`);
-}
+const { runModularBrowserSmoke } = require('./helpers/modular-browser-smoke.cjs');
 
 function buildSeedPayload() {
     return {
@@ -184,96 +172,47 @@ async function readReloadedState(page) {
 }
 
 async function main() {
-    fs.writeFileSync(LOG_FILE, '');
-    const port = await getFreePort();
-    const modularRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eve-backup-restore-reload-store-'));
-    let browser = null;
     let beforeReload = null;
-    const server = spawn('python', ['server/python-server.py', String(port), '--no-browser', '--modular-root', modularRoot], {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe']
+    await runModularBrowserSmoke({
+        logName: 'eve-backup-restore-reload-persistence-browser-smoke.log',
+        storePrefix: 'eve-backup-restore-reload-store-',
+        seed: buildSeedPayload(),
+        sessionGuardKey: 'eve-backup-restore-reload-seeded',
+        onError: () => {
+            if (beforeReload) {
+                console.error(`--- BEFORE RELOAD ---\n${JSON.stringify(beforeReload, null, 2)}`);
+            }
+        },
+        run: async ({ page }) => {
+            await waitForAppReady(page);
+            await page.waitForTimeout(1500);
+
+            const fixture = buildRestoreFixture();
+            beforeReload = await applyRestoreAndPersist(page, fixture);
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 120000 });
+            await waitForAppReady(page);
+            await page.waitForTimeout(1500);
+
+            const afterReload = await readReloadedState(page);
+            assert.deepEqual(afterReload.links, [
+                ['restored-link', 'Same Title', 'https://example.com/restored', 'main', 'Reading'],
+                ['restored-peer', 'Same Title', 'https://example.com/peer', 'main', 'Reference']
+            ], 'Both same-title bookmarks must reload with the original URL and scope');
+            assert.deepEqual(afterReload.connections, [
+                ['conn-restored-link', 'restored-link', 'main', 'Reading', 'entry-restored-link'],
+                ['conn-restored-peer', 'restored-peer', 'main', 'Reference', 'entry-restored-peer']
+            ], 'Reload must not drop or cross-wire the two Library connections');
+            assert.deepEqual(afterReload.libraryEntries, [
+                ['main::Reading', 'entry-restored-link', 'Same Title'],
+                ['main::Reference', 'entry-restored-peer', 'Same Title']
+            ], 'Reload must preserve both independent same-title Library entries');
+
+            console.log(`BACKUP_RESTORE_RELOAD_PERSISTENCE_BROWSER_SMOKE_OK ${JSON.stringify({
+                beforeReload,
+                afterReload
+            })}`);
+        }
     });
-
-    let serverStdout = '';
-    let serverStderr = '';
-    server.stdout.on('data', (chunk) => { serverStdout += String(chunk); });
-    server.stderr.on('data', (chunk) => { serverStderr += String(chunk); });
-
-    try {
-        logStep('main:waitForStatus:start');
-        await waitForStatus(`http://localhost:${port}/api/status`);
-        logStep('main:waitForStatus:done');
-
-        browser = await chromium.launch({ headless: true });
-        const page = await browser.newPage();
-        const seed = buildSeedPayload();
-
-        await page.addInitScript((payload) => {
-            if (sessionStorage.getItem('eve-backup-restore-reload-seeded') === '1') {
-                return;
-            }
-            sessionStorage.setItem('eve-backup-restore-reload-seeded', '1');
-            localStorage.setItem('eveV22Data', JSON.stringify(payload.links));
-            localStorage.setItem('eveV22Config', JSON.stringify(payload.config));
-            localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(payload.bookmarkFolders));
-            localStorage.setItem('eveLibraryData', JSON.stringify(payload.libraries));
-            localStorage.setItem('eveLibraryConnections', JSON.stringify(payload.connections));
-        }, seed);
-
-        await page.goto(`http://localhost:${port}/EveOS.html`, {
-            waitUntil: 'domcontentloaded',
-            timeout: 120000
-        });
-        await waitForAppReady(page);
-        await page.waitForTimeout(1500);
-
-        const fixture = buildRestoreFixture();
-        beforeReload = await applyRestoreAndPersist(page, fixture);
-        await page.reload({ waitUntil: 'domcontentloaded', timeout: 120000 });
-        await waitForAppReady(page);
-        await page.waitForTimeout(1500);
-
-        const afterReload = await readReloadedState(page);
-        assert.deepEqual(afterReload.links, [
-            ['restored-link', 'Same Title', 'https://example.com/restored', 'main', 'Reading'],
-            ['restored-peer', 'Same Title', 'https://example.com/peer', 'main', 'Reference']
-        ], 'Both same-title bookmarks must reload with the original URL and scope');
-        assert.deepEqual(afterReload.connections, [
-            ['conn-restored-link', 'restored-link', 'main', 'Reading', 'entry-restored-link'],
-            ['conn-restored-peer', 'restored-peer', 'main', 'Reference', 'entry-restored-peer']
-        ], 'Reload must not drop or cross-wire the two Library connections');
-        assert.deepEqual(afterReload.libraryEntries, [
-            ['main::Reading', 'entry-restored-link', 'Same Title'],
-            ['main::Reference', 'entry-restored-peer', 'Same Title']
-        ], 'Reload must preserve both independent same-title Library entries');
-
-        console.log(`BACKUP_RESTORE_RELOAD_PERSISTENCE_BROWSER_SMOKE_OK ${JSON.stringify({
-            beforeReload,
-            afterReload
-        })}`);
-    } catch (error) {
-        console.error(error && error.stack ? error.stack : String(error));
-        if (beforeReload) {
-            console.error(`--- BEFORE RELOAD ---\n${JSON.stringify(beforeReload, null, 2)}`);
-        }
-        console.error('--- SERVER STDOUT ---');
-        console.error(serverStdout);
-        console.error('--- SERVER STDERR ---');
-        console.error(serverStderr);
-        process.exitCode = 1;
-    } finally {
-        if (browser) {
-            try {
-                await browser.close();
-            } catch (error) {
-                logStep(`browserClose:error:${String(error)}`);
-            }
-        }
-        server.kill('SIGTERM');
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (!server.killed) server.kill('SIGKILL');
-        fs.rmSync(modularRoot, { recursive: true, force: true });
-    }
 }
 
 main();

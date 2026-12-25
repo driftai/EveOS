@@ -1,9 +1,6 @@
 const path = require('path');
-const { chromium } = require('playwright');
 const { attachFileFixture } = require('../dex/qualification_browser_capture.cjs');
-
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+const { REPO_ROOT, seedFileOriginState, runFileUrlSmoke } = require('./helpers/file-url-seed-smoke.cjs');
 
 function buildSeedPayload() {
   return {
@@ -50,29 +47,8 @@ async function waitForApp(page) {
 }
 
 async function seedState(page, seed) {
-  await page.evaluate(async (payload) => {
-    config = JSON.parse(JSON.stringify(payload.config));
-    links = JSON.parse(JSON.stringify(payload.links));
-    bookmarkFolders = JSON.parse(JSON.stringify(payload.bookmarkFolders || {}));
-    window.config = config;
-    window.links = links;
-    window.bookmarkFolders = bookmarkFolders;
-    if (window.eveState) {
-      window.eveState.config = config;
-      window.eveState.links = links;
-      window.eveState.bookmarkFolders = bookmarkFolders;
-    }
-
-    try {
-      localStorage.removeItem('eve.nexusIndex.v1');
-      localStorage.removeItem('eve.nexusIndex.v2');
-      localStorage.setItem('eveV22Data', JSON.stringify(links));
-      localStorage.setItem('eveV22Config', JSON.stringify(config));
-      localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(bookmarkFolders));
-    } catch (error) {
-      // file:// can reject localStorage in some runs
-    }
-
+  await seedFileOriginState(page, seed, { includeFolders: true });
+  await page.evaluate(async () => {
     await window.EveOS.API.SearchInternals.saveScopedStorageValueAsync('wikiEntries', [
       { title: 'Alpha Test Article', name: 'Alpha Test Article' }
     ], 'Alpha');
@@ -87,14 +63,10 @@ async function seedState(page, seed) {
       }
     }, 'Alpha');
 
-    // Direct test seeding bypasses EveOS mutation helpers, so publish the same
-    // mutation signal used by the production state layer before searching.
     window.dispatchEvent(new CustomEvent('eve:state-mutated', {
       detail: { source: 'nexus-search-smoke-seed' }
     }));
 
-    // Build the index from the synthetic seed instead of inheriting a persisted
-    // snapshot from whichever EveOS dataset happened to run on this machine.
     const index = window.EveOS.SearchAdvanced.Index;
     await index.rebuild({ force: true, reason: 'nexus-search-smoke-seed' });
     const seededSnapshot = index.getSnapshot?.();
@@ -111,7 +83,7 @@ async function seedState(page, seed) {
 
     if (typeof window.renderSidebar === 'function') window.renderSidebar();
     if (typeof window.renderDashboard === 'function') window.renderDashboard();
-  }, seed);
+  });
 }
 
 async function collectFailureDiagnostics(page, runtimeDiagnostics) {
@@ -307,43 +279,29 @@ async function runSmoke(page, runtimeDiagnostics) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 980 } });
   const screenshotPath = path.join(REPO_ROOT, 'output', 'playwright', 'nexus_search_smoke.png');
   const failureScreenshotPath = path.join(REPO_ROOT, 'output', 'playwright', 'nexus_search_smoke_failure.png');
-  const runtimeDiagnostics = { pageErrors: [], consoleErrors: [] };
-  page.on('pageerror', (error) => {
-    runtimeDiagnostics.pageErrors.push(String(error?.message || error || '').slice(0, 600));
-  });
-  page.on('console', (message) => {
-    if (message.type() === 'error' || message.type() === 'warning') {
-      runtimeDiagnostics.consoleErrors.push((message.type() + ': ' + message.text()).slice(0, 600));
+  await runFileUrlSmoke({
+    viewport: { width: 1600, height: 980 },
+    captureWarnings: true,
+    beforeGoto: (page) => attachFileFixture(page, REPO_ROOT, 'nexus-search'),
+    onFailure: async ({ page, consoleErrors, pageErrors }) => {
+      await page.screenshot({ path: failureScreenshotPath, fullPage: true }).catch(() => {});
+      console.error(JSON.stringify({
+        ok: false,
+        failureScreenshotPath,
+        pageErrors: pageErrors.slice(-8),
+        consoleErrors: consoleErrors.slice(-8)
+      }, null, 2));
+    },
+    run: async ({ page, consoleErrors, pageErrors, context: settle }) => {
+      await waitForApp(page);
+      await seedState(page, buildSeedPayload());
+      await runSmoke(page, { consoleErrors, pageErrors });
+      await page.screenshot({ path: screenshotPath, fullPage: true });
+      await settle('seeded-index-and-navigation');
+      console.log('NEXUS_SEARCH_FILE_ORIGIN_PASS');
+      console.log(JSON.stringify({ ok: true, screenshotPath }, null, 2));
     }
   });
-
-  try {
-    const settle=await attachFileFixture(page,REPO_ROOT,'nexus-search');
-    await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
-    await waitForApp(page);
-    await seedState(page, buildSeedPayload());
-    await runSmoke(page, runtimeDiagnostics);
-    await page.screenshot({ path: screenshotPath, fullPage: true });
-    await settle('seeded-index-and-navigation');
-    console.log('NEXUS_SEARCH_FILE_ORIGIN_PASS');
-    console.log(JSON.stringify({
-      ok: true,
-      screenshotPath
-    }, null, 2));
-  } catch (error) {
-    await page.screenshot({ path: failureScreenshotPath, fullPage: true }).catch(() => {});
-    console.error(JSON.stringify({
-      ok: false,
-      failureScreenshotPath,
-      pageErrors: runtimeDiagnostics.pageErrors.slice(-8),
-      consoleErrors: runtimeDiagnostics.consoleErrors.slice(-8)
-    }, null, 2));
-    throw error;
-  } finally {
-    await browser.close();
-  }
 })();

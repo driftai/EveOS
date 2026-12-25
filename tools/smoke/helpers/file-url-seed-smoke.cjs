@@ -1,0 +1,101 @@
+'use strict';
+const path = require('path');
+const { chromium, launchChromiumOrConnect } = require('../playwright-browser');
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
+
+async function seedFileOriginState(page, seed, options = {}) {
+    await page.evaluate(async ({ payload, opts }) => {
+        config = JSON.parse(JSON.stringify(payload.config));
+        links = JSON.parse(JSON.stringify(payload.links));
+        window.config = config;
+        window.links = links;
+        if (window.eveState) {
+            window.eveState.config = config;
+            window.eveState.links = links;
+        }
+        if (opts.includeFolders) {
+            bookmarkFolders = JSON.parse(JSON.stringify(payload.bookmarkFolders || {}));
+            window.bookmarkFolders = bookmarkFolders;
+            if (window.eveState) window.eveState.bookmarkFolders = bookmarkFolders;
+        }
+        try {
+            localStorage.removeItem('eve.nexusIndex.v1');
+            localStorage.removeItem('eve.nexusIndex.v2');
+            localStorage.setItem('eveV22Data', JSON.stringify(links));
+            localStorage.setItem('eveV22Config', JSON.stringify(config));
+            if (opts.includeFolders) {
+                localStorage.setItem('eveV22BookmarkFolders', JSON.stringify(bookmarkFolders));
+            }
+        } catch (error) {
+            // file:// can reject localStorage writes
+        }
+        if (opts.setLibraries && window.EveLibrary?.State?.setAllLibraries) {
+            window.EveLibrary.State.setAllLibraries(JSON.parse(JSON.stringify(payload.libraries || {})));
+        }
+        if (opts.mutationSource) {
+            window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source: opts.mutationSource } }));
+        }
+        if (opts.rebuildDatapack) {
+            await window.EveOS.DatapackIndex.rebuild({ reason: opts.rebuildDatapack });
+        }
+        if (opts.renderSidebar && typeof window.renderSidebar === 'function') window.renderSidebar();
+        if (opts.renderDashboard && typeof window.renderDashboard === 'function') window.renderDashboard();
+        if (opts.rebuildSearch) {
+            await window.EveOS.SearchAdvanced.Index.rebuild({ reason: opts.rebuildSearch });
+        }
+    }, { payload: seed, opts: options });
+}
+
+async function appendDriftLink(page, driftLink, mutationSource = '') {
+    await page.evaluate(({ link, source }) => {
+        const nextLinks = Array.isArray(window.links) ? window.links.slice() : [];
+        nextLinks.push(link);
+        links = nextLinks;
+        window.links = nextLinks;
+        if (window.eveState) window.eveState.links = nextLinks;
+        if (source) {
+            window.dispatchEvent(new CustomEvent('eve:state-mutated', { detail: { source } }));
+        }
+        if (typeof window.renderDashboard === 'function') window.renderDashboard();
+    }, { link: driftLink, source: mutationSource });
+}
+
+async function runFileUrlSmoke({
+    viewport = { width: 1600, height: 1000 },
+    useConnect = false,
+    captureWarnings = false,
+    beforeGoto = null,
+    onFailure = null,
+    run
+}) {
+    const browser = useConnect
+        ? (await launchChromiumOrConnect({ headless: true })).browser
+        : await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport });
+    const consoleErrors = [];
+    const pageErrors = [];
+    page.on('console', (message) => {
+        if (message.type() === 'error' || (captureWarnings && message.type() === 'warning')) {
+            const text = captureWarnings ? `${message.type()}: ${message.text()}`.slice(0, 600) : message.text();
+            consoleErrors.push(text);
+        }
+    });
+    page.on('pageerror', (error) => {
+        const text = String(error && error.message ? error.message : error);
+        pageErrors.push(captureWarnings ? text.slice(0, 600) : text);
+    });
+    try {
+        const context = typeof beforeGoto === 'function' ? await beforeGoto(page) : null;
+        await page.goto(FILE_URL, { waitUntil: 'domcontentloaded', timeout: 120000 });
+        return await run({ page, consoleErrors, pageErrors, context });
+    } catch (error) {
+        if (typeof onFailure === 'function') await onFailure({ page, error, consoleErrors, pageErrors });
+        throw error;
+    } finally {
+        await browser.close();
+    }
+}
+
+module.exports = { REPO_ROOT, FILE_URL, seedFileOriginState, appendDriftLink, runFileUrlSmoke };
