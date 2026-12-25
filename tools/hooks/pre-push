@@ -28,6 +28,10 @@ if [ "$seen" -ne 1 ] ||
    [ "$(git branch --show-current)" != "eve/nexus-machine-spaces" ] ||
    [ -n "$(git status --porcelain=v1 --untracked-files=normal)" ]; then
     echo "PUSH BLOCKED: expected one clean, authorized active-lane update." >&2
+    if [ -n "$(git status --porcelain=v1 --untracked-files=normal)" ]; then
+        echo "Hint: local uncommitted WIP detected. Do NOT discard or stash it — run: npm run publish:lane" >&2
+        echo "      (publishes clean HEAD via an isolated zero-copy clone with DEX reuse while preserving local WIP)." >&2
+    fi
     exit 1
 fi
 

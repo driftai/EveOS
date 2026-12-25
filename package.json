@@ -262,6 +262,12 @@
     "hooks:install": "node tools/setup/eveos_author_identity.mjs --apply",
     "author:check": "node tools/setup/eveos_author_identity.mjs --check",
     "publish:lane": "node tools/setup/eveos_publish.mjs",
+    "test:fast": "npm run test:smoke",
+    "dex:guardrails": "python -B tools/qualification/eveos_publication_scope.py --guardrails",
+    "dex:cells": "python -B tools/dex/dex.py cells",
+    "dex:leads": "python -B tools/dex/dex.py leads",
+    "dex:find": "python -B tools/dex/dex.py find",
+    "dex:useful": "python -B tools/dex/dex.py useful",
     "test:publication-hooks": "node --test tests/publication_hooks.test.js",
     "smoke:audioflix-mode-requirements": "node --test tests/audioflix_mode_requirements.test.cjs tests/audioflix_mode_sensors_v042.test.cjs tests/audioflix_managed_status_v050.test.cjs tests/audioflix_spotify_volume_capability_v050.test.cjs && python -B -m unittest discover -s tests -p test_audioflix_mode_prerequisites.py && python -B -m unittest discover -s tests -p test_audioflix_mode_capabilities_v042.py"
   },

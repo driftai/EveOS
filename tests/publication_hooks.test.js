@@ -65,7 +65,8 @@ test('pre-push enforces exact lane, origin SHA, clean tree and scoped structural
     const hook = read('tools/hooks/pre-push');
     for (const marker of ['origin', 'refs/heads/eve/nexus-machine-spaces',
         'refs/remotes/origin/eve/nexus-machine-spaces', 'merge-base --is-ancestor',
-        'status --porcelain=v1', 'eveos_publication_scope.py', 'genesis --verify', 'EVEOS_PUBLICATION_GUARD_OK']) {
+        'status --porcelain=v1', 'eveos_publication_scope.py', 'genesis --verify',
+        'npm run publish:lane', 'EVEOS_PUBLICATION_GUARD_OK']) {
         assert.ok(hook.includes(marker), 'Missing publication protection: ' + marker);
     }
     assert.match(hook, /\[ "\$seen" -ne 1 \]/);
@@ -95,6 +96,9 @@ test('structural suite always includes publication-contract regressions', () => 
     assert.equal(scripts['hooks:install'], 'node tools/setup/eveos_author_identity.mjs --apply');
     assert.equal(scripts['author:check'], 'node tools/setup/eveos_author_identity.mjs --check');
     assert.equal(scripts['publish:lane'], 'node tools/setup/eveos_publish.mjs');
+    assert.equal(scripts['dex:guardrails'], 'python -B tools/qualification/eveos_publication_scope.py --guardrails');
+    assert.equal(scripts['dex:cells'], 'python -B tools/dex/dex.py cells');
+    assert.equal(scripts['test:fast'], 'npm run test:smoke');
 });
 
 test('pre-commit and pre-push default to EveOS Internal authoring with explicit personal opt-in', (t) => {

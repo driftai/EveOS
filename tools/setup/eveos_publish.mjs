@@ -164,6 +164,18 @@ export function publishLane({
     if (runGit(root, ['merge-base', '--is-ancestor', base, head]).status !== 0) {
         throw new Error(`Non-fast-forward: ${trackingRef} (${base.slice(0, 12)}) is not an ancestor of HEAD (${head.slice(0, 12)})`);
     }
+    const allowPersonal = (extraEnv.EVEOS_ALLOW_PERSONAL_AUTHOR ?? process.env.EVEOS_ALLOW_PERSONAL_AUTHOR ?? '0') === '1';
+    if (!allowPersonal) {
+        const expected = 'EveOS Internal <eveos-internal@example.invalid> | EveOS Internal <eveos-internal@example.invalid>';
+        const logOut = mustGit(root, ['log', '--format=%h %an <%ae> | %cn <%ce>', `${base}..${head}`], 'author precheck');
+        const bad = logOut.split(/\r?\n/).filter((line) => line && !line.includes(expected));
+        if (bad.length) {
+            throw new Error(
+                `Outgoing commit is not authored/committed as EveOS Internal (${bad[0]}). ` +
+                `Run 'npm run hooks:install' or pass EVEOS_ALLOW_PERSONAL_AUTHOR=1.`
+            );
+        }
+    }
 
     const pushArgs = ['push', ...(dryRun ? ['--dry-run'] : []), remote, `${ref}:${ref}`];
     const dirtyBefore = snapshotDirtyFiles(root);
@@ -186,6 +198,7 @@ export function publishLane({
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-publish-'));
     const workdir = path.join(tempRoot, 'checkout');
     const createdLinks = [];
+    let pushAttempted = false;
     try {
         console.log(`EVEOS_PUBLISH_ISOLATE head=${head.slice(0, 12)} base=${base.slice(0, 12)} preservedWip=${dirtyCount}`);
         mustGit(tempRoot, ['clone', '--local', '--shared', '--no-hardlinks', '--quiet', '--branch', branch, root, workdir], 'shared clone');
@@ -206,15 +219,18 @@ export function publishLane({
         }
         seedReuseCache(root, workdir);
 
+        pushAttempted = true;
         const pushed = runGit(workdir, pushArgs, { inherit: true, env: extraEnv });
         if (pushed.status !== 0) {
             throw new Error(`Isolated push failed with exit code ${pushed.status}`);
         }
         if (!dryRun) {
             mustGit(root, ['update-ref', trackingRef, head], 'advance main tracking ref');
-            syncBackReuseCache(workdir, root);
         }
     } finally {
+        if (pushAttempted && !dryRun) {
+            try { syncBackReuseCache(workdir, root); } catch { /* Best-effort cache preservation. */ }
+        }
         safeUnlinkLinks(createdLinks);
         fs.rmSync(tempRoot, { recursive: true, force: true });
     }

@@ -165,6 +165,21 @@ class DexGatePassesTests(unittest.TestCase):
         self.assertIn("eveos_publication_scope.py', '--guardrails'", runner_src)
         ev_src = (passes.ROOT / 'tools/qualification/eveos_timed_qualification_evidence_tests.py').read_text(encoding='utf-8')
         self.assertIn("slow=runner.gate('slow-fixture',[sys.executable,'-I','-c'", ev_src)
+        # Verify gate #1 (guardrails) routes through eveos_publication_scope.py --guardrails by default in verify/nexus.
+        seen_argv = []
+        def fake_runner(spec, _evidence, **_):
+            seen_argv.append(spec['argv'])
+            log = self.root / 'guardrails.log'
+            log.write_text('DEX_REUSED guardrails (36/36 checks unchanged)\n', encoding='utf-8')
+            return dict(gate='guardrails', status='PASS', exitCode=0, seconds=1, execution='executed', log='guardrails.log')
+        (self.root / 'tools/qualification').mkdir(parents=True, exist_ok=True)
+        (self.root / 'tools/qualification/eveos_publication_scope.py').write_text('# stub\n', encoding='utf-8')
+        with patch.object(passes, 'ROOT', self.root):
+            res = passes.run(fake_runner, dict(label='guardrails', argv=['npm.cmd', 'run', '--silent', 'test:guardrails'],
+                                               category='build-dependent', resources=['build-output'], dependsOn=[]), self.root)
+        self.assertEqual(res['execution'], 'reused')
+        self.assertTrue(any('eveos_publication_scope.py' in str(a) for a in seen_argv[0]))
+        self.assertIn('--guardrails', seen_argv[0])
 
 
 if __name__ == '__main__':

@@ -302,7 +302,7 @@ class Usefulness(unittest.TestCase):
                 wt = orig_open(r)
                 created.append(Path(wt))
                 return wt
-            args = argparse.Namespace(repo=str(root), worktree='', auto_worktree=True, out='', per_area=1, budget=30,
+            args = argparse.Namespace(repo=str(root), worktree='', auto_worktree=False, out='', per_area=1, budget=30,
                                       timeout=10, max_seconds=30, seed=1, flow_parser='', report_only=False,
                                       timings='', max_checks=2, group=1)
             with patch.object(usefulness, 'open_auto_worktree', side_effect=track), \

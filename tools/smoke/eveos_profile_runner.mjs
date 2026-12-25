@@ -258,7 +258,9 @@ function main() {
   const args = process.argv.slice(2);
   const profile = argValue(args, '--profile', 'fast');
   const verbose = args.includes('--verbose') || args.includes('-v');
-  const reuse = args.includes('--reuse-pass') && process.env.EVEOS_REQUIRE_FRESH_SMOKES !== '1';
+  const forceFresh = args.includes('--fresh') || args.includes('--no-reuse')
+    || process.env.EVEOS_REQUIRE_FRESH_SMOKES === '1' || process.env.DEX_FULL === '1';
+  const reuse = !forceFresh;
   const scoped = args.includes('--scoped');
   const additional = argValue(args, '--also-profile', '');
   if (!Object.hasOwn(PROFILES, profile) || (additional && !Object.hasOwn(PROFILES, additional))) {

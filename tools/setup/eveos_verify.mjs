@@ -10,7 +10,7 @@ const checks = [
     ['GitHub Actions security policy', process.execPath, ['tools/audit/github_actions_security_guard.mjs']],
     ['Queue View pointer stability', process.execPath, ['tests/audioflix_queue_view_stability.test.cjs']],
     ['Recovered structural regression contracts', process.execPath, ['tools/smoke/recovered_structural_regression_smoke.js']],
-    ['Deterministic repository guardrails', process.execPath, ['tools/setup/eveos_npm.mjs', 'run', '--silent', 'test:guardrails']]
+    ['Deterministic repository guardrails', process.execPath, ['tools/setup/eveos_npm.mjs', 'run', '--silent', 'dex:guardrails']]
 ];
 
 for (const [label, command, args] of checks) {

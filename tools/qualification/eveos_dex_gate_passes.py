@@ -26,6 +26,25 @@ def run(runner, spec, evidence, **options):
     argv, root = list(spec['argv']), str(ROOT)
     if spec['label'] in UNOBSERVED or spec.get('ownedBrowser'):
         return runner(spec, evidence, **options)
+    scope_script = ROOT / 'tools/qualification/eveos_publication_scope.py'
+    if (spec['label'] == 'guardrails' and 'test:guardrails' in argv
+            and os.environ.get('DEX_OBSERVE') != '0' and scope_script.is_file()):
+        routed = {**spec, 'argv': [sys.executable, '-B', str(scope_script), '--guardrails']}
+        result = runner(routed, evidence, **options)
+        if result.get('status') == 'PASS':
+            log_path = result.get('log')
+            log_text = ''
+            try:
+                if log_path and (ROOT / log_path).is_file():
+                    log_text = (ROOT / log_path).read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                pass
+            if 'DEX_REUSED guardrails (' in log_text:
+                result.update(execution='reused', evidenceDisposition='REUSED_PASS',
+                              cacheDecision='DEX per-check guardrails 100% unchanged')
+            else:
+                result['cacheDecision'] = 'DEX per-check guardrails (incremental parallel reuse)'
+        return result
     started = time.monotonic()
     prior = check_reuse.entry(root, argv)
     carry, same, changed = check_reuse.decide(root, argv, prior=prior)

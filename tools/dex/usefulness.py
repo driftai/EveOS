@@ -247,10 +247,8 @@ def cli(args):
     sys.path.insert(0, str(HERE))
     if args.report_only:
         return report(args.out)
-    auto_wt = open_auto_worktree(root) if getattr(args, 'auto_worktree', False) and not args.worktree else None
-    worktree = auto_wt or args.worktree
-    if not worktree:
-        raise ValueError('A clean separate --worktree (or --auto-worktree) is required for probes')
+    auto_wt = None if args.worktree else open_auto_worktree(root)
+    worktree = args.worktree or auto_wt
     try:
         return _run_probes(args, root, worktree)
     finally:
@@ -425,8 +423,8 @@ def report(out):
 
 def arguments(sub):
     p = sub.add_parser('useful', help='sampled statement-removal probes: observed vs verified')
-    p.add_argument('--repo', default='.'); p.add_argument('--worktree', help='a clean separate Git worktree at the same commit')
-    p.add_argument('--auto-worktree', action='store_true', help='create and clean up a detached worktree automatically')
+    p.add_argument('--repo', default='.'); p.add_argument('--worktree', help='explicit clean Git worktree (default: auto-managed detached worktree)')
+    p.add_argument('--auto-worktree', action='store_true', help='accepted for compatibility (now the default when --worktree is omitted)')
     p.add_argument('--out', default='', help='JSONL output (default data/runtime/dex-useful/probes-<commit>.jsonl)')
     p.add_argument('--per-area', type=int, default=8); p.add_argument('--budget', type=float, default=90, help='max seconds of covering checks per statement')
     p.add_argument('--timeout', type=float, default=240); p.add_argument('--max-seconds', type=float, default=3000)
