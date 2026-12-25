@@ -372,7 +372,7 @@ export const chromium = { async launch() {
         with tempfile.TemporaryDirectory() as folder:
             root=pathlib.Path(folder); out=root/'sample'
             fast=runner.gate('fast-fixture',[sys.executable,'-c','import sys; sys.stdout.buffer.write(b"line\\r\\nraw\\rmarker\\n")'])
-            slow=runner.gate('slow-fixture',[sys.executable,'-c','import time; time.sleep(20)'],
+            slow=runner.gate('slow-fixture',[sys.executable,'-I','-c','import time; time.sleep(20)'],
                              depends=('fast-fixture',))
             pending=runner.gate('pending-fixture',fast['argv'],depends=('slow-fixture',))
             with patch.object(runner,'EVIDENCE',root), patch.object(runner,'ROOT',root), patch(
