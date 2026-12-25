@@ -205,8 +205,11 @@ async function probeProgressDispatch(browser) {
         await page.setContent('<main id="host"><section data-audioflix-piano data-piano-view="frontend" data-running="true"><div data-piano-frontend><header class="piano-frontend-header"></header></div><iframe data-piano-frame></iframe></section></main>');
         await page.evaluate(() => {
             window.transportScans = 0;
+            window.baseRefreshCalls = 0;
             window.EveAudioflixPianoFrontend = {
-                mount() {}, sync() {}, handleAction() {}, refresh() {}, serviceOrigin: () => 'http://127.0.0.1:8771',
+                mount() {}, sync() {}, handleAction() {},
+                refresh(force) { window.baseRefreshCalls += force ? 10 : 1; },
+                serviceOrigin: () => 'http://127.0.0.1:8771',
                 syncControls() { window.transportScans += 1; }, syncPlayback() { window.transportScans += 1; }
             };
         });
@@ -232,23 +235,36 @@ async function probeProgressDispatch(browser) {
             send({ queue:{ items:[{ queueId:'fixture', label:'Fixture' }] } });
             send({ progress: { status:'complete', index:100, total:100 } });
             const controlsMounted = Boolean(document.querySelector('[data-pxp-workspace-body] > details.piano-pxp-controls'));
+            const workspaceSummary = document.querySelector('details.piano-pxp-workspace > summary')?.textContent || '';
+            const eventsAriaLabel = document.querySelector('details.piano-pxp-events')?.getAttribute('aria-label') || '';
             const sentActions = [];
+            const refreshActions = [];
             const origPost = document.querySelector('iframe').contentWindow.postMessage;
             document.querySelector('iframe').contentWindow.postMessage = (msg) => {
                 if (msg && msg.type === 'eveos:piano-frontend-port-command') sentActions.push(msg.action);
             };
             window.EveAudioflixPianoFrontend.sync(document.querySelector('#host'));
+            document.querySelector('iframe').contentWindow.postMessage = (msg) => {
+                if (msg && msg.type === 'eveos:piano-frontend-port-command') refreshActions.push(msg.action);
+            };
+            window.EveAudioflixPianoFrontend.refresh(true);
             document.querySelector('iframe').contentWindow.postMessage = origPost;
             return { during, finalStatic:staticUpdates, finalIndex:live.at(-1), finalState:ports.snapshot().progress.status,
-                controlsMounted, syncActions:sentActions };
+                controlsMounted, workspaceSummary, eventsAriaLabel, syncActions:sentActions,
+                refreshActions, baseRefreshCalls:window.baseRefreshCalls };
         });
         assert.deepEqual(result.during, {
             staticUpdates:0, scans:0, live:Array.from({length:30},(_,index)=>index+1),
             label:'30 / 100 events', visible:true,
         });
         assert.equal(result.controlsMounted, true, 'extended controls details panel must mount in workspace body');
+        assert.match(result.workspaceSummary, /Player controls & library tools/, 'workspace summary label must render');
+        assert.equal(result.eventsAriaLabel, 'Live Piano event progress', 'events details panel must preserve aria-label');
         assert.ok(result.syncActions.includes('controls:get') && result.syncActions.includes('queue:get'),
             'front.sync must refresh controls and queue from the iframe');
+        assert.equal(result.baseRefreshCalls, 10, 'front.refresh(true) must forward force to base refresh');
+        assert.ok(result.refreshActions.includes('controls:get') && result.refreshActions.includes('queue:get'),
+            'front.refresh(true) must re-request controls and queue from the iframe');
         assert.equal(result.finalStatic, 2, 'queue updates and completion must still reach static consumers');
         assert.equal(result.finalIndex, 100);
         assert.equal(result.finalState, 'complete');

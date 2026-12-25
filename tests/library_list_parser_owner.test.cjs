@@ -40,6 +40,9 @@ test('historical CSV vectors and distinct array normalizers',()=>{
     assert.equal(f.L.UIShared.normalizeListForInput(array),'A,B, C');
     assert.equal(f.form.normalizeCommaSeparatedValue('A,a,B'),'A, B');
     assert.equal(f.modal.normalizeCommaSeparatedValue('A,a,B'),'A, B');
+    assert.equal(f.modal.normalizeEntryListValue(['Action','action',' Drama ']),'Action, Drama');
+    assert.equal(f.modal.normalizeEntryListValue('A, a, B'),'A, B');
+    assert.equal(f.modal.sharedDataReady, true);
 });
 test('real consumer outputs preserve form, rendering, stats, options, search and modal behavior',()=>{
     const f=fixture();

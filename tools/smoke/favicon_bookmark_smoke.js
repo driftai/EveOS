@@ -127,9 +127,31 @@ function assert(condition, message) {
     document.body.appendChild(dataHost);
     const dataImg = dataHost.querySelector('img');
 
+    const distinctPaletteCount = new Set(
+      ['alpha.com', 'albatross.net', 'atlas.org', 'aurora.dev', 'apricot.io', 'amber.co']
+        .map((domain) => faviconUtils.getFallbackSrc(domain, 32))
+    ).size;
+    let reservedHookCalls = 0;
+    const origReserved = faviconUtils.isReservedIconUrl;
+    faviconUtils.isReservedIconUrl = (url) => {
+      reservedHookCalls += 1;
+      return origReserved(url);
+    };
+    const reservedProbeHtml = unidexHelpers?.buildBookmarkIconHtml?.({
+      id: '__reserved_probe__', title: 'Reserved', url: 'https://example.com',
+      icon: 'https://sub.test/custom.png'
+    }, 'Reserved') || '';
+    faviconUtils.isReservedIconUrl = origReserved;
+    const reservedHookDelegated = reservedHookCalls >= 1
+      && !reservedProbeHtml.includes('sub.test')
+      && faviconUtils.isReservedIconUrl('https://sub.test/custom.png') === true
+      && faviconUtils.isReservedIconUrl('https://real.example.com/custom.png') === false;
+
     return {
       mismatchedPlaceholders,
       hostPolicyMatches,
+      distinctPaletteCount,
+      reservedHookDelegated,
       hasDomainHelper: !!(faviconUtils && typeof faviconUtils.getDomainFromUrl === 'function'),
       extractedDomain: faviconUtils?.getDomainFromUrl?.('example.com/articles/test') || '',
       fallbackSrcPrefix: String(faviconUtils?.getFallbackSrc?.('example.com', 32) || '').slice(0, 18),
@@ -151,6 +173,9 @@ function assert(condition, message) {
   console.log(JSON.stringify(results, null, 2));
 
   assert(results.hostPolicyMatches, 'Favicon hostname or provider policy changed');
+  assert(results.distinctPaletteCount >= 3,
+    `Expected hashString to distribute same-initial domains across placeholder palettes, saw ${results.distinctPaletteCount}`);
+  assert(results.reservedHookDelegated, 'Bookmark icon helper must delegate reserved icon URL checks to EveFaviconUtils');
   assert(!results.mismatchedPlaceholders.length,
     'Startup and cache placeholders diverged: ' + JSON.stringify(results.mismatchedPlaceholders));
   assert(results.hasDomainHelper, 'Missing favicon domain helper');
