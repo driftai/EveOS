@@ -74,6 +74,7 @@ const durable = [
     'tools/qualification/lane3-runtime-metrics.cjs',
     'tests/audioflix_queue_view_stability.test.cjs',
     'tools/setup/eveos_bootstrap.mjs',
+    'tools/setup/eveos_author_identity.mjs',
     'tools/setup/eveos_doctor.mjs',
     'tools/setup/eveos_verify.mjs',
     'tools/setup/eveos_npm.mjs',

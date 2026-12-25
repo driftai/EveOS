@@ -39,8 +39,8 @@ function makeFixture(t, baseline) {
         fs.copyFileSync(path.join(repo, 'tools', 'smoke', file), path.join(smoke, file));
     }
     git(root, 'init', '-q');
-    git(root, 'config', 'user.name', 'EveOS Test');
-    git(root, 'config', 'user.email', 'eveos-test@example.invalid');
+    git(root, 'config', 'user.name', 'EveOS Internal');
+    git(root, 'config', 'user.email', 'eveos-internal@example.invalid');
     const target = path.join(root, 'example.js');
     writeLines(target, baseline);
     git(root, 'add', '.');
@@ -148,4 +148,19 @@ test('published Genesis cannot disappear from a push candidate', (t) => {
     const removed = f.push();
     assert.notEqual(removed.status, 0);
     assert.match(removed.stderr, /published DEX Genesis changed in outgoing history/);
+});
+
+test('pre-push blocks non-EveOS Internal outgoing commits by default and allows explicit personal opt-in', (t) => {
+    const f = sealedPublicationFixture(t);
+    writeLines(f.target, 3);
+    git(f.root, 'add', 'example.js');
+    const c = run(f.root, 'git', ['-c', 'user.name=Drift', '-c', 'user.email=personal@example.com', 'commit', '-qm', 'personal test']);
+    assert.equal(c.status, 0, c.stderr);
+    const blocked = f.push();
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /not authored\/committed as EveOS Internal/);
+    const allowed = run(f.root, 'git', ['push', 'origin', 'eve/nexus-machine-spaces'], {
+        env: { EVEOS_ALLOW_PERSONAL_AUTHOR: '1' }
+    });
+    assert.equal(allowed.status, 0, allowed.stderr);
 });

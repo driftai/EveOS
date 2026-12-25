@@ -35,6 +35,20 @@ fi
 # override cwd and would point fixture repositories created by tests at this clone.
 unset $(git rev-parse --local-env-vars)
 
+# Default to EveOS Internal authoring on outgoing commits unless Drift explicitly opts into personal authoring.
+if [ "${EVEOS_ALLOW_PERSONAL_AUTHOR:-0}" != "1" ]; then
+    expected_ident='EveOS Internal <eveos-internal@example.invalid> | EveOS Internal <eveos-internal@example.invalid>'
+    non_internal=$(git log --format='%h %an <%ae> | %cn <%ce>' "$base_oid..$candidate_oid" \
+        | grep -Fv "$expected_ident" || true)
+    if [ -n "$non_internal" ]; then
+        echo "PUSH BLOCKED: outgoing commit is not authored/committed as EveOS Internal <eveos-internal@example.invalid>." >&2
+        echo "$non_internal" >&2
+        echo "Restore default EveOS Internal authoring: npm run hooks:install" >&2
+        echo "Or explicitly push with personal authoring: EVEOS_ALLOW_PERSONAL_AUTHOR=1 git push ..." >&2
+        exit 1
+    fi
+fi
+
 # The existing sealed record is immutable across the entire outgoing history.
 if git cat-file -e "$base_oid:tools/dex/genesis.json" 2>/dev/null; then
     if ! seal_changes=$(git log --format=%H --full-history "$base_oid..$candidate_oid" -- tools/dex/genesis.json) ||

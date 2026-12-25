@@ -10,7 +10,7 @@ function fixture(t){
  fs.writeFileSync(env.GIT_CONFIG_GLOBAL,'');
  const raw=(args,extra={})=>cp.spawnSync('git',args,{cwd:repo,encoding:'utf8',env:{...env,...extra},windowsHide:true,timeout:30000,maxBuffer:1024*1024});
  const git=(...args)=>{const r=raw(args);assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
- git('init','-b',p.BRANCH);git('config','user.name','Synthetic');git('config','user.email','test@example.invalid');git('config','core.autocrlf','false');
+ git('init','-b',p.BRANCH);git('config','user.name','EveOS Internal');git('config','user.email','eveos-internal@example.invalid');git('config','core.autocrlf','false');
  git('init','--bare',remote);git('remote','add','origin',remote);
  fs.mkdirSync(path.join(repo,'tools/hooks'),{recursive:true});fs.mkdirSync(path.join(repo,'tools/qualification'),{recursive:true});
  const hook=Buffer.from(fs.readFileSync(actualHook,'utf8').replace(/\r\n/g,'\n'));fs.writeFileSync(path.join(repo,'tools/hooks/pre-push'),hook,{mode:0o755});

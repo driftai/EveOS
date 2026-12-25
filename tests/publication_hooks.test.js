@@ -92,7 +92,53 @@ test('structural suite always includes publication-contract regressions', () => 
     assert.equal(scripts['test:publication-hooks'], 'node --test tests/publication_hooks.test.js');
     assert.ok(scripts['test:guardrails'].startsWith('npm run --silent test:guardrails:shared && '));
     assert.ok(scripts['test:guardrails:shared'].startsWith('npm run --silent test:publication-hooks && '));
-    assert.equal(scripts['hooks:install'], 'git config --local core.hooksPath tools/hooks');
+    assert.equal(scripts['hooks:install'], 'node tools/setup/eveos_author_identity.mjs --apply');
+    assert.equal(scripts['author:check'], 'node tools/setup/eveos_author_identity.mjs --check');
+});
+
+test('pre-commit and pre-push default to EveOS Internal authoring with explicit personal opt-in', (t) => {
+    const preCommit = read('tools/hooks/pre-commit');
+    const prePush = read('tools/hooks/pre-push');
+    assert.match(preCommit, /EveOS Internal <eveos-internal@example\.invalid>/);
+    assert.match(preCommit, /EVEOS_ALLOW_PERSONAL_AUTHOR/);
+    assert.match(prePush, /EveOS Internal <eveos-internal@example\.invalid>/);
+    assert.match(prePush, /EVEOS_ALLOW_PERSONAL_AUTHOR/);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eveos-author-policy-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX)$/i.test(k)));
+    const run = (cmd, args, extra = {}) => spawnSync(cmd, args, {
+        cwd: dir, encoding: 'utf8', windowsHide: true,
+        env: { ...cleanEnv, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(dir, 'empty-global'), ...extra }
+    });
+    fs.writeFileSync(path.join(dir, 'empty-global'), '');
+    assert.equal(run('git', ['init', '-q']).status, 0);
+    // 1. Author identity helper detects drift before --apply and passes after --apply.
+    const helper = path.join(root, 'tools/setup/eveos_author_identity.mjs');
+    assert.equal(run(process.execPath, [helper, '--check', '--repo', dir]).status, 1);
+    const applied = run(process.execPath, [helper, '--apply', '--repo', dir]);
+    assert.equal(applied.status, 0, applied.stderr);
+    assert.match(applied.stdout, /EVEOS_AUTHOR_IDENTITY_OK/);
+    assert.equal(run(process.execPath, [helper, '--check', '--repo', dir]).status, 0);
+
+    // 2. Pre-commit author block rejects personal identity by default, accepts EveOS Internal, and honors EVEOS_ALLOW_PERSONAL_AUTHOR=1.
+    const start = preCommit.indexOf('# Enforce EveOS Internal'), end = preCommit.indexOf('# Block oversize files');
+    assert.ok(start >= 0 && end > start, 'Author guard block missing in pre-commit');
+    const block = preCommit.slice(start, end).replace(/\r\n/g, '\n');
+    const shell = process.platform === 'win32'
+        ? execFileSync('git', ['var', 'GIT_SHELL_PATH'], { encoding: 'utf8' }).trim()
+        : '/bin/sh';
+    const personalEnv = {
+        GIT_AUTHOR_NAME: 'Drift', GIT_AUTHOR_EMAIL: 'personal@example.com',
+        GIT_COMMITTER_NAME: 'Drift', GIT_COMMITTER_EMAIL: 'personal@example.com'
+    };
+    const blocked = run(shell, ['-c', block], personalEnv);
+    assert.equal(blocked.status, 1, 'personal author must be blocked by default');
+    assert.match(blocked.stderr, /COMMIT BLOCKED: Git author is not EveOS Internal/);
+    const optedIn = run(shell, ['-c', block], { ...personalEnv, EVEOS_ALLOW_PERSONAL_AUTHOR: '1' });
+    assert.equal(optedIn.status, 0, optedIn.stderr);
+    const internal = run(shell, ['-c', block]);
+    assert.equal(internal.status, 0, internal.stderr);
 });
 
 require('./publication_staged_snapshot.test.js');

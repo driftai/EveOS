@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { inspectAuthoring } from './eveos_author_identity.mjs';
 
 const ROOT = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
 const skipBrowser = process.argv.includes('--skip-browser');
@@ -101,6 +102,15 @@ if (localHygiene.error || localHygiene.status !== 0) {
         .map(line => line.trim()).filter(line => line.startsWith('- ')).map(line => line.slice(2));
     if (details.length) warnings.push(...details.map(message => `local workspace: ${message}`));
     else pass('local workspace hygiene has no stale reusable runtime drivers');
+}
+
+const authoring = inspectAuthoring(ROOT);
+if (authoring.isGit) {
+    if (authoring.ok) {
+        pass(`Git hooks and default authoring active (${authoring.hooksPath}, ${authoring.localName} <${authoring.localEmail}>)`);
+    } else {
+        warnings.push(...authoring.issues.map(issue => `Git authoring drift: ${issue} (fix: npm run hooks:install)`));
+    }
 }
 
 for (const message of ok) console.log(`OK   ${message}`);

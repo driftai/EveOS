@@ -259,7 +259,8 @@
     "smoke:live-public-contracts": "npm run --silent smoke:api-live-provider-acceptance && npm run --silent smoke:api-live-provider-matrix && npm run --silent smoke:autotitle-live-browser",
     "smoke:camofox-local-installer": "python tools/camofox-runtime/fetch_browser.py --self-test && node --check tools/camofox-runtime/scripts/doctor.cjs && node tools/smoke/camofox_installer_preservation_smoke.js",
     "smoke:watchfusion-live": "node tools/WatchFusion/tests/smoke/node/live.smoke.js",
-    "hooks:install": "git config --local core.hooksPath tools/hooks",
+    "hooks:install": "node tools/setup/eveos_author_identity.mjs --apply",
+    "author:check": "node tools/setup/eveos_author_identity.mjs --check",
     "test:publication-hooks": "node --test tests/publication_hooks.test.js",
     "smoke:audioflix-mode-requirements": "node --test tests/audioflix_mode_requirements.test.cjs tests/audioflix_mode_sensors_v042.test.cjs tests/audioflix_managed_status_v050.test.cjs tests/audioflix_spotify_volume_capability_v050.test.cjs && python -B -m unittest discover -s tests -p test_audioflix_mode_prerequisites.py && python -B -m unittest discover -s tests -p test_audioflix_mode_capabilities_v042.py"
   },

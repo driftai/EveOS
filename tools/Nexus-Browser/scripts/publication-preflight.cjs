@@ -49,6 +49,7 @@ const patterns = [
  ['HOOK_REF_OR_TRACKING',/wrong branch, candidate SHA or stale origin/i],
  ['HOOK_CLEAN_TREE',/expected one clean, authorized active-lane update/i],
  ['HOOK_GUARDRAILS',/mandatory EveOS repository guardrails are RED/i],
+ ['HOOK_AUTHOR_IDENTITY',/not authored\/committed as EveOS Internal/i],
  ['HOOK_CHANGED_DURING_QUALIFICATION',/source changed during qualification/i],
  ['HOOK_REMOTE',/only the inspected origin remote is permitted/i],
  ['HOOK_NON_FAST_FORWARD',/new branch or non-fast-forward update/i],

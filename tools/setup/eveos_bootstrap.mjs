@@ -58,6 +58,10 @@ try {
     if (!skipBrowser) {
         run(process.execPath, [path.join(ROOT, 'node_modules', 'playwright', 'cli.js'), 'install', 'chromium'], 'Install Playwright Chromium');
     }
+    if (fs.existsSync(path.join(ROOT, '.git'))) {
+        run(process.execPath, [path.join(ROOT, 'tools', 'setup', 'eveos_author_identity.mjs'), '--apply'],
+            'Configure repository Git hooks and default EveOS Internal authoring');
+    }
     const doctorArgs = [path.join(ROOT, 'tools', 'setup', 'eveos_doctor.mjs')];
     if (skipBrowser) doctorArgs.push('--skip-browser');
     if (runtimeOnly) doctorArgs.push('--runtime-only');
