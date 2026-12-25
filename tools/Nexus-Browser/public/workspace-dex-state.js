@@ -23,7 +23,7 @@
       pendingRoomId = typeof value.activeRoomId === 'string' ? value.activeRoomId : null;
       applyPendingRoom();
       if (typeof value.draft === 'string' && el.dexPrompt) el.dexPrompt.value = value.draft;
-      setMode(value.mode === 'dex' ? 'dex' : 'base');
+      setMode(value.mode === 'dex' || value.mode === 'external' ? value.mode : 'base');
       renderAll();
       if (Number.isFinite(Number(value.scrollTop))) {
         requestAnimationFrame(() => { if (el.dexTranscript) el.dexTranscript.scrollTop = Number(value.scrollTop); });

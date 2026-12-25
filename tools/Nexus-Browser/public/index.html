@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/machine-spaces.css">
   <link rel="stylesheet" href="/codex-quota.css">
   <link rel="stylesheet" href="/codex-burn.css">
+  <link rel="stylesheet" href="/external-tools.css">
 </head>
 <body>
   <main class="shell">
@@ -27,6 +28,7 @@
     <nav class="mode-tabs" aria-label="Bridge mode">
       <button id="baseModeTab" class="mode-tab active" type="button">Base Mode</button>
       <button id="dexModeTab" class="mode-tab" type="button">Dex Mode</button>
+      <button id="externalToolsTab" class="mode-tab" type="button">External Tools</button>
     </nav>
 
     <section class="nexus-panel-tools" aria-label="Nexus panel controls">
@@ -133,9 +135,7 @@
             Open ChatGPT for Windows, then refresh and connect the detected app target.
           </div>
           <div id="appTargetTiming" class="subtle" hidden></div>
-
         </div>
-
         <div id="terminalTargetControls" class="target-class-panel" hidden>
           <div class="machine-target-grid">
             <div class="target-row">
@@ -392,6 +392,7 @@
         </div>
       </div>
     </section>
+    <section id="externalToolsPanel" hidden aria-label="External Tools"></section>
   </main>
   <script src="/search-results.js"></script>
   <script src="/activity-ui.js"></script>
@@ -431,5 +432,6 @@
   <script src="/nexus-panel-controls.js"></script>
   <script src="/codex-quota-ui.js"></script>
   <script src="/codex-burn-ui.js"></script>
+  <script src="/external-tools-ui.js"></script>
 </body>
 </html>

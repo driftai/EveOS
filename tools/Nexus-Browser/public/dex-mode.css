@@ -13,7 +13,7 @@
   border-color: #668bd0;
   color: #fff;
 }
-#dexModePanel[hidden], #baseModePanel[hidden] { display: none; }
+#dexModePanel[hidden], #baseModePanel[hidden], #externalToolsPanel[hidden] { display: none; }
 .dex-control-banner {
   display: flex;
   align-items: center;

@@ -6,6 +6,7 @@ const terminalRelayStorage = require('./scripts/terminal-relay-storage');
 const runtimeConfig = require('./runtime-config');
 const { freshQuota } = require('./local-targets/codex-quota');
 const { readBurnSummary } = require('./local-targets/codex-burn');
+const { createExternalToolsHandler } = require('./external-tools');
 
 const MIME = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -22,7 +23,7 @@ const INDEX_ENHANCEMENTS = Object.freeze([
 ]);
 
 function setSecurityHeaders(res) {
-  res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:; frame-ancestors http://127.0.0.1:* http://localhost:* file:");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; img-src 'self' data:; frame-src 'self' http://127.0.0.1:* http://localhost:*; frame-ancestors http://127.0.0.1:* http://localhost:* file:");
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 }
@@ -48,10 +49,12 @@ function sendFile(res, filePath) {
   });
 }
 
-function createHttpHandler({ host, port, publicDir, diagnostics }) {
+function createHttpHandler({ host, port, publicDir, diagnostics, externalTools }) {
+  const handleExternalTools = createExternalToolsHandler(externalTools || {});
   return function handleHttp(req, res) {
     setSecurityHeaders(res);
     const url = new URL(req.url, `http://${host}:${port}`);
+    if (handleExternalTools(req, res, url)) return;
     if (url.pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ ok: true, service: 'eveos-nexus-browser', port }));

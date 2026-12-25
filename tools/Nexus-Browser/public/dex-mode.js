@@ -20,19 +20,12 @@
   let dexWorkspace = null;
   const relayTiming = relayTimingApi.createTracker();
   const state = {
-    uiConnectionPhase: 'connecting',
-    rooms: [],
-    activeRoomId: null,
-    tabs: [],
-    providers: [],
-    onlineTarget: null,
-    localTargets: [], localTypes: [],
-    appTargets: [], appTypes: [],
-    reloading: false,
-    runtimeRole: 'unknown',
+    uiConnectionPhase: 'connecting', rooms: [], activeRoomId: null, tabs: [], providers: [],
+    onlineTarget: null, localTargets: [], localTypes: [], appTargets: [], appTypes: [],
+    reloading: false, runtimeRole: 'unknown'
   };
   const el = Object.fromEntries([
-    'baseModeTab','dexModeTab','baseModePanel','dexModePanel','dexRoomList','dexNewRoom',
+    'baseModeTab','dexModeTab','externalToolsTab','baseModePanel','dexModePanel','externalToolsPanel','dexRoomList','dexNewRoom',
     'dexRoomName','dexUserName','dexAutoRelay','dexMaxTurns','dexMiddleAgent','dexSaveRoom','dexClearChat','dexDeleteRoom',
     'dexRoomStatus','dexMemberClass','dexMemberType','dexMemberTarget','dexMemberName','dexRefreshTargets',
     'dexAddMember','dexCancelMemberEdit','dexMemberRelayEnabled','dexMemberList','dexTranscript','dexPrompt','dexSend','dexStopRelay',
@@ -101,14 +94,16 @@
   }
 
   function setMode(mode) {
-    const dex = mode === 'dex';
-    document.body.dataset.bridgeMode = dex ? 'dex' : 'base';
-    el.baseModePanel.hidden = dex;
-    el.dexModePanel.hidden = !dex;
-    el.baseModeTab.classList.toggle('active', !dex);
-    el.dexModeTab.classList.toggle('active', dex);
-    // Switching the viewer must not stop autonomous localhost-owned relay work.
-    if (dex) renderAll();
+    const next = mode === 'dex' || mode === 'external' ? mode : 'base';
+    document.body.dataset.bridgeMode = next;
+    el.baseModePanel.hidden = next !== 'base';
+    el.dexModePanel.hidden = next !== 'dex';
+    if (el.externalToolsPanel) el.externalToolsPanel.hidden = next !== 'external';
+    el.baseModeTab.classList.toggle('active', next === 'base');
+    el.dexModeTab.classList.toggle('active', next === 'dex');
+    el.externalToolsTab?.classList.toggle('active', next === 'external');
+    if (next === 'dex') renderAll();
+    globalThis.dispatchEvent?.(new CustomEvent('nexus:bridge-mode', { detail: { mode: next } }));
   }
 
   const sessionPolicy = sessionPolicyApi.createSessionPolicy({
@@ -354,6 +349,7 @@
   el.dexRefreshTargets.addEventListener('click', () => { send({ type: 'request_tabs' }); send({ type: 'request_local_targets' }); send({ type: 'request_app_targets', force: true }); log('Refreshing participant targets…'); });
   el.baseModeTab.addEventListener('click', () => setMode('base'));
   el.dexModeTab.addEventListener('click', () => setMode('dex'));
+  el.externalToolsTab?.addEventListener('click', () => setMode('external'));
   el.dexNewRoom.addEventListener('click', () => {
     if (canHumanEdit()) humanInput.createRoom();
   });
@@ -424,7 +420,8 @@
     state.activeRoomId = savedView.activeRoomId;
   }
   if (typeof savedView?.draft === 'string') el.dexPrompt.value = savedView.draft;
-  setMode(savedView?.mode || (new URLSearchParams(location.search).get('mode') === 'dex' ? 'dex' : 'base'));
+  const qMode = new URLSearchParams(location.search).get('mode');
+  setMode(savedView?.mode || (qMode === 'dex' || qMode === 'external' ? qMode : 'base'));
   renderAll();
   if (Number.isFinite(savedView?.scrollTop)) {
     requestAnimationFrame(() => { el.dexTranscript.scrollTop = savedView.scrollTop; });
