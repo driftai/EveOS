@@ -266,7 +266,7 @@ def build(repo, ref, parser_path):
         if not e and doc:
             e = r['estimate'] = dict(percent=doc['percent'], band=band(doc['percent']), evidenceLevel='DOC_REFERENCES',
                                      priorBasis='documentation-references')
-        if not e and r['path'].endswith(ASSETS):
+        if not e and (r['path'].endswith(ASSETS) or r['path'].startswith('tools/hooks/')):
             e = r['estimate'] = asset_estimate(r)
         if not e and r['path'] in reads:  # Read by a passing check that is not a repository walk.
             e = r['estimate'] = observed_estimate()

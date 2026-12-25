@@ -23,30 +23,11 @@
         return title;
     };
 
-    const decodeInlineHtmlEntities = (value) => String(value || '')
-        .replace(/&quot;|&#34;/gi, '"')
-        .replace(/&#x27;|&#39;/gi, "'")
-        .replace(/&amp;/gi, '&');
-
-    const sanitizeAssetUrlRaw = (assetUrl) => {
-        let value = decodeInlineHtmlEntities(assetUrl).trim();
-        if (!value) return null;
-        value = value.replace(/^url\((.*)\)$/i, '$1').trim();
-        value = value.replace(/^['"]+|['"]+$/g, '').trim();
-        value = value.replace(/(?:&quot;|&#34;|&#x27;|&#39;)+$/gi, '').trim();
-        value = value.replace(/[);,\s]+$/g, '').trim();
-        return value || null;
-    };
-
-    const resolveAssetUrl = (assetUrl, baseUrl) => {
-        const sanitized = sanitizeAssetUrlRaw(assetUrl);
-        if (!sanitized) return null;
-        try {
-            return new URL(sanitized, baseUrl).href;
-        } catch (error) {
-            return null;
-        }
-    };
+    const shared = () => window.EveOS.Autotitle.HtmlParse;
+    const resolveAssetUrl = (assetUrl, baseUrl) => shared().resolveAssetUrl(assetUrl, baseUrl);
+    const scoreCoverCandidate = (url) => shared().scoreCoverCandidate(url);
+    const isRejectedCoverUrl = (url) => shared().isRejectedCoverUrl(url);
+    const extractInlineImageCandidates = (html, baseUrl) => shared().extractInlineImageCandidates(html, baseUrl);
 
     const getMetaContent = (doc, selectors) => {
         for (const selector of selectors) {
@@ -64,60 +45,6 @@
             .split(',')
             .map((part) => part.trim().split(/\s+/)[0])
             .filter(Boolean);
-    };
-
-    const scoreCoverCandidate = (url) => {
-        if (!url) return -999;
-        const low = String(url).toLowerCase();
-        if (/favicon|logo|sprite|avatar|flag|sharethis|emoji|icon|badge|banner|header|ad[sx]?|pixel/.test(low)) return -200;
-        if (/\.svg(?:\?.*)?$/i.test(low)) return -120;
-
-        let score = 0;
-        if (/cover|poster|thumbnail|thumb|manga|comic|chapter|title/.test(low)) score += 35;
-        if (/\/w\/\d+\/\d+\/[^/?#]+\.(webp|avif|jpg|jpeg|png)(?:[?#].*)?$/i.test(low)) score += 90;
-        if (/\/cover\/(?:avif|webp|png|jpe?g)\//i.test(low)) score += 80;
-        if (/\/cover\/(?:avif|webp|png|jpe?g)\/_s\d+\.(jpg|jpeg|png|webp|avif)(?:\?.*)?$/i.test(low)) score += 40;
-        if (/\/cover\/avif\/[^/?#]+\.avif(?:[?#].*)?$/i.test(low)) score += 70;
-        if (/\/cover\/webp\/[^/?#]+\.webp(?:[?#].*)?$/i.test(low)) score += 60;
-        if (/uploads|static|cdn|images|image|media/.test(low)) score += 15;
-        if (/\/cover\/\d+\/_s\d+/i.test(low)) score -= 85;
-        if (/\/cover\/\d+\//i.test(low) && !/[a-z0-9][a-z0-9_-]{4,}\/\d+\//i.test(low)) score -= 25;
-        if (/[a-z0-9][a-z0-9_-]{4,}\/\d+\//i.test(low)) score += 18;
-        if (!/@\d+\.(jpg|jpeg|png|webp|avif)$/i.test(low)) score += 20;
-        if (/\.(jpg|jpeg|png|webp|avif)(?:\?.*)?$/i.test(low)) score += 25;
-        if (/\/assets\//.test(low)) score -= 35;
-        if (/@100\./.test(low)) score -= 18;
-        if (/\/g\/[a-z0-9_-]{1,8}\.(jpg|jpeg|png|webp|avif)(?:[?#].*)?$/i.test(low)) score -= 90;
-        if (/placeholder|default|no-cover/.test(low)) score -= 40;
-        return score;
-    };
-
-    const isRejectedCoverUrl = (url) => {
-        const raw = String(url || '').trim();
-        if (!raw) return false;
-        const variants = new Set([raw.toLowerCase()]);
-        try {
-            variants.add(decodeURIComponent(raw).toLowerCase());
-        } catch (e) { }
-        try {
-            const parsed = new URL(raw);
-            variants.add((parsed.href || '').toLowerCase());
-            variants.add((parsed.pathname || '').toLowerCase());
-            variants.add((parsed.search || '').toLowerCase());
-            try {
-                variants.add(decodeURIComponent(parsed.pathname || '').toLowerCase());
-                variants.add(decodeURIComponent(parsed.search || '').toLowerCase());
-            } catch (e) { }
-        } catch (e) { }
-        for (const low of variants) {
-            if (/\/cover\/\d+\/_s\d+\.(jpg|jpeg|png|webp|avif)(?:[?#].*)?$/i.test(low)) return true;
-            if (/\/g\/[a-z0-9_-]{1,12}\.(jpg|jpeg|png|webp|avif)(?:[?#].*)?$/i.test(low)) return true;
-            if (/\/g\/ygm\.png(?:[?#].*)?$/i.test(low)) return true;
-            if (/\/cover\/avif\/[^/?#]+\.(?:jpe?g|png|webp)(?:[?#].*)?$/i.test(low)) return true;
-            if (/\/cover\/webp\/[^/?#]+\.(?:jpe?g|png|avif)(?:[?#].*)?$/i.test(low)) return true;
-            if (/noimage|no-image|nocover|no-cover|placeholder|default-cover/i.test(low)) return true;
-        }
-        return false;
     };
 
     const extractImageCandidates = (doc, baseUrl) => {
@@ -139,30 +66,6 @@
 
         const unique = Array.from(new Set(rawCandidates));
         return unique
-            .map((url) => ({ url, score: scoreCoverCandidate(url) }))
-            .filter((candidate) => candidate.score > -20)
-            .sort((a, b) => b.score - a.score);
-    };
-
-    const extractInlineImageCandidates = (html, baseUrl) => {
-        const expandedHtml = String(html || '').replace(/\\\//g, '/');
-        const rawCandidates = [];
-        const patterns = [
-            /url\((?:&quot;|&#34;|["'])?(https?:\/\/[^"')\s]+|\/\/[^"')\s]+|\/[^"')\s]+\.(?:avif|webp|png|jpe?g)[^"')\s]*)(?:&quot;|&#34;|["'])?\)/gi,
-            /https?:\/\/[^"'`\s<>()\\]+?\.(?:avif|webp|png|jpe?g)(?:\?[^"'`\s<>()\\]*)?/gi,
-            /\/\/[^"'`\s<>()\\]+?\.(?:avif|webp|png|jpe?g)(?:\?[^"'`\s<>()\\]*)?/gi,
-            /(?:\/|\.\.?\/)[^"'`\s<>()\\]*\/cover\/[^"'`\s<>()\\]+\.(?:avif|webp|png|jpe?g)(?:\?[^"'`\s<>()\\]*)?/gi
-        ];
-        patterns.forEach((pattern) => {
-            let match;
-            while ((match = pattern.exec(expandedHtml)) !== null) {
-                const candidate = match[1] || match[0];
-                if (candidate) rawCandidates.push(candidate);
-            }
-        });
-        return Array.from(new Set(rawCandidates))
-            .map((raw) => resolveAssetUrl(raw, baseUrl))
-            .filter(Boolean)
             .map((url) => ({ url, score: scoreCoverCandidate(url) }))
             .filter((candidate) => candidate.score > -20)
             .sort((a, b) => b.score - a.score);

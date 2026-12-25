@@ -177,22 +177,9 @@
         return false;
     };
 
-    const extractImageCandidates = (html, baseUrl) => {
-        const patterns = [
-            /<(?:img|source)[^>]+(?:src|data-src)=["']([^"']+)["']/gi,
-            /<(?:img|source)[^>]+(?:srcset|data-srcset)=["']([^"']+)["']/gi,
-            /<meta[^>]+itemprop=["']image["'][^>]+content=["']([^"']+)["']/gi,
-            /<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/gi
-        ];
-        const rawCandidates = [];
-        patterns.forEach((pattern) => {
-            let match;
-            while ((match = pattern.exec(html)) !== null) {
-                const raw = String(match[1] || '').split(',').map((part) => part.trim().split(/\s+/)[0]).filter(Boolean);
-                raw.forEach((entry) => rawCandidates.push(entry));
-            }
-        });
+    const extractInlineImageCandidates = (html, baseUrl) => {
         const expandedHtml = String(html || '').replace(/\\\//g, '/');
+        const rawCandidates = [];
         const inlineUrlPatterns = [
             /url\((?:&quot;|&#34;|["'])?(https?:\/\/[^"')\s]+|\/\/[^"')\s]+|\/[^"')\s]+\.(?:avif|webp|png|jpe?g)[^"')\s]*)(?:&quot;|&#34;|["'])?\)/gi,
             /https?:\/\/[^"'`\s<>()\\]+?\.(?:avif|webp|png|jpe?g)(?:\?[^"'`\s<>()\\]*)?/gi,
@@ -212,6 +199,33 @@
             .map((url) => ({ url, score: scoreCoverCandidate(url) }))
             .filter((candidate) => candidate.score > -20)
             .sort((a, b) => b.score - a.score);
+    };
+
+    const extractImageCandidates = (html, baseUrl) => {
+        const patterns = [
+            /<(?:img|source)[^>]+(?:src|data-src)=["']([^"']+)["']/gi,
+            /<(?:img|source)[^>]+(?:srcset|data-srcset)=["']([^"']+)["']/gi,
+            /<meta[^>]+itemprop=["']image["'][^>]+content=["']([^"']+)["']/gi,
+            /<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/gi
+        ];
+        const rawCandidates = [];
+        patterns.forEach((pattern) => {
+            let match;
+            while ((match = pattern.exec(html)) !== null) {
+                const raw = String(match[1] || '').split(',').map((part) => part.trim().split(/\s+/)[0]).filter(Boolean);
+                raw.forEach((entry) => rawCandidates.push(entry));
+            }
+        });
+        const tagCandidates = Array.from(new Set(rawCandidates))
+            .map((raw) => resolveAssetUrl(raw, baseUrl))
+            .filter(Boolean)
+            .map((url) => ({ url, score: scoreCoverCandidate(url) }))
+            .filter((candidate) => candidate.score > -20);
+        const byUrl = new Map();
+        [...tagCandidates, ...extractInlineImageCandidates(html, baseUrl)].forEach((candidate) => {
+            if (!byUrl.has(candidate.url)) byUrl.set(candidate.url, candidate);
+        });
+        return Array.from(byUrl.values()).sort((a, b) => b.score - a.score);
     };
 
     const extractIcon = (html, baseUrl) => {
@@ -311,8 +325,12 @@
             .find((candidate) => !isRejectedCoverUrl(candidate.url))?.url || null;
     };
 
-    // One shared HTML parser for the proxy strategies (CorsProxy reuses it).
-    window.EveOS.Autotitle.HtmlParse = Object.freeze({ cleanTitle, extractTitle, extractIcon, extractCover });
+    // One shared HTML & cover parser for autotitle strategies (CorsProxy & ScraperEngine reuse it).
+    window.EveOS.Autotitle.HtmlParse = Object.freeze({
+        cleanTitle, extractTitle, extractIcon, extractCover,
+        decodeInlineHtmlEntities, sanitizeAssetUrlRaw, resolveAssetUrl,
+        scoreCoverCandidate, isRejectedCoverUrl, extractInlineImageCandidates
+    });
 
     window.EveOS.Autotitle.Strategies.AllOrigins = async function (url, signal) {
         try {

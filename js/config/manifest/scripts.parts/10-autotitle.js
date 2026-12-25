@@ -4,14 +4,14 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 
 window.EveModuleManifestScriptChunks.push([
     // Autotitle
-    "js/modules/features/autotitle/strategies/allorigins.js?v=408c85d23c69",
+    "js/modules/features/autotitle/strategies/allorigins.js?v=fcabc1249301",
     "js/modules/features/autotitle/strategies/corsproxy.js?v=fff2e5a3c09a",
     "js/modules/features/autotitle/strategies/google-search.js?v=4271af99d60c",
     "js/modules/features/autotitle/strategies/mangadex-api.js?v=cc7994b742c2",
     "js/modules/features/autotitle/strategies/gallery-page-html.js?v=dae017261f67",
     "js/modules/features/autotitle/strategies/mangafire-html.js?v=a81060ae83d8",
     "js/modules/features/autotitle/strategies/linkmeta.js?v=51c3f11645ee",
-    "js/modules/features/autotitle/strategies/scraper-engine.js?v=4f91305219cb",
+    "js/modules/features/autotitle/strategies/scraper-engine.js?v=343675f76763",
     "js/modules/features/autotitle/strategies/lightpanda.js?v=a26f5133ca2c",
     "js/modules/features/autotitle/strategies/camofox.js?v=3b4de4a99914",
     "js/modules/features/autotitle/strategies/url-slug.js?v=2d115355ef83",

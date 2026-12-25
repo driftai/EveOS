@@ -51,7 +51,7 @@
         "tools/smoke/favicon_late_cache_dom_update_browser_smoke.js"
       ],
       "beforeCommit": "08bf371a55b178eff37c3014c0e2e2eb1ca73485",
-      "reviewedAt": "6c892d628b15b254de5d80ac87dea5cc5757d22d",
+      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
       "contract": "Both views preserve shared custom icon, fallback and cache recovery behavior while retaining distinct local bookmark glyphs."
     },
     {
@@ -95,7 +95,7 @@
         "tools/smoke/gemini_deep_nesting_payload_smoke.py"
       ],
       "beforeCommit": "6229fa6453387a1a09b6c0f50d1e749a7ffdab21",
-      "reviewedAt": "aeaa7d7f8a62fa575ff64eceb5f5ee4dbc92070a",
+      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
       "contract": "Both Gemini context paths share list, first-value, timestamp, progress and text primitives. Related URL, alias and cover policies remain distinct."
     },
     {
@@ -122,7 +122,7 @@
         "tools/smoke/nested_folder_hatch_browser_smoke.js"
       ],
       "beforeCommit": "50a242a3bf721c8b939ea2896193dee433038be1",
-      "reviewedAt": "1cad2f30132898347d19e10cd7926e26ddb5507a",
+      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
       "contract": "Root and nested folder views share task totals, branch counts and bookmark slide rendering. Browser checks preserve task counts through navigation, cover and favicon fallback, bounded preview order and hatch state."
     },
     {
@@ -166,7 +166,7 @@
         "tools/smoke/dashboard_startup_deferred_favicon_smoke.js"
       ],
       "beforeCommit": "45feac3286998fcb407d0bd1d4feb7d521804f7c",
-      "reviewedAt": "6c892d628b15b254de5d80ac87dea5cc5757d22d",
+      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
       "contract": "Startup and cached favicon paths share placeholder rendering and hostname rules while retaining their separate cache, failure and provider policies. Browser checks cover placeholder parity, reserved-domain exclusion, first paint and late cache updates."
     },
     {
@@ -245,6 +245,18 @@
       "beforeCommit": "a709383cdae398783a26898aa79eff90cc9a9994",
       "reviewedAt": "a9f8dd593ef45ab46339dc33e399411d5bf024db",
       "contract": "Both browser smokes used the same isolated Python server, headless Chromium viewport, localStorage seed, diagnostics and cleanup. Before and after runs preserved the distinct readiness predicates, assertion bodies and identical result JSON; DEX no longer reports the overlap. This review covers shared test setup, not equivalence of the tested features."
+    },
+    {
+      "disposition": "intentional-redundancy",
+      "sources": [
+        "js/modules/gemini/agentic/audio_proc/context_mgmt/audioWorkletProcessor.js",
+        "js/modules/gemini/client/pcm-processor.js"
+      ],
+      "tests": [
+        "tools/smoke/gemini_audio_worklet_smoke.js"
+      ],
+      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
+      "contract": "AudioWorklet inline data-URI source works under Chromium file:// opaque origins where addModule(path) fails; pcm-processor.js remains the standalone HTTP module fallback. Both keep the same ring-buffer contract verified by gemini_audio_worklet_smoke.js."
     }
   ]
 }

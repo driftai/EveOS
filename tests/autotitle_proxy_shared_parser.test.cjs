@@ -49,3 +49,18 @@ test('CorsProxy still fails closed on a blocked proxy and a blocked title', asyn
         status: 200, text: async () => '<title>403 Forbidden</title>' }));
     assert.equal(await denied.strategies.CorsProxy('https://example.test/'), null);
 });
+
+test('ScraperEngine reuses HtmlParse cover scoring, rejection, and inline extraction', async () => {
+    const { strategies, parse } = load(['allorigins.js', 'scraper-engine.js'], () => ({ status: 200, text: async () => '' }));
+    assert.equal(typeof parse.resolveAssetUrl, 'function');
+    assert.equal(typeof parse.scoreCoverCandidate, 'function');
+    assert.equal(typeof parse.isRejectedCoverUrl, 'function');
+    assert.equal(typeof parse.extractInlineImageCandidates, 'function');
+    assert.equal(parse.resolveAssetUrl('url(&quot;/covers/hero.webp&quot;)', 'https://example.test/p'), 'https://example.test/covers/hero.webp');
+    assert.equal(parse.isRejectedCoverUrl('https://cdn.example.test/cover/12/_s1.jpg'), true);
+    assert.equal(parse.isRejectedCoverUrl('https://cdn.example.test/cover/webp/hero.webp'), false);
+    assert.ok(parse.scoreCoverCandidate('https://cdn.example.test/cover/webp/hero.webp') > parse.scoreCoverCandidate('https://cdn.example.test/logo.png'));
+    const inline = parse.extractInlineImageCandidates('style="background:url(\'/covers/poster.jpg\')"', 'https://example.test/item');
+    assert.equal(inline[0].url, 'https://example.test/covers/poster.jpg');
+    assert.equal(typeof strategies.ScraperEngine, 'function');
+});
