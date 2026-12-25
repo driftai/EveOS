@@ -164,3 +164,39 @@ test('pre-push blocks non-EveOS Internal outgoing commits by default and allows 
     });
     assert.equal(allowed.status, 0, allowed.stderr);
 });
+
+test('eveos_publish publishes clean HEAD directly and isolates dirty WIP via zero-copy shared junctions without touching WIP or observations', (t) => {
+    const f = sealedPublicationFixture(t);
+    // Copy actual pre-push into tracked tools/hooks/pre-push so the isolated shared clone executes it.
+    f.write('tools/hooks/pre-push', fs.readFileSync(path.join(repo, 'tools', 'hooks', 'pre-push'), 'utf8'));
+    f.write('.gitignore', 'data/runtime/\nnode_modules/\n.venv/\n');
+    git(f.root, 'add', 'tools/hooks/pre-push', '.gitignore');
+    git(f.root, 'update-index', '--chmod=+x', 'tools/hooks/pre-push');
+    git(f.root, 'commit', '-qm', 'wire tracked pre-push');
+    git(f.root, 'config', 'core.hooksPath', 'tools/hooks');
+    const pubScript = path.join(repo, 'tools', 'setup', 'eveos_publish.mjs');
+
+    // 1. Clean tree uses direct mode.
+    const direct = run(f.root, process.execPath, [pubScript, '--repo', f.root]);
+    assert.equal(direct.status, 0, direct.stderr + direct.stdout);
+    assert.match(direct.stdout, /EVEOS_PUBLISH_OK mode=direct/);
+
+    // 2. Dirty WIP + live shared dex-observations store uses isolated-shared mode.
+    writeLines(f.target, 5);
+    f.commit();
+    const expectedHead = git(f.root, 'rev-parse', 'HEAD');
+    const obsDir = path.join(f.root, 'data', 'runtime', 'dex-observations');
+    fs.mkdirSync(obsDir, { recursive: true });
+    fs.writeFileSync(path.join(obsDir, 'store.json'), '{"sentinel":true}\n', 'utf8');
+    // Create both modified tracked WIP and untracked WIP.
+    fs.writeFileSync(f.target, '// live local dirty wip\n', 'utf8');
+    fs.writeFileSync(path.join(f.root, 'local-untracked-wip.js'), '// untracked wip\n', 'utf8');
+
+    const isolated = run(f.root, process.execPath, [pubScript, '--repo', f.root]);
+    assert.equal(isolated.status, 0, isolated.stderr + isolated.stdout);
+    assert.match(isolated.stdout, /EVEOS_PUBLISH_OK mode=isolated-shared .*preservedWip=2/);
+    assert.equal(git(f.root, 'rev-parse', 'refs/remotes/origin/eve/nexus-machine-spaces'), expectedHead);
+    assert.equal(fs.readFileSync(f.target, 'utf8'), '// live local dirty wip\n');
+    assert.equal(fs.readFileSync(path.join(f.root, 'local-untracked-wip.js'), 'utf8'), '// untracked wip\n');
+    assert.equal(fs.readFileSync(path.join(obsDir, 'store.json'), 'utf8'), '{"sentinel":true}\n');
+});

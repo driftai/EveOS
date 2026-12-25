@@ -94,6 +94,7 @@ test('structural suite always includes publication-contract regressions', () => 
     assert.ok(scripts['test:guardrails:shared'].startsWith('npm run --silent test:publication-hooks && '));
     assert.equal(scripts['hooks:install'], 'node tools/setup/eveos_author_identity.mjs --apply');
     assert.equal(scripts['author:check'], 'node tools/setup/eveos_author_identity.mjs --check');
+    assert.equal(scripts['publish:lane'], 'node tools/setup/eveos_publish.mjs');
 });
 
 test('pre-commit and pre-push default to EveOS Internal authoring with explicit personal opt-in', (t) => {

@@ -261,6 +261,7 @@
     "smoke:watchfusion-live": "node tools/WatchFusion/tests/smoke/node/live.smoke.js",
     "hooks:install": "node tools/setup/eveos_author_identity.mjs --apply",
     "author:check": "node tools/setup/eveos_author_identity.mjs --check",
+    "publish:lane": "node tools/setup/eveos_publish.mjs",
     "test:publication-hooks": "node --test tests/publication_hooks.test.js",
     "smoke:audioflix-mode-requirements": "node --test tests/audioflix_mode_requirements.test.cjs tests/audioflix_mode_sensors_v042.test.cjs tests/audioflix_managed_status_v050.test.cjs tests/audioflix_spotify_volume_capability_v050.test.cjs && python -B -m unittest discover -s tests -p test_audioflix_mode_prerequisites.py && python -B -m unittest discover -s tests -p test_audioflix_mode_capabilities_v042.py"
   },
