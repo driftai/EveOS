@@ -16,13 +16,16 @@ from urllib.parse import urljoin, urlparse
 
 logger = logging.getLogger("FandomDiscoveryServer")
 
-from server_modules.lightpanda_shared import DEFAULT_RENDER_TIMEOUT_SECONDS, DEFAULT_WSL_DISTRO
-
-def _project_root():
-    return (
-        os.environ.get("EVEOS_PROJECT_ROOT")
-        or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    )
+from server_modules.lightpanda_shared import (
+    DEFAULT_RENDER_TIMEOUT_SECONDS,
+    DEFAULT_WSL_DISTRO,
+    _build_cookie_diagnostics,
+    _count_non_empty_cookie_entries,
+    _host_candidates,
+    _match_cookie_host,
+    _normalize_cookie_entries as _shared_normalize_cookie_entries,
+    _project_root,
+)
 
 def _lightpanda_binary_path():
     explicit = (os.environ.get("EVEOS_LIGHTPANDA_BIN") or "").strip()
@@ -97,139 +100,18 @@ def _load_local_cookie_config():
         logger.warning("Lightpanda: Failed to load local cookie config at %s", path)
         return {}
 
-def _count_non_empty_cookie_entries(raw_value):
-    count = 0
-    if isinstance(raw_value, dict):
-        for value in raw_value.values():
-            if str(value or "").strip():
-                count += 1
-    elif isinstance(raw_value, list):
-        for item in raw_value:
-            if not isinstance(item, dict):
-                continue
-            if str(item.get("value") or "").strip():
-                count += 1
-    return count
-
-def _host_candidates(hostname):
-    host = str(hostname or "").strip().lower()
-    if not host:
-        return []
-    parts = [part for part in host.split(".") if part]
-    candidates = []
-    for index in range(len(parts) - 1):
-        candidate = ".".join(parts[index:])
-        if candidate not in candidates:
-            candidates.append(candidate)
-    if host not in candidates:
-        candidates.insert(0, host)
-    return candidates
-
 def _normalize_cookie_entries(raw_value, target_url):
-    parsed = urlparse(target_url)
-    hostname = parsed.hostname or ""
-    base_url = f"{parsed.scheme or 'https'}://{hostname}/" if hostname else target_url
-    entries = []
-
-    if isinstance(raw_value, dict):
-        iterator = raw_value.items()
-        for name, value in iterator:
-            if value is None:
-                continue
-            entries.append({
-                "name": str(name),
-                "value": str(value),
-                "domain": hostname,
-                "path": "/",
-                "secure": parsed.scheme == "https",
-            })
-    elif isinstance(raw_value, list):
-        for item in raw_value:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name") or "").strip()
-            value = str(item.get("value") or "")
-            if not name:
-                continue
-            cookie = {
-                "name": name,
-                "value": value,
-                "domain": str(item.get("domain") or hostname or "").strip() or hostname,
-                "path": str(item.get("path") or "/").strip() or "/",
-                "secure": bool(item.get("secure", parsed.scheme == "https")),
-                "httpOnly": bool(item.get("httpOnly", False)),
-            }
-            if item.get("sameSite"):
-                cookie["sameSite"] = str(item["sameSite"])
-            if item.get("expires") is not None:
-                try:
-                    cookie["expires"] = int(item["expires"])
-                except Exception:
-                    pass
-            entries.append(cookie)
-
-    normalized = []
-    for cookie in entries:
-        domain = str(cookie.get("domain") or hostname or "").strip()
-        if not domain:
-            continue
-        normalized_cookie = {
-            "name": str(cookie.get("name") or "").strip(),
-            "value": str(cookie.get("value") or ""),
-            "domain": domain,
-            "path": str(cookie.get("path") or "/").strip() or "/",
-            "secure": bool(cookie.get("secure", parsed.scheme == "https")),
-            "httpOnly": bool(cookie.get("httpOnly", False)),
-            "url": base_url,
-        }
-        if not normalized_cookie["name"]:
-            continue
-        if cookie.get("sameSite"):
-            normalized_cookie["sameSite"] = str(cookie["sameSite"])
-        if cookie.get("expires") is not None:
-            try:
-                normalized_cookie["expires"] = int(cookie["expires"])
-            except Exception:
-                pass
-        normalized.append(normalized_cookie)
-    return normalized
+    return _shared_normalize_cookie_entries(raw_value, target_url, include_url=True)
 
 def _cookies_for_target(target_url):
-    parsed = urlparse(target_url)
-    hostname = parsed.hostname or ""
-    config = _load_local_cookie_config()
-    cookie_map = config.get("cookies") if isinstance(config.get("cookies"), dict) else {}
-    for candidate in _host_candidates(hostname):
-        raw_value = cookie_map.get(candidate)
-        if raw_value:
-            return _normalize_cookie_entries(raw_value, target_url)
-    return []
+    _host, raw_value = _match_cookie_host(_load_local_cookie_config(), target_url)
+    return _normalize_cookie_entries(raw_value, target_url) if raw_value else []
 
 def _cookie_diagnostics_for_target(target_url):
-    parsed = urlparse(target_url)
-    hostname = parsed.hostname or ""
     path = _local_cookie_config_path()
     file_exists = os.path.exists(path)
     config = _load_local_cookie_config() if file_exists else {}
-    cookie_map = config.get("cookies") if isinstance(config.get("cookies"), dict) else {}
-
-    configured_host = None
-    raw_value = None
-    for candidate in _host_candidates(hostname):
-        candidate_value = cookie_map.get(candidate)
-        if candidate_value:
-            configured_host = candidate
-            raw_value = candidate_value
-            break
-
-    normalized = _normalize_cookie_entries(raw_value, target_url) if raw_value else []
-    return {
-        "cookieFileExists": bool(file_exists),
-        "cookieConfigPath": path,
-        "cookieHostConfigured": bool(configured_host),
-        "configuredHost": configured_host,
-        "nonEmptyCookieCount": len(normalized) if normalized else _count_non_empty_cookie_entries(raw_value),
-    }
+    return _build_cookie_diagnostics(config, path, target_url, file_exists=file_exists, include_url=True)
 
 def _cookies_base64_for_target(target_url):
     cookies = _cookies_for_target(target_url)
