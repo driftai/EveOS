@@ -88,16 +88,18 @@ function linkOrCopyFile(src, dest) {
 
 function seedReuseCache(mainRoot, workdir) {
     const srcObs = path.join(mainRoot, 'data', 'runtime', 'dex-observations');
+    const srcPub = path.join(mainRoot, 'data', 'runtime', 'dex-publish-cache');
     const dstObs = path.join(workdir, 'data', 'runtime', 'dex-observations');
-    if (!fs.existsSync(srcObs)) return;
+    // Keep clean-clone publication footprints isolated from main's mixed-LF/WIP local footprints
+    // so repeated publish:lane runs carry 100% of untouched guardrails without CRLF ping-pong.
+    const fpSource = fs.existsSync(path.join(srcPub, 'footprints.json')) ? srcPub : srcObs;
+    if (!fs.existsSync(srcObs) && !fs.existsSync(srcPub)) return;
     fs.mkdirSync(dstObs, { recursive: true });
-    // Copy mutable JSON indexes so atomic rewrites in workdir never collide with main mid-push;
-    // hardlink immutable content-addressed shard files (<digest>.json) for zero-copy speed.
-    for (const name of ['footprints.json', 'store.json']) {
-        const src = path.join(srcObs, name);
-        if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dstObs, name));
-    }
-    const srcShards = path.join(srcObs, 'footprints-cases');
+    const srcFp = path.join(fpSource, 'footprints.json');
+    if (fs.existsSync(srcFp)) fs.copyFileSync(srcFp, path.join(dstObs, 'footprints.json'));
+    const srcStore = path.join(srcObs, 'store.json');
+    if (fs.existsSync(srcStore)) fs.copyFileSync(srcStore, path.join(dstObs, 'store.json'));
+    const srcShards = path.join(fpSource, 'footprints-cases');
     if (fs.existsSync(srcShards)) {
         const dstShards = path.join(dstObs, 'footprints-cases');
         fs.mkdirSync(dstShards, { recursive: true });
@@ -111,18 +113,18 @@ function seedReuseCache(mainRoot, workdir) {
 
 function syncBackReuseCache(workdir, mainRoot) {
     const srcObs = path.join(workdir, 'data', 'runtime', 'dex-observations');
-    const dstObs = path.join(mainRoot, 'data', 'runtime', 'dex-observations');
+    const dstPub = path.join(mainRoot, 'data', 'runtime', 'dex-publish-cache');
     if (!fs.existsSync(srcObs)) return;
-    fs.mkdirSync(dstObs, { recursive: true });
+    fs.mkdirSync(dstPub, { recursive: true });
     const srcFp = path.join(srcObs, 'footprints.json');
     if (fs.existsSync(srcFp)) {
-        const tmp = path.join(dstObs, `footprints.${process.pid}.tmp`);
+        const tmp = path.join(dstPub, `footprints.${process.pid}.tmp`);
         fs.copyFileSync(srcFp, tmp);
-        fs.renameSync(tmp, path.join(dstObs, 'footprints.json'));
+        fs.renameSync(tmp, path.join(dstPub, 'footprints.json'));
     }
     const srcShards = path.join(srcObs, 'footprints-cases');
     if (fs.existsSync(srcShards)) {
-        const dstShards = path.join(dstObs, 'footprints-cases');
+        const dstShards = path.join(dstPub, 'footprints-cases');
         fs.mkdirSync(dstShards, { recursive: true });
         for (const entry of fs.readdirSync(srcShards)) {
             if (!entry.endsWith('.json')) continue;

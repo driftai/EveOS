@@ -199,4 +199,6 @@ test('eveos_publish publishes clean HEAD directly and isolates dirty WIP via zer
     assert.equal(fs.readFileSync(f.target, 'utf8'), '// live local dirty wip\n');
     assert.equal(fs.readFileSync(path.join(f.root, 'local-untracked-wip.js'), 'utf8'), '// untracked wip\n');
     assert.equal(fs.readFileSync(path.join(obsDir, 'store.json'), 'utf8'), '{"sentinel":true}\n');
+    assert.ok(fs.existsSync(path.join(f.root, 'data', 'runtime', 'dex-publish-cache')),
+        'isolated publish cache directory should be maintained separately from local footprints');
 });

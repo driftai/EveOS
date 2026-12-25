@@ -142,10 +142,17 @@ class DexGatePassesTests(unittest.TestCase):
         import eveos_publication_scope as pub
         expanded = pub.expand_guardrail_commands(['test:guardrails'])
         labels = [label for label, _ in expanded]
-        self.assertGreaterEqual(len(expanded), 20)
+        self.assertGreaterEqual(len(expanded), 30)
         self.assertNotIn('test:guardrails', labels)
         self.assertNotIn('test:guardrails:shared', labels)
         self.assertIn('smoke:timed-qualification-contract', labels)
+        self.assertIn('smoke:timed-qualification-contract#2', labels)
+        # Direct leaf unwrapping eliminates npm.cmd spawn overhead and splits && chains cleanly.
+        self.assertTrue(all(argv[0] in ('node', 'python') for _, argv in expanded))
+        self.assertIsNone(pub._direct_parts('node a.js | grep ok'))
+        self.assertIsNone(pub._direct_parts('FOO=1 node a.js'))
+        self.assertEqual(pub._direct_parts('python3 -B a.py && node b.js'),
+                         [('argv', ['python', '-B', 'a.py']), ('argv', ['node', 'b.js'])])
         with patch.dict(os.environ, {}, clear=False):
             for key in ('DEX_FULL', 'EVEOS_PUSH_FULL_GUARDRAILS', 'DEX_OBSERVE'):
                 os.environ.pop(key, None)

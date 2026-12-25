@@ -82,11 +82,11 @@ def probe_context(root, worktree):
 
 
 def runner(key, files=()):
-    """How to rerun one footprinted check alone: an npm script, one unittest case, one node test file."""
+    """How to rerun one footprinted check alone: npm script, direct node/python, unittest or node test."""
     if ' :: ' not in key:
         if key.startswith('npm.cmd run --silent '):
             key = 'npm ' + key[len('npm.cmd '):]
-        return key if key.startswith('npm run --silent ') else None
+        return key if key.startswith(('npm run --silent ', 'node ', 'python ')) else None
     command, case = key.split(' :: ', 1)
     if case.startswith('node:'):
         return 'node --test ' + case[len('node:'):]
@@ -108,7 +108,9 @@ def command_of(probe, env):
     if probe.startswith('node --test '):
         return ['node', '--test', probe[len('node --test '):]], env
     argv = probe.split()
-    if os.name == 'nt' and argv[0] == 'npm':
+    if argv[0] == 'python':
+        argv[0] = sys.executable
+    elif os.name == 'nt' and argv[0] == 'npm':
         argv[0] = 'npm.cmd'
     return argv, env
 

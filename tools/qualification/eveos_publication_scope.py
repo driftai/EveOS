@@ -22,8 +22,42 @@ def publication_scripts(gates, *, full=False):
     return ['test:guardrails:shared', *(name for name in feature_checks if name in selected)]
 
 
+SHELL_META = re.compile(r'[|;><$`*?()~%]|(?<!&)&(?!&)')
+DIRECT_RUNNERS = frozenset(('node', 'python', 'python3'))
+
+
+def _direct_parts(command):
+    """Split a simple && chain of direct node/python/npm-run commands; return None on shell syntax."""
+    if not isinstance(command, str) or not command.strip() or SHELL_META.search(command):
+        return None
+    parts = []
+    for chunk in command.split('&&'):
+        chunk = chunk.strip()
+        if not chunk:
+            return None
+        try:
+            tokens = shlex.split(chunk, posix=True)
+        except ValueError:
+            return None
+        if not tokens:
+            return None
+        head = tokens[0]
+        if head in ('npm', 'npm.cmd') and len(tokens) >= 3 and tokens[1] == 'run':
+            sub = next((t for t in tokens[2:] if not t.startswith('-')), None)
+            if not sub:
+                return None
+            parts.append(('npm-run', sub))
+            continue
+        if head not in DIRECT_RUNNERS:
+            return None
+        if head == 'python3':
+            tokens[0] = 'python'
+        parts.append(('argv', tokens))
+    return parts or None
+
+
 def expand_guardrail_commands(scripts):
-    """Expand aggregate guardrail npm chains into per-check commands so untouched checks carry."""
+    """Expand guardrail npm chains and safe leaf scripts into direct per-check commands."""
     npm = 'npm.cmd' if os.name == 'nt' else 'npm'
     try:
         table = json.loads((ROOT / 'package.json').read_text(encoding='utf-8')).get('scripts') or {}
@@ -32,17 +66,21 @@ def expand_guardrail_commands(scripts):
 
     expanded, seen = [], set()
     def visit(name):
-        if name in ('test:guardrails', 'test:guardrails:shared') and name in table and name not in seen:
-            seen.add(name)
-            for part in (p.strip() for p in table[name].split('&&') if p.strip()):
-                tokens = shlex.split(part, posix=True)
-                if len(tokens) >= 3 and tokens[0] == 'npm' and tokens[1] == 'run':
-                    sub = next((t for t in tokens[2:] if not t.startswith('-')), None)
-                    if sub:
-                        visit(sub)
-                        continue
-                expanded.append((tokens[0] + ':' + str(len(expanded)), tokens))
-            return
+        if name in table and name not in seen:
+            parts = _direct_parts(table[name])
+            if parts is not None:
+                seen.add(name)
+                is_aggregate = name in ('test:guardrails', 'test:guardrails:shared')
+                leaf_idx = 0
+                for kind, payload in parts:
+                    if kind == 'npm-run':
+                        visit(payload)
+                    else:
+                        label = (payload[0] + ':' + str(len(expanded))) if is_aggregate else (
+                            name if leaf_idx == 0 else f'{name}#{leaf_idx + 1}')
+                        leaf_idx += 1
+                        expanded.append((label, payload))
+                return
         expanded.append((name, [npm, 'run', '--silent', name]))
 
     for script in scripts:
