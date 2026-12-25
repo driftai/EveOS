@@ -287,24 +287,23 @@ def _run_probes(args, root, worktree):
         if mutant is None or not valid(row['path'], mutant):
             continue
         probe['mutant'] = probe_bytes(probe, mutant)
-        for key in row['checks']:
+        ready.setdefault(tuple(row['checks']), []).append(probe)
+    args = argparse.Namespace(**{**vars(args), 'worktree': worktree})
+    ctx = dict(args=args, env=env, pins=pins, out=out, origin=origin)
+    for raw_checks, probes in ready.items():
+        if time.time() - started > args.max_seconds:
+            break
+        for key in raw_checks:
             if key not in baseline:
                 baseline[key] = run_check(worktree, key, env, args.timeout) == 0
                 restore(worktree)
-        checks = tuple(k for k in row['checks'] if baseline[k])
-        if checks:
-            ready.setdefault(checks, []).append(probe)
-        if time.time() - started > args.max_seconds:
-            break
-    args = argparse.Namespace(**{**vars(args), 'worktree': worktree})
-    ctx = dict(args=args, env=env, pins=pins, out=out, origin=origin)
-    for checks, probes in ready.items():
-        while probes and time.time() - started <= args.max_seconds:
+        checks = [k for k in raw_checks if baseline[k]]
+        while checks and probes and time.time() - started <= args.max_seconds:
             batch, seen = [], set()
             for probe in list(probes):
                 if probe['row']['path'] not in seen and len(batch) < args.group:
                     batch.append(probe); seen.add(probe['row']['path']); probes.remove(probe)
-            probe_group(ctx, list(checks), batch)
+            probe_group(ctx, checks, batch)
     report(out) if out.exists() else print('DEX_USEFUL no eligible probes completed; no rate established')
 
 
