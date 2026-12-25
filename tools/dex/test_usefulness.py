@@ -308,6 +308,28 @@ class Usefulness(unittest.TestCase):
             self.assertEqual(len(created), 1)
             self.assertFalse(created[0].exists())
 
+    def test_candidates_rank_domain_matching_smokes_before_unrelated_whole_page_smokes(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / usefulness.STORE
+            store.mkdir(parents=True)
+            target = 'js/modules/features/constellation-map/constellation-map.physics.js'
+            many = {f'f{i}.js': {'blob': 'x'} for i in range(60)}
+            many[target] = {'blob': 'a'}
+            wider = dict(many, extra={'blob': 'x'})
+            (store / 'footprints.json').write_text(json.dumps({'checks': {
+                'npm run --silent smoke:watchfusion': dict(exit=0, seconds=10, files=many),
+                'npm run --silent smoke:constellation-map': dict(exit=0, seconds=15, files=wider),
+            }}))
+            snap = SimpleNamespace(by_path={target: SimpleNamespace(oid='a')})
+            unit = dict(ordinal=1, kind='ReturnStatement', line=5, start=0, end=12)
+            with patch('freshness.Snapshot', return_value=snap), \
+                    patch('execution_observations.hits_for', return_value={target: {1}}), \
+                    patch('freshness.measurements', return_value=[(target, {'units': [unit]})]):
+                rows = usefulness.candidates(root, None, 20, max_checks=1)
+            self.assertEqual(rows[0]['checks'], ['npm run --silent smoke:constellation-map'])
+
 
 if __name__ == '__main__':
     unittest.main()

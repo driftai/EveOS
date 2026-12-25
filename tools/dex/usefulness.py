@@ -7,7 +7,7 @@ passing checks whose footprints include that file. KILLED = some check failed; S
 still passed (observed but unverified, or an equivalent mutant: deleting it changed nothing). Rates are
 reported per area with Wilson 95% intervals. Evidence, not a verdict: a survivor is a lead to read.
 """
-import argparse, hashlib, json, math, os, platform, random, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, json, math, os, platform, random, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from repin import blob_id, revision_bytes
 
@@ -44,8 +44,6 @@ def wilson(k, n, z=1.96):
 
 def blob(path):
     return blob_id(Path(path).read_bytes())
-
-
 def probe_source(worktree, path, oid):
     # Use the same exact clean-filter witness as repin; never mutate a different blob.
     target = Path(worktree).resolve()/path
@@ -67,8 +65,6 @@ def probe_source(worktree, path, oid):
 def probe_bytes(probe, text):
     data = text.encode('utf-8')
     return data.replace(b'\n', b'\r\n') if probe['crlfCheckout'] else data
-
-
 def probe_context(root, worktree):
     from snapshot import git, commit_coordinates
     from check_reuse import context, source_witness
@@ -115,6 +111,10 @@ def command_of(probe, env):
     return argv, env
 
 
+STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm run silent node unittest app web'.split())
+def relevance(path, probe):
+    tok = lambda s: {t for t in re.split(r'[^a-z0-9]+', s.lower()) if len(t) >= 3 and t not in STOP}
+    return len(tok(path) & tok(probe))
 def candidates(root, parser, budget, timings=None, max_checks=6):
     """Observed statements of product files whose covering passing checks fit the time budget."""
     sys.path.insert(0, str(HERE))
@@ -130,16 +130,18 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
             continue
         name = key.removeprefix('npm run --silent ').removeprefix('npm.cmd run --silent ')
         seconds = entry.get('seconds') or (timings or {}).get(name) or (2 if ' :: ' in key else 60)
-        for path, row in entry['files'].items():  # Narrow checks first: a whole-page smoke rarely targets one statement.
+        nfiles = len(entry['files'])
+        for path, row in entry['files'].items():
             routes = covering.setdefault((path, row['blob']), {})
-            candidate = (len(entry['files']), seconds, probe)
+            rel = relevance(path, probe)
+            candidate = (0 if nfiles <= 50 else 1 if rel else 2, -rel, nfiles, seconds, probe)
             routes[probe] = min(routes.get(probe, candidate), candidate)
     rows = []
     paths = sorted(path for path in observed if not is_test(path))
     for path, data in measurements(snap, paths, parser):
         oid = snap.by_path[path].oid
-        runs, spent = [], 0  # Narrowest, then fastest, as many as fit the budget: kills are a lower bound.
-        for _, seconds, probe in sorted(covering.get((path, oid), {}).values())[:max_checks]:
+        runs, spent = [], 0
+        for _, _, _, seconds, probe in sorted(covering.get((path, oid), {}).values())[:max_checks]:
             if spent + seconds > budget:
                 break
             runs.append((seconds, probe))
@@ -159,8 +161,8 @@ def mutate(text, unit):
     if 'start' in unit:  # Parser offsets are UTF-16 code units.
         raw = text.encode('utf-16-le')
         body = raw[2 * unit['start']:2 * unit['end']].decode('utf-16-le')
-        if body.lstrip().startswith(('"', "'")):
-            return None  # A directive such as 'use strict'.
+        if body.lstrip().startswith(('"', "'", '(function', '(()', '(!function')):
+            return None  # A directive or outer module IIFE wrapper.
         return (raw[:2 * unit['start']] + ';'.encode('utf-16-le') + raw[2 * unit['end']:]).decode('utf-16-le')
     lines = text.encode('utf-8').splitlines(keepends=True)  # Python columns are UTF-8 byte offsets.
     first, last = unit['line'] - 1, unit['endLine'] - 1

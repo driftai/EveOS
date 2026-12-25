@@ -160,9 +160,19 @@ def main():
     assert_true("shortcut" in branch["breakdown"]["bookmarksByWorkspace"], "shortcut workspace missing")
     assert_true("other" not in branch["breakdown"]["bookmarksByWorkspace"], "unrelated workspace leaked")
     assert_true(branch["breakdown"]["folders"]["totalFolders"] == 4, "folder overview should be scoped")
-    assert_true(branch["breakdown"]["nexusSignals"]["health"]["withNotes"] == 1, "Nexus note signal missing")
-    assert_true(branch["breakdown"]["nexusSignals"]["health"]["withProgress"] == 1, "Nexus progress signal missing")
-    assert_true(branch["breakdown"]["nexusSignals"]["health"]["withRelatedUrls"] == 1, "Nexus related-url signal missing")
+    by_card = branch["breakdown"]["folders"]["byCard"]
+    assert_true(by_card["main::Alpha"]["folderCount"] == 2, "main::Alpha folder count missing")
+    assert_true(by_card["child::Beta"]["folderCount"] == 1, "child::Beta folder count missing")
+    assert_true(by_card["shortcut::Shortcut Local"]["folderCount"] == 1, "shortcut folder count missing")
+    assert_true("other::Gamma" not in by_card, "unrelated card leaked into folder overview")
+    health = branch["breakdown"]["nexusSignals"]["health"]
+    assert_true(health["done"] == 1, "Nexus done count mismatch")
+    assert_true(health["pending"] == 3, "Nexus pending count mismatch")
+    assert_true(health["withCovers"] == 1 and health["missingCovers"] == 3, "Nexus cover counts mismatch")
+    assert_true(health["withAdditionalCovers"] == 1 and health["missingIcons"] == 4, "Nexus extra cover/icon counts mismatch")
+    assert_true(health["withNotes"] == 1, "Nexus note signal missing")
+    assert_true(health["withProgress"] == 1, "Nexus progress signal missing")
+    assert_true(health["withRelatedUrls"] == 1, "Nexus related-url signal missing")
     assert_true(branch["breakdown"]["nexusSignals"]["topTags"]["Video"] == 1, "Nexus tag signal missing")
 
     assert_true("bookmarks" not in branch["samples"], "samples.bookmarks should be dropped (bookmarks ship in cardTrees)")
