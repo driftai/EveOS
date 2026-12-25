@@ -60,14 +60,15 @@ def unpack_measurement(cached):
 
 
 def cached_measurements(snap, eligible, parser, full_paths, sensor_cls, batch_blobs_fn, limit, py_sites_fn):
-    """Yield exact statement measurements, reusing content-addressed OID cache entries."""
+    """Yield exact statement measurements, reusing OID cache entries when full_paths is specified."""
     sensor = sensor_cls(parser) if parser and eligible else None
-    key = measurement_cache_key(sensor) if eligible else None
+    use_cache = full_paths is not None
+    key = measurement_cache_key(sensor) if (use_cache and eligible) else None
     cache = load_measurement_cache(snap.repo, key) if key else {}
-    pending, dirty, need_full = [], False, set(full_paths)
+    pending, dirty, need_full = [], False, set(full_paths or ())
     for entry in eligible:
         ck = f"{entry.oid}:{Path(entry.path).suffix.lower()}:{snap.classes[entry.path][1]}"
-        if entry.path not in need_full and ck in cache:
+        if use_cache and entry.path not in need_full and ck in cache:
             yield entry.path, unpack_measurement(cache[ck])
         else:
             pending.append((entry, ck))
@@ -88,7 +89,7 @@ def cached_measurements(snap, eligible, parser, full_paths, sensor_cls, batch_bl
                     batch[entry.path] = dict(sites=0, units=[], state='nontext')
         for entry, ck in chunk:
             data = batch[entry.path]
-            if 'units' in data and entry.path not in need_full:
+            if use_cache and 'units' in data and entry.path not in need_full:
                 packed = pack_measurement(data)
                 cache[ck], dirty = packed, True
                 data['measurementSha256'] = packed['sha']

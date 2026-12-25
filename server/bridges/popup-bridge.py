@@ -30,15 +30,10 @@ DEFAULT_PORT = 3040
 LOG_DIR = os.path.join(PROJECT_ROOT, "bin")
 LOG_PATH = os.path.join(LOG_DIR, "popup_activity.log")
 
-os.makedirs(LOG_DIR, exist_ok=True)
-
 logging.basicConfig(
     level=logging.INFO,
     format="[PopupBridge] %(message)s",
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler(LOG_PATH, encoding="utf-8"),
-    ],
+    handlers=[logging.StreamHandler()],
 )
 logger = logging.getLogger("PopupBridge")
 
@@ -47,16 +42,8 @@ class ReusableThreadingTCPServer(bridge_http.ReusableThreadingTCPServer):
     logger = logger
 
 
-class BridgeHandler(http.server.BaseHTTPRequestHandler):
-    def end_headers(self):
-        _o = (self.headers.get("Origin") or "").strip(); _lo = _o.lower()
-        if (not _o) or _lo == "null" or _lo.startswith("file://") or any(_lo == _h or _lo.startswith(_h + ":") for _h in ("http://localhost", "http://127.0.0.1", "https://localhost", "https://127.0.0.1")):
-            self.send_header("Access-Control-Allow-Origin", _o or "*")
-        self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Requested-With")
-        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-        super().end_headers()
+class BridgeHandler(bridge_http.BridgeHandlerBase):
+    logger = logger
 
     def do_OPTIONS(self):
         self.send_response(HTTPStatus.NO_CONTENT)
@@ -132,53 +119,37 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'{"error":"Unknown POST endpoint"}')
 
-    def log_message(self, fmt, *args):
-        logger.info(fmt % args)
-
     @staticmethod
     def _extract_target_url(query):
         target = query.get("url")
-        if not target:
-            return ""
-        return str(target[0] or "").strip()
+        return str(target[0] or "").strip() if target else ""
 
     @staticmethod
     def _is_allowed_wikimedia_target(target_url):
         return bool(target_url) and proxy._is_wikimedia_request(target_url)
 
     def _send_target_error(self, target_url):
-        self.send_response(HTTPStatus.FORBIDDEN)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        body = json.dumps({
+        self.send_json({
             "error": "Popup bridge only proxies wikipedia.org and wikimedia.org targets on /api/proxy",
             "url": target_url,
-        }).encode("utf-8")
-        self.wfile.write(body)
+        }, HTTPStatus.FORBIDDEN)
 
 
 def run_server(port):
-    os.environ.setdefault("EVEOS_PROJECT_ROOT", PROJECT_ROOT)
-    try:
-        with ReusableThreadingTCPServer(("127.0.0.1", port), BridgeHandler) as httpd:
-            print("[OK] EveOS Popup Standalone Bridge")
-            print("  ------------------------------")
-            print(f"  View:    http://127.0.0.1:{port}/api/popup-view?url=...")
-            print(f"  Proxy:   http://127.0.0.1:{port}/api/popup-resource?url=...")
-            print(f"  WMF:     http://127.0.0.1:{port}/api/proxy?url=...")
-            print(f"  Search:  http://127.0.0.1:{port}/api/wikipedia/search?q=...")
-            print(f"  Status:  http://127.0.0.1:{port}/api/status")
-            print("  Scope:   Popup rendering plus Wikimedia transport from file://")
-            print("  ------------------------------")
-            print("  Press Ctrl+C to stop the bridge")
-            httpd.serve_forever()
-    except KeyboardInterrupt:
-        print("\n[OK] Popup bridge stopped")
-        return 0
-    except Exception as exc:
-        print(f"[ERROR] Popup bridge failed: {exc}")
-        return 1
-    return 0
+    os.makedirs(LOG_DIR, exist_ok=True)
+    if not any(isinstance(h, logging.FileHandler) for h in logger.handlers):
+        logger.addHandler(logging.FileHandler(LOG_PATH, encoding="utf-8"))
+    return bridge_http.serve_bridge(
+        ReusableThreadingTCPServer, BridgeHandler, port, PROJECT_ROOT,
+        "EveOS Popup Standalone Bridge",
+        (f"View:    http://127.0.0.1:{port}/api/popup-view?url=...",
+         f"Proxy:   http://127.0.0.1:{port}/api/popup-resource?url=...",
+         f"WMF:     http://127.0.0.1:{port}/api/proxy?url=...",
+         f"Search:  http://127.0.0.1:{port}/api/wikipedia/search?q=...",
+         f"Status:  http://127.0.0.1:{port}/api/status",
+         "Scope:   Popup rendering plus Wikimedia transport from file://"),
+        "Popup bridge",
+    )
 
 
 if __name__ == "__main__":

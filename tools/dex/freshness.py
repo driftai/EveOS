@@ -159,7 +159,7 @@ def observations(snap, paths, parser):
     return results, rejected
 
 
-def measurements(snap, paths, parser, *, full_paths=()):
+def measurements(snap, paths, parser, *, full_paths=None):
     """Bound each parser request batch. The full tree never becomes one AST inventory."""
     eligible = []
     for path in paths:

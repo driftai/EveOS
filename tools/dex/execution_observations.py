@@ -369,40 +369,43 @@ def cli(args):
     code, py, js = run(root, args.argv, carried)
     seconds = round(time.monotonic() - began, 1)
     import_incomplete = not getattr(run, 'import_capture_complete', True)
-    if import_incomplete or witness is None or check_reuse.source_witness(root) != witness:
+    source_ok = witness is not None and check_reuse.source_witness(root) == witness
+    if not source_ok or import_incomplete:
         try:
             check_reuse.mark_unstable(root, args.argv, code)
         except Exception as error:
             print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(error)}', file=sys.stderr)
-        reason = 'Python import attribution incomplete' if import_incomplete else 'source changed or witness unavailable'
+        reason = 'source changed or witness unavailable' if not source_ok else 'Python import attribution incomplete'
         print(f'DEX_OBSERVE exit={code} not recorded: {reason}')
-        sys.exit(code)
-    try:
-        weights = footprint_weights(py, js, run.reads)
-        for path in check_reuse.case_paths(root, args.argv, carried, witness=ignored_before):  # A carried case still depends on these.
-            weights.setdefault(path, 1)
-        for row in run.cases.values():
-            for key in ('files', 'reads', 'imports'):
-                for path in row.get(key, ()):
-                    weights.setdefault(path, 1)
-        if not check_reuse.record_observed(root, args.argv, code, weights, ignored_before, seconds=seconds):
-            print(f'DEX_OBSERVE exit={code} candidate footprint only or superseded: input witness or cache generation changed or unavailable')
+        if not source_ok:
             sys.exit(code)
-        if run.cases:
-            # Directory scans, Git listings and network activity may occur outside a case hook.
-            shared = run.cases.setdefault('', dict(files=[], reads=[], imports=[]))
-            shared['reads'] += [p for p in run.reads if p == 'git:' or p.startswith(('dir:', 'net:'))]
-            stored = check_reuse.record_cases(root, args.argv, dict(run.cases), source_stable=True, witness=ignored_before)
-            if not stored and run.case_counts['ran']:
-                print('DEX_CASES evidence not retained: suite generation changed')
-            print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
-    except Exception as error:
-        print(f'DEX_OBSERVE footprint not recorded: {check_reuse.invalidation_diagnostic(error)}', file=sys.stderr)
+    else:
         try:
-            check_reuse.mark_unstable(root, args.argv, code)
-        except Exception as invalidation_error:
-            print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(invalidation_error)}', file=sys.stderr)
-        sys.exit(code)
+            weights = footprint_weights(py, js, run.reads)
+            for path in check_reuse.case_paths(root, args.argv, carried, witness=ignored_before):  # A carried case still depends on these.
+                weights.setdefault(path, 1)
+            for row in run.cases.values():
+                for key in ('files', 'reads', 'imports'):
+                    for path in row.get(key, ()):
+                        weights.setdefault(path, 1)
+            if not check_reuse.record_observed(root, args.argv, code, weights, ignored_before, seconds=seconds):
+                print(f'DEX_OBSERVE exit={code} candidate footprint only or superseded: input witness or cache generation changed or unavailable')
+                sys.exit(code)
+            if run.cases:
+                # Directory scans, Git listings and network activity may occur outside a case hook.
+                shared = run.cases.setdefault('', dict(files=[], reads=[], imports=[]))
+                shared['reads'] += [p for p in run.reads if p == 'git:' or p.startswith(('dir:', 'net:'))]
+                stored = check_reuse.record_cases(root, args.argv, dict(run.cases), source_stable=True, witness=ignored_before)
+                if not stored and run.case_counts['ran']:
+                    print('DEX_CASES evidence not retained: suite generation changed')
+                print(f"DEX_CASES carried {run.case_counts['carried']} | ran {run.case_counts['ran']}")
+        except Exception as error:
+            print(f'DEX_OBSERVE footprint not recorded: {check_reuse.invalidation_diagnostic(error)}', file=sys.stderr)
+            try:
+                check_reuse.mark_unstable(root, args.argv, code)
+            except Exception as invalidation_error:
+                print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(invalidation_error)}', file=sys.stderr)
+            sys.exit(code)
     try:  # Recording is advisory: it never changes the check's outcome.
         configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
             ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
