@@ -326,9 +326,11 @@ class Usefulness(unittest.TestCase):
             unit = dict(ordinal=1, kind='ReturnStatement', line=5, start=0, end=12)
             with patch('freshness.Snapshot', return_value=snap), \
                     patch('execution_observations.hits_for', return_value={target: {1}}), \
-                    patch('freshness.measurements', return_value=[(target, {'units': [unit]})]):
+                    patch('freshness.measurements', return_value=[(target, {'units': [unit]})]) as meas:
                 rows = usefulness.candidates(root, None, 20, max_checks=1)
             self.assertEqual(rows[0]['checks'], ['npm run --silent smoke:constellation-map'])
+            self.assertEqual(rows[0]['criticality'], 'STANDARD')
+            self.assertEqual(meas.call_args.kwargs.get('full_paths'), [target])
 
 
 if __name__ == '__main__':

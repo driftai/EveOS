@@ -23,7 +23,6 @@ def is_test(path):
     name = path.rsplit('/', 1)[-1]
     return path.startswith(NOT_PRODUCT) or name.startswith('test_') or '.test.' in name or name.endswith('_test.py')
 
-
 def area(path):
     parts = path.split('/')
     if parts[0] == 'js':
@@ -32,7 +31,6 @@ def area(path):
         return 'server'
     return '/'.join(parts[:2]) if parts[0] == 'tools' else parts[0]
 
-
 def wilson(k, n, z=1.96):
     if not n:
         return None
@@ -40,7 +38,6 @@ def wilson(k, n, z=1.96):
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
     centre = (p + z * z / (2 * n)) / (1 + z * z / n)
     return round(max(0, centre - half), 3), round(min(1, centre + half), 3)
-
 
 def blob(path):
     return blob_id(Path(path).read_bytes())
@@ -110,7 +107,6 @@ def command_of(probe, env):
         argv[0] = 'npm.cmd'
     return argv, env
 
-
 STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm run silent node unittest app web'.split())
 def relevance(path, probe):
     tok = lambda s: {t for t in re.split(r'[^a-z0-9]+', s.lower()) if len(t) >= 3 and t not in STOP}
@@ -118,9 +114,13 @@ def relevance(path, probe):
 def candidates(root, parser, budget, timings=None, max_checks=6):
     """Observed statements of product files whose covering passing checks fit the time budget."""
     sys.path.insert(0, str(HERE))
+    from check_reuse_store import load as load_footprints
+    from cell_clauses import criticality
     from freshness import Snapshot, measurements
     from execution_observations import hits_for
-    checks = json.loads((Path(root) / STORE / 'footprints.json').read_text())['checks']
+    checks = load_footprints(root)['checks']
+    if not checks and (Path(root) / STORE / 'footprints.json').is_file():
+        checks = json.loads((Path(root) / STORE / 'footprints.json').read_text()).get('checks', {})
     snap = Snapshot(root, 'HEAD')
     observed = hits_for(root, snap)
     covering = {}
@@ -138,7 +138,11 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
             routes[probe] = min(routes.get(probe, candidate), candidate)
     rows = []
     paths = sorted(path for path in observed if not is_test(path))
-    for path, data in measurements(snap, paths, parser):
+    try:
+        measured = list(measurements(snap, paths, parser, full_paths=paths))
+    except TypeError:
+        measured = list(measurements(snap, paths, parser))
+    for path, data in measured:
         oid = snap.by_path[path].oid
         runs, spent = [], 0
         for _, _, _, seconds, probe in sorted(covering.get((path, oid), {}).values())[:max_checks]:
@@ -148,11 +152,11 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
             spent += seconds
         if not runs:
             continue
-        hits = observed[path]
+        hits, crit = observed[path], criticality(path)
         for unit in data.get('units', []):
             size = unit.get('end', 0) - unit.get('start', 0) if 'start' in unit else unit['endLine'] - unit['line']
             if unit['ordinal'] in hits and unit['kind'] in KINDS and size < (1500 if 'start' in unit else 25):
-                rows.append(dict(path=path, oid=oid, area=area(path), unit=unit, checks=[k for _, k in runs]))
+                rows.append(dict(path=path, oid=oid, area=area(path), criticality=crit, unit=unit, checks=[k for _, k in runs]))
     return rows
 
 
@@ -173,7 +177,6 @@ def mutate(text, unit):
         return None
     return (b''.join(lines[:first]) + head + b'pass' + tail + b''.join(lines[last + 1:])).decode('utf-8')
 
-
 def neutral(text, unit):
     """The same behavior with different bytes at that statement: a check failing on this pins text."""
     if 'start' in unit:
@@ -187,7 +190,6 @@ def neutral(text, unit):
     lines[unit['endLine'] - 1] = body + '  # dex' + line[len(body):]
     return ''.join(lines)
 
-
 def valid(path, text):
     if path.endswith('.py'):
         try:
@@ -200,7 +202,6 @@ def valid(path, text):
                            input=text, text=True, capture_output=True)
     return check.returncode == 0
 
-
 def run_check(worktree, key, env, timeout):
     argv, env = command_of(key, env)
     try:
@@ -208,7 +209,6 @@ def run_check(worktree, key, env, timeout):
         return done.returncode
     except subprocess.TimeoutExpired:
         return 'timeout'
-
 
 def restore(worktree):
     """Checks may regenerate tracked files; put every tracked file back before the next probe."""
@@ -266,8 +266,12 @@ def _run_probes(args, root, worktree):
         for line in Path(args.timings).read_text().splitlines():
             name, _, seconds = line.split('\t')[:3]
             timings[name] = float(seconds)
+    from cell_clauses import CRITICALITY_ORDER
     pool = candidates(root, parser, args.budget, timings, args.max_checks)
+    if crit_filter := getattr(args, 'criticality', None):
+        pool = [r for r in pool if r.get('criticality') == crit_filter]
     random.Random(args.seed).shuffle(pool)
+    pool.sort(key=lambda r: CRITICALITY_ORDER.get(r.get('criticality', 'STANDARD'), 2))
     by_area = {}
     for row in pool:
         by_area.setdefault(row['area'], []).append(row)
@@ -430,6 +434,7 @@ def arguments(sub):
     p.add_argument('--timings', default='')
     p.add_argument('--max-checks', type=int, default=6)
     p.add_argument('--group', type=int, default=4, help='statements removed together per run (1 = one at a time)')
+    p.add_argument('--criticality', choices=('CRITICAL', 'HIGH', 'STANDARD', 'LOW'), help='focus probes on one criticality tier')
 
 
 COMMAND = 'useful'

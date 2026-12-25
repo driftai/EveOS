@@ -20,7 +20,7 @@ from pathlib import Path
 OUT = Path('data/runtime/dex-cells')
 PROBES = Path('data/runtime/dex-useful')
 EVIDENCE = ('data/runtime/dex-observations/store.json', 'data/runtime/dex-observations/footprints.json')
-COLUMNS = ('cell', 'state', 'fresh_pct', 'band', 'evidence', 'basis', 'sites', 'ran_pct', 'guarded_pct',
+COLUMNS = ('cell', 'criticality', 'state', 'fresh_pct', 'band', 'evidence', 'basis', 'sites', 'ran_pct', 'guarded_pct',
            'lines', 'dup_lines', 'unused_defs', 'outdated', 'spread', 'probabilistic_pct', 'dup_peers', 'doc_stale')
 ASSETS = ('.css', '.json', '.html', '.bat', '.cmd', '.ps1', '.sh', '.vbs', '.txt', '.md')
 ATTENTION_BANDS = frozenset(('NEEDS_ACTION', 'RISK', 'PRACTICALLY_DEAD'))
@@ -50,7 +50,7 @@ def catch_rates(repo):
 
 def fingerprint(repo, commit):
     digest = hashlib.sha256(commit.encode())
-    for module in ('cell_report.py', 'doc_vitality.py'):  # A changed report rebuilds even on the same commit.
+    for module in ('cell_report.py', 'doc_vitality.py', 'cell_clauses.py'):  # A changed report rebuilds even on the same commit.
         digest.update((Path(__file__).parent / module).read_bytes())
     for name in EVIDENCE:
         path = repo / name
@@ -147,11 +147,12 @@ def area_rollup(rows):
 
 
 def worst_cells(rows, limit, area_name=None):
-    """Lowest-health and investigation-needed cells so aggregates never conceal risk."""
+    """Lowest-health and investigation-needed cells, breaking ties by operational criticality."""
+    from cell_clauses import CRITICALITY_ORDER, criticality
     from usefulness import area
     pool = [r for r in rows if (not area_name or area(r['cell']) == area_name) and _num(r.get('fresh_pct')) is not None]
-    pool.sort(key=lambda r: (_num(r['fresh_pct']), _num(r.get('probabilistic_pct')) or 100.0,
-                             -(int(r.get('dup_lines') or 0)), r['cell']))
+    pool.sort(key=lambda r: (_num(r['fresh_pct']), CRITICALITY_ORDER.get(r.get('criticality') or criticality(r['cell']), 2),
+                             _num(r.get('probabilistic_pct')) or 100.0, -(int(r.get('dup_lines') or 0)), r['cell']))
     return pool[:limit]
 
 
@@ -226,9 +227,10 @@ def cell_profile(repo, commit, rows, target):
     desc = view.describe(view.paths[norm], 5) if norm in view.paths else {}
     counts = desc.get('counts', {})
     as_int = lambda k: int(match[k]) if match.get(k) not in ('', None) else 0
+    from cell_clauses import criticality
     return dict(
         cell=norm, dexId=ident['id'] if ident else None, born=ident['born'][:12] if ident else None,
-        area=area(norm), state=match['state'], band=match['band'],
+        area=area(norm), criticality=match.get('criticality') or criticality(norm), state=match['state'], band=match['band'],
         lines=as_int('lines') if match.get('lines') not in ('', None) else None, lineCap=LINE_CAP,
         freshPct=_num(match.get('fresh_pct')), evidence=match.get('evidence', ''), basis=match.get('basis', ''),
         sites=as_int('sites'), ranPct=_num(match.get('ran_pct')), guardedPct=_num(match.get('guarded_pct')),
@@ -269,7 +271,9 @@ def build(repo, ref, parser_path):
         if not e and r['path'] in reads:  # Read by a passing check that is not a repository walk.
             e = r['estimate'] = observed_estimate()
         ran = r['observed'] / r['sites'] if r.get('sites') else None
-        row = dict(cell=r['path'], state=r['state'], fresh_pct=e.get('percent', ''),
+        from cell_clauses import criticality
+        row = dict(cell=r['path'], criticality=criticality(r['path'], r.get('category', '')),
+                   state=r['state'], fresh_pct=e.get('percent', ''),
                    band=e.get('band', 'UNSCORED'), evidence=e.get('evidenceLevel', ''),
                    basis=e.get('priorBasis', ''), sites=r.get('sites', 0),
                    ran_pct='' if ran is None else round(100 * ran, 1),
@@ -305,11 +309,13 @@ def build(repo, ref, parser_path):
                      staleDocRefs=doc_evidence['staleReferences'])
     parts = dict(life=life, meanLife=mean_life, probabilistic=prob, meanProbabilistic=mean_prob,
                  testVitality=guarded)
+    from cell_clauses import criticality_summary
     summary = dict(schema='eveos.dex.cells.v2', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
                    scored=len(scored), fresh=life, meanFresh=mean_life, ran=by_sites('ran_pct'), guarded=guarded,
                    evidenceCoverage=evidence_cov, probes=probe_sample['measured'], probeEvidence=probe_sample,
                    overlapEvidence=overlap, bands=dict(sorted(bands.items())), needsAttention=attention,
-                   areas=area_rollup(rows), dupCells=dup_cells, outdatedCells=outdated_cells, spreadCells=spread_cells,
+                   byCriticality=criticality_summary(rows), areas=area_rollup(rows), dupCells=dup_cells,
+                   outdatedCells=outdated_cells, spreadCells=spread_cells,
                    docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
                    staleDocRefs=doc_evidence['staleReferences'], docEvidence=doc_evidence,
                    parts=parts, dexterity=None if guarded is None else round((life + prob + guarded) / 3, 1),
@@ -357,7 +363,7 @@ def cli(args):
         if args.json:
             print(json.dumps(profile, sort_keys=True))
             return
-        print(f"DEX_CELL {profile['cell']} | id={profile['dexId']} | area={profile['area']} | band={profile['band']}")
+        print(f"DEX_CELL {profile['cell']} | id={profile['dexId']} | area={profile['area']} | criticality={profile['criticality']} | band={profile['band']}")
         print(f"  size={profile['lines']}/{LINE_CAP} lines | fresh={profile['freshPct']}% ({profile['evidence']}/{profile['basis']}) "
               f"| sites={profile['sites']} ran={profile['ranPct']}% guarded={profile['guardedPct']}%")
         print(f"  probabilistic={profile['probabilisticPct']}% | dupLines={profile['dupLines']} unusedDefs={profile['unusedDefs']} "

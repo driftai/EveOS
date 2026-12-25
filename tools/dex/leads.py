@@ -14,7 +14,7 @@ from find import repo_root
 COMMAND = 'leads'
 DETAIL_LIMIT = 3
 TEST = 'test-candidate'
-KINDS = ('duplicate-overlap', 'test-lane-gap', 'python-symbol')
+KINDS = ('duplicate-overlap', 'test-lane-gap', 'python-symbol', 'fragmentation', 'supersession')
 
 
 def arguments(sub):
@@ -44,7 +44,7 @@ def lead_evidence(repo, ref, kind, *, prefix=None):
     if prefix and not any(p == prefix or p.startswith(prefix + '/') for p in snap.by_path):
         raise ValueError('Expected a tracked file or directory at the requested snapshot')
     findings = defaultdict(dict)
-    if kind in (None, 'duplicate-overlap'):
+    if kind in (None, 'duplicate-overlap', 'supersession'):
         findings.update(overlap_evidence(snap))
     if kind in (None, 'test-lane-gap', 'python-symbol'):
         occurrences = token_index(snap)
@@ -179,11 +179,21 @@ def candidates(snap, evidence):
 
 def rank(row, view):
     # Direct graph references prioritize potentially wider impact, not severity or runtime use.
+    from cell_clauses import CRITICALITY_ORDER, criticality
     paths = row['paths']
     impact = len({edge['source'] for path in paths for edge in view.incoming[view.paths[path]]
                   if view.rows[edge['source']]['category'] == 'source-candidate'
                   and view.rows[edge['source']]['path'] not in paths})
     row['sourceConsumerCandidates'] = impact
+    def _cat(p):
+        idx = view.paths.get(p)
+        if idx is None:
+            return ''
+        if isinstance(view.rows, dict):
+            return view.rows.get(idx, {}).get('category', '')
+        return view.rows[idx].get('category', '') if isinstance(idx, int) and idx < len(view.rows) else ''
+    row.setdefault('criticality', min((criticality(p, _cat(p)) for p in paths),
+                                      key=CRITICALITY_ORDER.__getitem__, default='STANDARD'))
     # The view already orders directly registered tests ahead of written references.
     # Read only the first test per subject; route availability is not behavioral coverage.
     tests = [test for path in paths for test in view.describe(view.paths[path], 1)['candidateTests']]
@@ -193,9 +203,10 @@ def rank(row, view):
     row['priorityTestRoute'] = route
     evidence_order = {'REASSESS': 0, 'HISTORY_UNKNOWN': 1, 'CANDIDATE': 2, 'UNRESOLVED': 3,
                       'PREVIOUSLY_REVIEWED': 4}
-    # Equal estimated reach: prefer a concrete runnable verification route to raw overlap size.
+    # Equal estimated reach: prefer a concrete runnable verification route, then higher operational criticality.
     route_order = {'REGISTERED_TEST_CANDIDATE': 0, 'REGISTERED_REFERENCE_ONLY': 1, 'NO_REGISTERED_TEST_LEAD': 2}
-    return (evidence_order[row['status']], -impact, route_order[route], -row.get('sharedWindows', 0), paths)
+    return (evidence_order[row['status']], -impact, route_order[route],
+            CRITICALITY_ORDER.get(row['criticality'], 2), -row.get('sharedWindows', 0), paths)
 
 
 def python_overlap_hints(snap, paths):
@@ -290,9 +301,15 @@ def overlap_summary(rows, evidence, prefix, *, limit=5):
 
 
 def shortlist(snap, evidence, view, *, prefix=None, kind=None, limit=5):
+    from cell_clauses import fragmentation_leads, supersession_leads
     if (snap.commit, snap.tree) != (view.commit, view.tree):
         raise ValueError('Lead sources must describe the same commit and tree')
-    rows = [row for row in candidates(snap, evidence) if (not kind or kind == row['kind'])
+    pool = list(candidates(snap, evidence))
+    if kind in (None, 'fragmentation'):
+        pool.extend(fragmentation_leads(snap, view))
+    if kind in (None, 'supersession'):
+        pool.extend(supersession_leads(snap, evidence, view))
+    rows = [row for row in pool if (not kind or kind == row['kind'])
             and (not prefix or any(p == prefix or p.startswith(prefix + '/') for p in row['paths']))]
     rows.sort(key=lambda row: rank(row, view))
     reviewed = [row for row in rows if row['status'] == 'PREVIOUSLY_REVIEWED']

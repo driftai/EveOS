@@ -143,6 +143,38 @@ class CellReport(unittest.TestCase):
             self.assertEqual((delta['dexterity'], delta['life'], delta['ran'], delta['testVitality']),
                              (5.0, 5.0, 10.0, 5.0))
 
+    def test_cellular_criticality_fragmentation_and_supersession_clauses(self):
+        import cell_clauses
+        self.assertEqual(cell_clauses.criticality('tools/hooks/pre-push'), 'CRITICAL')
+        self.assertEqual(cell_clauses.criticality('server_modules/eve_state_store_recovery.py'), 'CRITICAL')
+        self.assertEqual(cell_clauses.criticality('server_modules/watchfusion_control.py'), 'HIGH')
+        self.assertEqual(cell_clauses.criticality('docs/README.md'), 'LOW')
+        self.assertEqual(cell_clauses.criticality('js/modules/features/audioflix/audioflix.fx.particles.js'), 'LOW')
+        rows = [
+            dict(cell='js/modules/features/ui/theme.css', criticality='LOW', fresh_pct=75.0, band='MAINTAINABLE',
+                 sites=0, lines=10, ran_pct='', guarded_pct='', probabilistic_pct=100.0, dup_lines='', outdated='', spread=''),
+            dict(cell='server_modules/eve_state_store_recovery.py', criticality='CRITICAL', fresh_pct=75.0, band='MAINTAINABLE',
+                 sites=10, lines=20, ran_pct=0.0, guarded_pct=0.0, probabilistic_pct=100.0, dup_lines='', outdated='', spread=''),
+        ]
+        self.assertEqual(cell_report.worst_cells(rows, 2)[0]['cell'], 'server_modules/eve_state_store_recovery.py')
+        tiers = cell_clauses.criticality_summary(rows)
+        self.assertEqual((tiers['CRITICAL']['cells'], tiers['LOW']['cells']), (1, 1))
+        # Fragmentation: 3 unlinked sync files in one area flag; linked wrapper chain does not.
+        paths = ['js/modules/features/demo/a_sync.js', 'js/modules/features/demo/b_sync.js',
+                 'js/modules/features/demo/c_sync.js', 'js/modules/features/demo/old_v1.js',
+                 'js/modules/features/demo/old_v2.js', 'js/modules/features/demo/legacy_bridge.js']
+        snap = SimpleNamespace(by_path=dict.fromkeys(paths), classes={p: (None, 'source-candidate') for p in paths})
+        view = SimpleNamespace(paths={p: i for i, p in enumerate(paths)},
+                               rows=[dict(path=p, category='source-candidate') for p in paths],
+                               incoming={i: [] for i in range(len(paths))})
+        frag = cell_clauses.fragmentation_leads(snap, view)
+        self.assertEqual(len(frag), 1)
+        self.assertEqual(frag[0]['authorityRole'], 'sync')
+        sup = cell_clauses.supersession_leads(snap, {}, view)
+        hints = {r['lifecycleHint'] for r in sup}
+        self.assertIn('SUPERSEDED_VERSION_CANDIDATE', hints)
+        self.assertIn('TRANSITIONAL_CANDIDATE', hints)
+
 
 if __name__ == '__main__':
     unittest.main()
