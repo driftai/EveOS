@@ -175,6 +175,40 @@ class CellReport(unittest.TestCase):
         self.assertIn('SUPERSEDED_VERSION_CANDIDATE', hints)
         self.assertIn('TRANSITIONAL_CANDIDATE', hints)
 
+    def test_functional_participation_interconnectivity_and_calibration_readiness(self):
+        import cell_clauses
+        paths = ['server_modules/shared_ports.py', 'tools/WatchFusion/launcher.py', 'js/modules/core/sync.js']
+        view = SimpleNamespace(
+            paths={p: i for i, p in enumerate(paths)},
+            rows=[dict(path=p, category='source-candidate') for p in paths],
+            incoming={0: [dict(source=1, target=0)], 1: [], 2: []},
+            outgoing={0: [], 1: [dict(source=1, target=0)], 2: []},
+            memberships={0: {'entry:EveOS.html'}},
+            contexts={'entry:EveOS.html': dict(kind='entry-candidate', label='EveOS.html')},
+        )
+        part = cell_clauses.functional_participation(view, 'server_modules/shared_ports.py')
+        self.assertEqual(part['physicalArea'], 'server')
+        self.assertEqual(part['participatesIn'], ['server', 'tools/WatchFusion'])
+        self.assertEqual(part['crossSystemConsumers'], ['tools/WatchFusion'])
+        self.assertTrue(part['multiSystem'])
+        self.assertEqual(part['entryContexts'], ['EveOS.html'])
+
+        snap = SimpleNamespace(
+            by_path=dict.fromkeys(paths),
+            classes={p: (None, 'source-candidate') for p in paths},
+            referrers={'server_modules/shared_ports.py': {'tools/WatchFusion/launcher.py'}},
+            text={'tools/WatchFusion/launcher.py': 'from server_modules.shared_ports import PORT\n'},
+        )
+        inter = cell_clauses.interconnectivity_summary(snap)
+        self.assertEqual((inter['multiSystemCells'], inter['crossAreaLinks']), (1, 1))
+        self.assertEqual(inter['topSharedCells'][0]['path'], 'server_modules/shared_ports.py')
+
+        cal = cell_clauses.calibration_readiness({'server': 12, 'js/audioflix': 3}, {'server': 16, 'js/audioflix': 5}, target_per_area=15)
+        self.assertEqual((cal['probedAreas'], cal['calibratedAreas']), (2, 1))
+        self.assertEqual(cal['areasAtTarget'], ['server'])
+        self.assertEqual(cal['underCalibrated'][0]['area'], 'js/audioflix')
+        self.assertEqual(cal['underCalibrated'][0]['needed'], 10)
+
 
 if __name__ == '__main__':
     unittest.main()

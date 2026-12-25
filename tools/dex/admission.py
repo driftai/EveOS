@@ -13,7 +13,7 @@ A check that loses assertions is reported but not blocked: rewrites legitimately
 import json
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 COMMAND = 'admit'
 RETIREMENTS = 'tools/dex/retirements.json'
@@ -22,6 +22,7 @@ DECISIONS = 'tools/dex/lineage_decisions.json'
 CHECK = re.compile(r'(^|/)(test_[^/]+\.py|[^/]+\.test\.[cm]?js|[^/]+_smoke[^/]*\.[cm]?js)$')
 HELPER = re.compile(r'(^|/)(helpers?|fixtures?)/')
 ASSERT = re.compile(r'\bassert\w*|\bexpect\(|\bself\.assert|\bthrow new Error\(')
+CODE_SUFFIXES = frozenset(('.py', '.js', '.mjs', '.cjs', '.ts', '.tsx'))
 
 
 def run(repo, *args):
@@ -90,7 +91,54 @@ def unlaned(repo, paths):
     return [p for p in paths if not covered.get(p)]
 
 
-def review(repo, lane_check=True):
+def cross_system_deletion_problems(repo, rows, retirements):
+    """Block deleting a shared source cell while active consumers in OTHER subsystems stay unupdated."""
+    deleted = [old for kind, old, _ in rows
+               if kind == 'D' and not is_check(old) and PurePosixPath(old).suffix.lower() in CODE_SUFFIXES]
+    if not deleted:
+        return [], []
+    from checkout_discovery import CheckoutView
+    from usefulness import area
+    try:
+        view = CheckoutView(repo, 'HEAD')
+    except Exception:
+        return [], []
+    deleted_set = {old for kind, old, _ in rows if kind == 'D'}
+    modified_set = {new for kind, _, new in rows if kind in ('M', 'R')}
+    problems, notes = [], []
+    for old in deleted:
+        cid = view.paths.get(old)
+        if cid is None or view.rows[cid]['category'] != 'source-candidate':
+            continue
+        home = area(old)
+        name, stem = PurePosixPath(old).name, PurePosixPath(old).stem
+        active = []
+        for edge in view.incoming[cid]:
+            src = view.rows[edge['source']]
+            cpath = src['path']
+            if src['category'] != 'source-candidate' or cpath == old or area(cpath) == home:
+                continue
+            if cpath in deleted_set:
+                continue
+            if cpath in modified_set:
+                staged_text = blob(repo, ':' + cpath) or ''
+                if name not in staged_text and stem not in staged_text:
+                    continue
+            active.append(cpath)
+        active = sorted(set(active))
+        if not active:
+            continue
+        sample = ', '.join(f'{p} ({area(p)})' for p in active[:3])
+        extra = f' (+{len(active) - 3} more)' if len(active) > 3 else ''
+        if old in retirements:
+            notes.append(f'{old} ({home}) retired with owner approval while cross-system consumers remain: {sample}{extra}')
+        else:
+            problems.append(f'{old} ({home}) is still consumed across subsystems by {sample}{extra}; '
+                            f'update those consumers in this commit or record approval in {RETIREMENTS}')
+    return problems, notes
+
+
+def review(repo, lane_check=True, cross_system_check=True):
     problems, notes = [], []
     rows = staged(repo)
     if blob(repo, 'HEAD:' + GENESIS) is not None and any(GENESIS in (old, new) and kind in 'MDR' for kind, old, new in rows):
@@ -110,6 +158,10 @@ def review(repo, lane_check=True):
             lost = len(ASSERT.findall(before)) - len(ASSERT.findall(after))
             if lost > 0:
                 notes.append(f'{new} has {lost} fewer assertions; make sure no contract lost its guard')
+    if cross_system_check:
+        cs_problems, cs_notes = cross_system_deletion_problems(repo, rows, retirements)
+        problems += cs_problems
+        notes += cs_notes
     if lane_check:
         for path in unlaned(repo, added):
             problems.append(f'{path} is a new check no lane runs; add it to a lane (a package.json check chain or a discovered test directory)')

@@ -185,3 +185,129 @@ def supersession_leads(snap, evidence, view):
                 signal='Path carries a legacy/compatibility marker in active first-party source.',
                 nextStep='Confirm whether migration is still active or if this transitional cell can be retired.'))
     return leads
+
+
+def functional_participation(view, path):
+    """Distinguish a cell's physical home from every subsystem that functionally consumes it."""
+    from usefulness import area
+    home = area(path)
+    cid = view.paths.get(path)
+    if cid is None:
+        return dict(physicalArea=home, participatesIn=[home], crossSystemConsumers=[],
+                    dependencyAreas=[], entryContexts=[], multiSystem=False)
+    consumer_areas = sorted({
+        area(src['path']) for e in view.incoming[cid]
+        if (src := view.rows[e['source']])['category'] == 'source-candidate' and src['path'] != path
+    })
+    dep_areas = sorted({
+        area(dst['path']) for e in view.outgoing[cid]
+        if (dst := view.rows[e['target']])['category'] == 'source-candidate' and dst['path'] != path
+    })
+    entries = sorted(
+        view.contexts[c]['label'] for c in getattr(view, 'memberships', {}).get(cid, ())
+        if c in getattr(view, 'contexts', {}) and view.contexts[c].get('kind') != 'physical-scope'
+    )
+    participates = sorted({home, *consumer_areas})
+    cross = [a for a in consumer_areas if a != home]
+    return dict(
+        physicalArea=home, participatesIn=participates, crossSystemConsumers=cross,
+        dependencyAreas=dep_areas, entryContexts=entries[:8], multiSystem=len(participates) > 1)
+
+
+def interconnectivity_summary(snap):
+    """Fast repo-wide cross-system participation rollup from non-ambiguous source references."""
+    from collections import Counter
+    from usefulness import area
+    names = Counter(PurePosixPath(p).name for p in snap.by_path)
+    py_stems = Counter(PurePosixPath(p).stem for p in snap.by_path if p.endswith('.py'))
+    multi, pair_counts, cross_links = [], Counter(), 0
+    for path in sorted(snap.by_path):
+        if snap.classes[path][1] != 'source-candidate':
+            continue
+        pobj = PurePosixPath(path)
+        name, stem, ext = pobj.name, pobj.stem, pobj.suffix.lower()
+        if names[name] > 1:
+            continue
+        py_mod = ext == '.py' and len(stem) >= 6 and py_stems[stem] == 1
+        home = area(path)
+        other = set()
+        for ref in snap.referrers.get(path, ()):
+            if (ref == path or snap.classes[ref][1] != 'source-candidate'
+                    or ref.startswith('js/config/manifest/')):
+                continue
+            ref_area = area(ref)
+            if ref_area == home:
+                continue
+            txt = snap.text.get(ref, '')
+            py_hit = py_mod and ref.endswith('.py') and (
+                f'import {stem}' in txt or f'from {stem}' in txt or f'.{stem} import' in txt)
+            if name in txt or py_hit:
+                other.add(ref_area)
+        if other:
+            ordered = sorted(other)
+            cross_links += len(ordered)
+            for a in ordered:
+                pair_counts[(home, a)] += 1
+            multi.append(dict(path=path, area=home, participatesIn=sorted({home, *ordered}),
+                              crossSystemCount=len(ordered)))
+    multi.sort(key=lambda item: (-item['crossSystemCount'], item['path']))
+    top_pairs = [dict(owner=a, consumer=b, sharedCells=n)
+                 for (a, b), n in sorted(pair_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]]
+    return dict(
+        scope='EXACT_NON_AMBIGUOUS_SOURCE_BASENAME_AND_PYTHON_IMPORTS',
+        multiSystemCells=len(multi), crossAreaLinks=cross_links,
+        topSharedCells=multi[:10], topCoupledPairs=top_pairs)
+
+
+def calibration_readiness(killed_by_area, total_by_area, target_per_area=15):
+    """Per-area mutation probe calibration readiness against the target sample size."""
+    by_area = {}
+    calibrated, under = [], []
+    for name in sorted(total_by_area):
+        n = int(total_by_area[name])
+        k = int(killed_by_area.get(name, 0))
+        if n <= 0:
+            continue
+        ready = n >= target_per_area
+        by_area[name] = dict(measured=n, killed=k, rate=round(k / n, 3), calibrated=ready)
+        if ready:
+            calibrated.append(name)
+        else:
+            under.append(dict(area=name, measured=n, killed=k, needed=target_per_area - n))
+    under.sort(key=lambda r: (r['needed'], r['area']))
+    return dict(
+        targetPerArea=target_per_area, probedAreas=len(by_area),
+        calibratedAreas=len(calibrated), areasAtTarget=calibrated,
+        underCalibrated=under[:10], byArea=by_area)
+
+
+def format_clauses(summary):
+    """Render compact advisory interconnectivity and calibration readiness lines."""
+    lines = []
+    inter = summary.get('interconnectivity')
+    if inter:
+        top = ', '.join(f"{p['owner']}->{p['consumer']}({p['sharedCells']})" for p in inter.get('topCoupledPairs', ())[:3])
+        lines.append(f"DEX_INTERCONNECTIVITY multiSystemCells={inter['multiSystemCells']} "
+                     f"crossAreaLinks={inter['crossAreaLinks']}" + (f" topCoupling=[{top}]" if top else ''))
+    cal = (summary.get('probeEvidence') or {}).get('calibrationReadiness')
+    if cal and cal.get('probedAreas'):
+        lines.append(f"DEX_CALIBRATION areasAtTarget={cal['calibratedAreas']}/{cal['probedAreas']} "
+                     f"(target>={cal['targetPerArea']}/area)")
+    return lines
+
+
+def format_cell_profile(profile, line_cap=450):
+    """Render concise human-readable lines for `dex cells --cell <path>`."""
+    lines = [
+        f"DEX_CELL {profile['cell']} | id={profile['dexId']} | area={profile['area']} | criticality={profile['criticality']} | band={profile['band']}",
+        f"  size={profile['lines']}/{line_cap} lines | fresh={profile['freshPct']}% ({profile['evidence']}/{profile['basis']}) "
+        f"| sites={profile['sites']} ran={profile['ranPct']}% guarded={profile['guardedPct']}%",
+        f"  probabilistic={profile['probabilisticPct']}% | dupLines={profile['dupLines']} unusedDefs={profile['unusedDefs']} "
+        f"outdated={profile['outdated'] or 'no'} spread={profile['spread']} | consumers={profile['consumers']} tests={profile['tests']}",
+    ]
+    for label, key_name in (('participatesIn', 'participatesIn'), ('crossSystem', 'crossSystemConsumers'),
+                            ('entryContexts', 'entryContexts'), ('dupPeers', 'dupPeers'),
+                            ('testLeads', 'candidateTests'), ('staleDocRefs', 'docStale')):
+        if profile.get(key_name):
+            lines.append(f"  {label}: {', '.join(profile[key_name][:6])}")
+    return lines

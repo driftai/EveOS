@@ -93,6 +93,32 @@ class Admission(Fixture):
         self.assertTrue(A.is_check('tools/smoke/x_smoke.js'))
         self.assertTrue(A.is_check('tools/dex/test_genesis_admission.py'))
 
+    def test_cross_system_source_deletion_blocks_until_consumer_updated_or_approved(self):
+        self.commit({
+            'server_modules/shared_ports.py': 'PORT = 8765\n',
+            'tools/WatchFusion/consumer.py': 'from server_modules import shared_ports\nprint(shared_ports.PORT)\n',
+        })
+        # Deleting shared module without updating cross-system consumer is blocked.
+        self.git('rm', '-q', 'server_modules/shared_ports.py')
+        problems, notes = A.review(self.root, lane_check=False)
+        self.assertTrue(any('consumed across subsystems' in p and 'tools/WatchFusion/consumer.py' in p for p in problems), problems)
+
+        # Updating the cross-system consumer in the same commit unblocks deletion cleanly.
+        self.write({'tools/WatchFusion/consumer.py': 'PORT = 8765\nprint(PORT)\n'})
+        problems2, _ = A.review(self.root, lane_check=False)
+        self.assertEqual(problems2, [])
+
+        # Restoring consumer reference and recording owner approval turns block into a note.
+        self.write({
+            'tools/WatchFusion/consumer.py': 'from server_modules import shared_ports\nprint(shared_ports.PORT)\n',
+            A.RETIREMENTS: json.dumps({'schema': 'eveos.dex.retirements.v1', 'retired': [{
+                'path': 'server_modules/shared_ports.py', 'approvedBy': 'Owner', 'approvedAt': '2026-12-25', 'reason': 'migrated'
+            }]})
+        })
+        problems3, notes3 = A.review(self.root, lane_check=False)
+        self.assertEqual(problems3, [])
+        self.assertTrue(any('retired with owner approval' in n for n in notes3), notes3)
+
 
 if __name__ == '__main__':
     unittest.main()

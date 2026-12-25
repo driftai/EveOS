@@ -39,9 +39,11 @@ def catch_rates(repo):
                     seen.add(key)
                     killed[row['area']] += row['verdict'] == 'KILLED'
                     total[row['area']] += 1
+    from cell_clauses import calibration_readiness
     n, k = sum(total.values()), sum(killed.values())
     sample = dict(scope='LOCAL_HISTORICAL_PROBE_PRIOR', measured=n, killed=k, survived=n-k,
-                  sampleInterval=wilson(k, n), independentCalibration=False)
+                  sampleInterval=wilson(k, n), independentCalibration=False,
+                  calibrationReadiness=calibration_readiness(killed, total))
     if not n:
         return None, sample
     overall = k / n
@@ -228,10 +230,14 @@ def cell_profile(repo, commit, rows, target):
     desc = view.describe(view.paths[norm], 5) if norm in view.paths else {}
     counts = desc.get('counts', {})
     as_int = lambda k: int(match[k]) if match.get(k) not in ('', None) else 0
-    from cell_clauses import criticality
+    from cell_clauses import criticality, functional_participation
+    part = functional_participation(view, norm)
     return dict(
         cell=norm, dexId=ident['id'] if ident else None, born=ident['born'][:12] if ident else None,
-        area=area(norm), criticality=match.get('criticality') or criticality(norm), state=match['state'], band=match['band'],
+        area=area(norm), participatesIn=part['participatesIn'], multiSystem=part['multiSystem'],
+        crossSystemConsumers=part['crossSystemConsumers'], dependencyAreas=part['dependencyAreas'],
+        entryContexts=part['entryContexts'], criticality=match.get('criticality') or criticality(norm),
+        state=match['state'], band=match['band'],
         lines=as_int('lines') if match.get('lines') not in ('', None) else None, lineCap=LINE_CAP,
         freshPct=_num(match.get('fresh_pct')), evidence=match.get('evidence', ''), basis=match.get('basis', ''),
         sites=as_int('sites'), ranPct=_num(match.get('ran_pct')), guardedPct=_num(match.get('guarded_pct')),
@@ -310,16 +316,16 @@ def build(repo, ref, parser_path):
                      staleDocRefs=doc_evidence['staleReferences'])
     parts = dict(life=life, meanLife=mean_life, probabilistic=prob, meanProbabilistic=mean_prob,
                  testVitality=guarded)
-    from cell_clauses import criticality_summary
+    from cell_clauses import criticality_summary, interconnectivity_summary
     from capability_continuity import summarize as capability_summary
     areas = area_rollup(rows)
-    cap = capability_summary(repo, snap, areas)
+    cap, inter = capability_summary(repo, snap, areas), interconnectivity_summary(snap)
     summary = dict(schema='eveos.dex.cells.v2', advisory='ADVISORY_ONLY', commit=fresh['commit'], cells=len(rows),
                    scored=len(scored), fresh=life, meanFresh=mean_life, ran=by_sites('ran_pct'), guarded=guarded,
                    evidenceCoverage=evidence_cov, probes=probe_sample['measured'], probeEvidence=probe_sample,
                    overlapEvidence=overlap, bands=dict(sorted(bands.items())), needsAttention=attention,
-                   byCriticality=criticality_summary(rows), areas=areas, capabilityContinuity=cap, dupCells=dup_cells,
-                   outdatedCells=outdated_cells, spreadCells=spread_cells,
+                   byCriticality=criticality_summary(rows), areas=areas, interconnectivity=inter, capabilityContinuity=cap,
+                   dupCells=dup_cells, outdatedCells=outdated_cells, spreadCells=spread_cells,
                    docVitality=round(sum(d['percent'] for d in docs.values()) / len(docs), 1) if docs else None,
                    staleDocRefs=doc_evidence['staleReferences'], docEvidence=doc_evidence,
                    parts=parts, dexterity=None if guarded is None else round((life + prob + guarded) / 3, 1),
@@ -369,14 +375,8 @@ def cli(args):
         if args.json:
             print(json.dumps(profile, sort_keys=True))
             return
-        print(f"DEX_CELL {profile['cell']} | id={profile['dexId']} | area={profile['area']} | criticality={profile['criticality']} | band={profile['band']}")
-        print(f"  size={profile['lines']}/{LINE_CAP} lines | fresh={profile['freshPct']}% ({profile['evidence']}/{profile['basis']}) "
-              f"| sites={profile['sites']} ran={profile['ranPct']}% guarded={profile['guardedPct']}%")
-        print(f"  probabilistic={profile['probabilisticPct']}% | dupLines={profile['dupLines']} unusedDefs={profile['unusedDefs']} "
-              f"outdated={profile['outdated'] or 'no'} spread={profile['spread']} | consumers={profile['consumers']} tests={profile['tests']}")
-        for label, key_name in (('dupPeers', 'dupPeers'), ('testLeads', 'candidateTests'), ('staleDocRefs', 'docStale')):
-            if profile[key_name]:
-                print(f"  {label}: {', '.join(profile[key_name][:5])}")
+        from cell_clauses import format_cell_profile
+        print('\n'.join(format_cell_profile(profile, LINE_CAP)))
         return
     if getattr(args, 'history', False):
         recent = history[-10:]
@@ -429,10 +429,11 @@ def cli(args):
     overlap = summary['overlapEvidence']
     print(f"DEX_OVERLAP visiblePairs={overlap['currentVisiblePairs']} states={overlap['currentStates']} "
           f"historicalReviews={overlap['historicalConsolidationContexts']} semanticBurden=UNKNOWN")
+    from cell_clauses import format_clauses
+    for line in format_clauses(summary): print(line)
     if cap := summary.get('capabilityContinuity'):
         from capability_continuity import format_summary
-        for line in format_summary(cap):
-            print(line)
+        for line in format_summary(cap): print(line)
 
 
 COMMAND = 'cells'
