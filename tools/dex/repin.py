@@ -35,8 +35,8 @@ from pathlib import Path
 SCAN = ('*.py', '*.js', '*.cjs', '*.mjs', '*.json')
 # Mixed historical/current evidence owners require a new reviewed generation, never a literal swap.
 HELD = ('tools/dex/catalog_observations.py', 'tools/dex/test_fixture_catalog_generations.py',
-        'tools/dex/current_asset_audit.py', 'tools/dex/markdown_reference_evidence.py',
-        'tools/dex/qualification_log_evidence.py',
+        'tools/dex/current_asset_audit.py', 'tools/dex/manifest_observations.py',
+        'tools/dex/markdown_reference_evidence.py', 'tools/dex/qualification_log_evidence.py',
         'tools/qualification/eveos_qualification_manifest.py')
 # Exact reviewed loader tuples must survive later manifest changes verbatim.
 FROZEN = ('tools/dex/advisory_loader_routes.py',)

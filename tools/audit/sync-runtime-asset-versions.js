@@ -7,6 +7,7 @@ const path = require('path');
 const {
     absolute,
     buildReachabilityGraph,
+    clearReadCache,
     collectAssetLiterals,
     read,
     resolveReference,
@@ -167,6 +168,7 @@ function transform(relativePath, versions) {
 function calculate(onManifestEvaluated) {
     // --write can rewrite a manifest that is itself fingerprinted by a parent entry point.
     // Never carry semantic source from the previous pass into the next dependency calculation.
+    clearReadCache();
     semanticSourceCache.clear();
     const { graph, reachable } = buildReachabilityGraph(undefined, { onManifestEvaluated });
     const versions = buildVersions(graph, reachable);

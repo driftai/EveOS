@@ -46,13 +46,17 @@ def seal(repo, ref, authorization, summary=None):
                 authorization=authorization, cellReport=summary or {})
 
 
-def issued(repo, ref='HEAD', ledger=None):
+def issued(repo, ref='HEAD', ledger=None, base=None):
     """Issued view of the living ledger: generation 0 at genesis, later births by admission."""
     sealed = load(repo, ref)
     if sealed is None:
         return None
-    ledger = ledger or derive(repo, ref)[0]
-    base = derive(repo, sealed['commit'])[0]
+    if ledger is None and base is None:
+        (ledger, _), cp = derive(repo, ref, checkpoint=sealed['commit'])
+        base = cp[0] if cp is not None else derive(repo, sealed['commit'])[0]
+    else:
+        ledger = ledger or derive(repo, ref)[0]
+        base = base or derive(repo, sealed['commit'])[0]
     generation0 = {r['id'] for r in base['records'] if r['state'] == 'active'}
     active = [r for r in ledger['records'] if r['state'] == 'active']
     return dict(genesis=sealed['commit'], generation0=sum(r['id'] in generation0 for r in active),
@@ -69,8 +73,9 @@ def verify(repo, ref='HEAD'):
     if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', sealed['commit'], ref]).returncode:
         problems.append('Genesis commit is not an ancestor of ' + ref)
         return problems
-    head = derive(repo, ref)[0]
-    view = issued(repo, ref, head)
+    (head, _), cp = derive(repo, ref, checkpoint=sealed['commit'])
+    base = cp[0] if cp is not None else derive(repo, sealed['commit'])[0]
+    view = issued(repo, ref, head, base=base)
     value, cells = digest(view['base'])
     if (value, cells) != (sealed['digest'], sealed['cells']):
         problems.append(f'Genesis digest no longer reproduces ({cells} cells); lineage history was rewritten')

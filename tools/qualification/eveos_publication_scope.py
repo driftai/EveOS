@@ -105,13 +105,30 @@ def _guardrail_jobs(pending_count):
     return max(1, min(limit, pending_count))
 
 
+SLOW_HINTS = {
+    'smoke:timed-qualification-contract#2': 30.0,
+    'test:publication-hooks': 15.0,
+    'smoke:timed-qualification-contract': 12.0,
+    'smoke:qualification-guardrails-contract': 4.0,
+    'test:fixture-catalog': 3.0,
+    'audit:asset-versions': 2.5,
+    'smoke:agent-governor-contract': 2.0,
+}
+
+
+def _lpt_weight(item, whole_checks):
+    label, argv = item
+    prior = whole_checks.get(' '.join(argv)) or {}
+    return float(prior.get('seconds') or SLOW_HINTS.get(label, 0.5))
+
+
 def run_publication(scripts, *, fresh=False):
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     evidence = ROOT/'data/runtime/smoke-results/publication'/stamp
     evidence.mkdir(parents=True)
     use_reuse = _can_reuse(fresh)
-    commands = expand_guardrail_commands(scripts) if use_reuse else [
-        (s, ['npm.cmd' if os.name == 'nt' else 'npm', 'run', '--silent', s]) for s in scripts]
+    # Always expand direct leaves so both incremental and --full/DEX_FULL slow paths avoid npm.cmd overhead and run in parallel.
+    commands = expand_guardrail_commands(scripts)
     dex_reuse = None
     whole_checks = {}
     if use_reuse:
@@ -135,6 +152,9 @@ def run_publication(scripts, *, fresh=False):
                 reused += 1
                 continue
         pending.append((label, argv))
+    # Longest Processing Time first minimizes parallel makespan across workers.
+    pending.sort(key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
+    child_env = {**os.environ, 'DEX_SKIP_WHOLE_DECIDE': '1'} if dex_reuse is not None else None
 
     def execute_one(item):
         label, argv = item
@@ -143,7 +163,7 @@ def run_publication(scripts, *, fresh=False):
         run_argv = ([sys.executable, '-B', str(ROOT / 'tools/dex/dex.py'), 'observe', '--reuse', '--', *argv]
                     if dex_reuse is not None else argv)
         with log.open('wb') as stream:
-            result = subprocess.run(run_argv, cwd=ROOT, check=False, stdout=stream, stderr=subprocess.STDOUT)
+            result = subprocess.run(run_argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT)
         warn = 0
         tail = deque(maxlen=24)
         with log.open(encoding='utf-8', errors='replace') as stream:
@@ -155,7 +175,7 @@ def run_publication(scripts, *, fresh=False):
 
     warnings, ran, failure = 0, len(pending), None
     if pending:
-        jobs = _guardrail_jobs(len(pending)) if dex_reuse is not None else 1
+        jobs = _guardrail_jobs(len(pending))
         if jobs == 1:
             for item in pending:
                 label, log, rc, warn, tail = execute_one(item)

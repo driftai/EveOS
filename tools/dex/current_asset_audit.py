@@ -67,7 +67,11 @@ DERIVED = frozenset(p for p in _PROPORTIONAL if p == 'package.json' or p.startsw
                     or p == 'tools/smoke/eveos_profile_runner.mjs')
 # Successor generation: the event-bus reader gained the same Git-at-head owner rule.
 _DERIVED_PRODUCERS = {**_PROPORTIONAL, 'tools/dex/qualification_log_evidence.py': '3ddc23f758dda31461f94d3d248488275379ca99'}
-OWNERS = {p: oid for p, oid in _DERIVED_PRODUCERS.items() if p not in DERIVED}
+# Successor generation: --directory ignored walk and cached asset reads preserve exact reachability and version hashes.
+_FAST_ASSET_GRAPH = {**_DERIVED_PRODUCERS,
+                     'tools/audit/runtime-asset-graph.js': 'e03b4e7eca30dc7cf10472fb10f9660362e69ae8',
+                     'tools/audit/sync-runtime-asset-versions.js': 'b06466a65608f2d415bc5b48e424e4b42c5843c3'}
+OWNERS = {p: oid for p, oid in _FAST_ASSET_GRAPH.items() if p not in DERIVED}
 
 
 def asset_owner_generation(objects):
@@ -75,7 +79,7 @@ def asset_owner_generation(objects):
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
     visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _DERIVED_PRODUCERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'

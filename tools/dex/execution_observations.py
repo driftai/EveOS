@@ -98,12 +98,23 @@ def save(root, data):
     tmp.write_text(json.dumps(data, sort_keys=True) + '\n', encoding='utf-8')
     for attempt in range(6):
         try:
-            os.replace(tmp, path)
-            break
+            os.replace(tmp, path); return
         except PermissionError as error:
-            if getattr(error, 'winerror', None) not in (5, 32) or attempt == 5:
-                raise
+            if getattr(error, 'winerror', None) not in (5, 32) or attempt == 5: raise
             time.sleep(0.05 * (attempt + 1))
+
+
+def _light_snapshot(root, ref='HEAD'):
+    """Git tree coordinates and lazy classification without decoding every repository blob."""
+    from types import SimpleNamespace
+    from classification import classify
+    from snapshot import snapshot
+    commit, tree, entries = snapshot(Path(root), ref)
+    by_path = {e.path: e for e in entries}
+    class _Lazy(dict):
+        def __getitem__(self, k):
+            return super().__getitem__(k) if k in self else self.setdefault(k, classify(by_path[k]))
+    return SimpleNamespace(repo=Path(root), commit=commit, tree=tree, entries=entries, by_path=by_path, classes=_Lazy())
 
 
 def blob_counts(snap):
@@ -182,22 +193,16 @@ def unit_hit(unit, lines, spans):
 def merge(root, snap, parser, py, js, command):
     from freshness import measurements
     def current(path):
-        try:
-            raw = (Path(root) / path).read_bytes()
-        except OSError:
-            return False
-        def matches(data):
-            return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() == snap.by_path[path].oid
-        if matches(raw):
-            return True
+        try: raw = (Path(root) / path).read_bytes()
+        except OSError: return False
+        matches = lambda data: hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() == snap.by_path[path].oid
+        if matches(raw): return True
         normalized = raw.replace(b'\r\n', b'\n')
-        if not matches(normalized):
-            return False
+        if not matches(normalized): return False
         if path in js:
             from runtime_statement_evidence import convert_ranges
-            translated = convert_ranges([(count, start, end) for start, end, count in js[path]],
-                                        raw.decode('utf-8-sig'), normalized.decode('utf-8-sig'))
-            js[path] = [(start, end, count) for count, start, end in translated]
+            translated = convert_ranges([(c, s, e) for s, e, c in js[path]], raw.decode('utf-8-sig'), normalized.decode('utf-8-sig'))
+            js[path] = [(s, e, c) for c, s, e in translated]
         return True
     # Only files whose working copy is the committed blob: ordinals must describe what actually ran.
     paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
@@ -351,21 +356,20 @@ def arguments(sub):
 
 
 def cli(args):
-    from freshness import Snapshot
     from js_measurement import verified_flow_parser
     import check_reuse
     root = os.path.realpath(args.repo)
     if getattr(args, 'import_store', None):
         if args.argv:
             raise ValueError('Use either --import-store PATH or a check command after --, not both')
-        result = import_store(root, args.import_store, Snapshot(root, 'HEAD'))
+        result = import_store(root, args.import_store, _light_snapshot(root, 'HEAD'))
         print(f"DEX_OBSERVE_IMPORT files={result['files']} newlyObserved={result['newlyObserved']} "
               f"skipped={result['skipped']} retainedBlobs={result['retainedBlobs']}")
         return
     if not args.argv:
         raise ValueError('Provide a check command after -- or use --import-store PATH')
     label = ' '.join(args.argv)
-    if args.reuse and os.environ.get('DEX_FULL') != '1':
+    if args.reuse and os.environ.get('DEX_FULL') != '1' and os.environ.get('DEX_SKIP_WHOLE_DECIDE') != '1':
         carry, same, changed = check_reuse.decide(root, args.argv)
         if carry:
             print(f'DEX_REUSED {label}: last pass carried, footprint 100% unchanged')
@@ -418,13 +422,16 @@ def cli(args):
                 print(f'DEX_OBSERVE could not invalidate prior footprint: {check_reuse.invalidation_diagnostic(invalidation_error)}', file=sys.stderr)
             sys.exit(code)
     try:  # Recording is advisory: it never changes the check's outcome.
-        configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
-            ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
-            cwd=root, capture_output=True, text=True).stdout.strip()
-        parser = verified_flow_parser(configured) if configured else None
-        result = merge(root, Snapshot(root, 'HEAD'), parser, py, js, ' '.join(args.argv))
-        print(f"DEX_OBSERVE exit={code} files={result['files']} newlyObserved={result['newlyObserved']} "
-              f"retainedBlobs={result['retainedBlobs']}" + ('' if parser else ' (JavaScript skipped: no flow parser)'))
+        if not py and not js:
+            print(f'DEX_OBSERVE exit={code} files=0 newlyObserved=0')
+        else:
+            configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
+                ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
+                cwd=root, capture_output=True, text=True).stdout.strip()
+            parser = verified_flow_parser(configured) if configured else None
+            result = merge(root, _light_snapshot(root, 'HEAD'), parser, py, js, ' '.join(args.argv))
+            print(f"DEX_OBSERVE exit={code} files={result['files']} newlyObserved={result['newlyObserved']} "
+                  f"retainedBlobs={result['retainedBlobs']}" + ('' if parser else ' (JavaScript skipped: no flow parser)'))
     except Exception as error:
         print(f'DEX_OBSERVE exit={code} not recorded: {type(error).__name__}: {error}', file=sys.stderr)
     sys.exit(code)  # dex.py ignores extension return values; the check's outcome must survive.

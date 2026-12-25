@@ -180,6 +180,9 @@ class DexGatePassesTests(unittest.TestCase):
         self.assertEqual(res['execution'], 'reused')
         self.assertTrue(any('eveos_publication_scope.py' in str(a) for a in seen_argv[0]))
         self.assertIn('--guardrails', seen_argv[0])
+        # LPT scheduling places known slowest guardrails ahead of sub-second checks on cold runs.
+        self.assertGreater(pub._lpt_weight(('smoke:timed-qualification-contract#2', ['python']), {}),
+                           pub._lpt_weight(('test:reporter-contract', ['python']), {}))
 
 
 if __name__ == '__main__':

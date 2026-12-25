@@ -39,39 +39,75 @@ def load_decisions(repo, commit):
 
 
 def history(repo, commit):
-    """First-parent change list, oldest first: [(commit, time, [(status, old, new)])]."""
+    """First-parent change list, oldest first: [(commit, time, [(status, old, new, old_mode, old_oid)])]."""
     out = git(repo, '-c', 'core.quotepath=off', 'log', '--first-parent', '--diff-merges=first-parent',
-              '--root', '-M', '--name-status', '--reverse', '--format=@%H %ct', commit).decode('utf-8')
+              '--root', '-M', '--raw', '--no-abbrev', '--reverse', '--format=@%H %ct', commit).decode('utf-8')
     commits = []
     for line in out.splitlines():
         if line.startswith('@'):
             sha, stamp = line[1:].split()
             commits.append((sha, int(stamp), []))
-        elif line.strip():
-            parts = line.split('\t')
-            if any(p.startswith('"') for p in parts[1:]):
+        elif line.startswith(':'):
+            meta, rest = line[1:].split('\t', 1)
+            old_mode, _, old_oid, _, status = meta.split(' ')
+            paths = rest.split('\t')
+            if any(p.startswith('"') for p in paths):
                 raise ValueError('Quoted path in history: ' + line)
-            status = parts[0]
-            old, new = (parts[1], parts[2]) if status[0] in 'RC' else (parts[1], parts[1])
-            commits[-1][2].append((status, old, new))
+            old, new = (paths[0], paths[1]) if status[0] in 'RC' else (paths[0], paths[0])
+            commits[-1][2].append((status, old, new, old_mode, old_oid))
     return commits
 
 
-def derive(repo, ref='HEAD', *, now=None):
+def _finalize_ledger(head, tree, entries, live, retired, suggestions, head_time, now=None):
+    paths = {e.path for e in entries}
+    if set(live) != paths:
+        missing = sorted(paths ^ set(live))[:5]
+        raise ValueError('History does not cover the snapshot (shallow clone?): ' + ', '.join(missing))
+    horizon = (now if now is not None else head_time) - TOMBSTONE_DAYS * 86400
+    records = [dict(live[e.path], path=e.path, oid=e.oid, mode=e.mode, state='active') for e in entries]
+    tombstones = []
+    for record in retired.values():
+        if record['retiredAt'] < horizon:
+            continue
+        mode = record.get('retiredMode') or '100644'
+        oid = record.get('retiredOid') or ('0' * 40)
+        if mode == '000000':
+            mode, oid = '100644', '0' * 40
+        tombstones.append(dict(id=record['id'], path=record['path'], born=record['born'], oid=oid, mode=mode,
+                               state='retired', retired=record['retiredIn'], retiredAt=record['retiredAt'],
+                               **({'parents': record['parents']} if record.get('parents') else {})))
+    live_ids = {r['id'] for r in records}
+    open_suggestions = [s for s in suggestions if s['id'] in live_ids and s['path'] in paths]
+    ledger = validate(dict(schema=SCHEMA, status='DRAFT_NOT_ISSUED', commit=head, tree=tree,
+                           records=sorted(records + tombstones, key=lambda r: r['id'])))
+    return ledger, open_suggestions
+
+
+def derive(repo, ref='HEAD', *, now=None, checkpoint=None):
     head, tree, entries = snapshot(repo, ref)
     continues, derived = load_decisions(repo, head)
+    same_decisions = (checkpoint is not None and (checkpoint == head or load_decisions(repo, checkpoint) == (continues, derived)))
     live, retired, suggestions = {}, {}, []
     head_time = None
+    cp_result = None
     for sha, stamp, changes in history(repo, head):
         head_time = stamp
         gone = {}
-        for status, old, new in changes:
+        gone_meta = {}
+        for row in changes:
+            status, old, new = row[0], row[1], row[2]
+            old_mode = row[3] if len(row) > 3 else None
+            old_oid = row[4] if len(row) > 4 else None
             if status[0] in 'DR' and old in live:
                 gone[old] = live.pop(old)
-        for status, old, new in changes:
+                gone_meta[old] = (old_mode, old_oid)
+        for row in changes:
+            status, old, new = row[0], row[1], row[2]
             if status[0] == 'D':
                 if old in gone:
-                    retired[gone[old]['id']] = dict(gone[old], path=old, retiredIn=sha, retiredAt=stamp)
+                    m, o = gone_meta.get(old, (None, None))
+                    retired[gone[old]['id']] = dict(gone[old], path=old, retiredIn=sha, retiredAt=stamp,
+                                                    retiredMode=m, retiredOid=o)
                 continue
             if status[0] not in 'AR':
                 continue
@@ -96,27 +132,17 @@ def derive(repo, ref='HEAD', *, now=None):
                 suggestions.append(dict(commit=sha, path=new, priorPath=old, similarity=int(status[1:] or 0),
                                         priorId=gone[old]['id'], id=record['id']))
         for path, record in gone.items():
-            retired[record['id']] = dict(record, path=path, retiredIn=sha, retiredAt=stamp)
-    paths = {e.path for e in entries}
-    if set(live) != paths:
-        missing = sorted(paths ^ set(live))[:5]
-        raise ValueError('History does not cover the snapshot (shallow clone?): ' + ', '.join(missing))
-    horizon = (now if now is not None else head_time) - TOMBSTONE_DAYS * 86400
-    records = [dict(live[e.path], path=e.path, oid=e.oid, mode=e.mode, state='active') for e in entries]
-    tombstones = []
-    for record in retired.values():
-        if record['retiredAt'] < horizon:
-            continue
-        row = git(repo, 'ls-tree', record['retiredIn'] + '^', '--', record['path']).decode().split()
-        mode, oid = (row[0], row[2]) if row else ('100644', '0' * 40)
-        tombstones.append(dict(id=record['id'], path=record['path'], born=record['born'], oid=oid, mode=mode,
-                               state='retired', retired=record['retiredIn'], retiredAt=record['retiredAt'],
-                               **({'parents': record['parents']} if record.get('parents') else {})))
-    live_ids = {r['id'] for r in records}
-    open_suggestions = [s for s in suggestions if s['id'] in live_ids and s['path'] in paths]
-    ledger = validate(dict(schema=SCHEMA, status='DRAFT_NOT_ISSUED', commit=head, tree=tree,
-                           records=sorted(records + tombstones, key=lambda r: r['id'])))
-    return ledger, open_suggestions
+            m, o = gone_meta.get(path, (None, None))
+            retired[record['id']] = dict(record, path=path, retiredIn=sha, retiredAt=stamp,
+                                         retiredMode=m, retiredOid=o)
+        if same_decisions and sha == checkpoint:
+            cp_head, cp_tree, cp_entries = snapshot(repo, checkpoint)
+            cp_result = _finalize_ledger(cp_head, cp_tree, cp_entries, dict(live), dict(retired),
+                                         list(suggestions), head_time, now=now)
+    head_result = _finalize_ledger(head, tree, entries, live, retired, suggestions, head_time, now=now)
+    if checkpoint is not None:
+        return head_result, cp_result
+    return head_result
 
 
 def arguments(sub):

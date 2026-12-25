@@ -41,19 +41,33 @@ function absolute(relativePath) {
 // Git-ignored files (e.g. data/runtime/ credentials written by local AudioFlix
 // runs) differ per machine; letting them into the graph made fingerprints flip
 // between a clean clone and a developer machine on every commit.
-let ignoredFileCache = null;
+let ignoredFilesCache = null;
+let ignoredDirsCache = null;
+const readCache = new Map();
 function ignored(relativePath) {
-    if (!ignoredFileCache) {
+    if (!ignoredFilesCache) {
+        ignoredFilesCache = new Set();
+        ignoredDirsCache = [];
         try {
-            ignoredFileCache = new Set(childProcess.execFileSync('git',
-                ['ls-files', '-z', '--others', '--ignored', '--exclude-standard'],
-                { cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
-                .split('\0').filter(Boolean).map(normalize));
+            // --directory stops at ignored roots (node_modules/, .venv/, data/runtime/) instead of walking 160k+ files.
+            const raw = childProcess.execFileSync('git',
+                ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+                { cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+            for (const entry of raw.split('\0')) {
+                if (!entry) continue;
+                const norm = normalize(entry);
+                if (norm.endsWith('/')) ignoredDirsCache.push(norm);
+                else ignoredFilesCache.add(norm);
+            }
         } catch {
-            ignoredFileCache = new Set();
+            // Non-git fixture fallback: treat nothing as git-ignored.
         }
     }
-    return ignoredFileCache.has(relativePath);
+    if (ignoredFilesCache.has(relativePath)) return true;
+    for (let i = 0; i < ignoredDirsCache.length; i += 1) {
+        if (relativePath.startsWith(ignoredDirsCache[i])) return true;
+    }
+    return false;
 }
 
 function exists(relativePath) {
@@ -65,8 +79,16 @@ function exists(relativePath) {
     return result;
 }
 
+function clearReadCache() {
+    readCache.clear();
+}
+
 function read(relativePath) {
-    return fs.readFileSync(absolute(relativePath), 'utf8');
+    const normalized = normalize(relativePath);
+    if (!readCache.has(normalized)) {
+        readCache.set(normalized, fs.readFileSync(absolute(normalized), 'utf8'));
+    }
+    return readCache.get(normalized);
 }
 
 function stripQuery(assetPath) {
@@ -278,6 +300,7 @@ module.exports = {
     ROOT,
     absolute,
     buildReachabilityGraph,
+    clearReadCache,
     collectAssetLiterals,
     entrypoints,
     evaluateMainManifest,
