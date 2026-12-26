@@ -44,7 +44,10 @@ function hashFile(filePath) {
 }
 
 function snapshotDirtyFiles(repoRoot) {
-    const out = mustGit(repoRoot, ['status', '--porcelain=v1', '--untracked-files=normal', '-z'], 'git status');
+    // Raw stdout: trimming would eat the leading space of a ' M path' entry and its path's first character.
+    const res = runGit(repoRoot, ['status', '--porcelain=v1', '--untracked-files=normal', '-z']);
+    if (res.status !== 0) throw new Error(`git status failed: ${(res.stderr || res.stdout || '').trim()}`);
+    const out = String(res.stdout || '');
     const paths = [];
     for (const entry of out.split('\0').filter(Boolean)) {
         const rel = entry.slice(3);

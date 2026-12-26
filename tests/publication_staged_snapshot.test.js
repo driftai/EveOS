@@ -174,6 +174,7 @@ test('eveos_publish publishes clean HEAD directly and isolates dirty WIP via zer
     const f = await sealedPublicationFixture(t);
     // Copy actual pre-push into tracked tools/hooks/pre-push so the isolated shared clone executes it.
     f.write('tools/hooks/pre-push', fs.readFileSync(path.join(repo, 'tools', 'hooks', 'pre-push'), 'utf8'));
+    fs.chmodSync(path.join(f.root, 'tools', 'hooks', 'pre-push'), 0o755); // matches --chmod=+x where core.fileMode is true
     f.write('.gitignore', 'data/runtime/\nnode_modules/\n.venv/\n');
     await git(f.root, 'add', 'tools/hooks/pre-push', '.gitignore');
     await git(f.root, 'update-index', '--chmod=+x', 'tools/hooks/pre-push');
