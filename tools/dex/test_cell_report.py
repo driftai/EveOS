@@ -53,6 +53,27 @@ class CellReport(unittest.TestCase):
             _, sample = cell_report.catch_rates(repo)
             self.assertEqual((sample['measured'], sample['killed'], sample['survived']), (1, 1, 0))
 
+    def test_catch_rates_supersedes_older_wave_once_newer_wave_hits_area_target(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            folder = repo / cell_report.PROBES
+            folder.mkdir(parents=True, exist_ok=True)
+            older = folder / 'wave1.jsonl'
+            newer = folder / 'wave2.jsonl'
+            old_rows = [dict(path=f'js/old{i}.js', ordinal=1, area='js/audioflix', verdict='SURVIVED') for i in range(16)]
+            old_rows += [dict(path=f'js/thin{i}.js', ordinal=1, area='js/scraper', verdict='SURVIVED') for i in range(10)]
+            new_rows = [dict(path=f'js/new{i}.js', ordinal=2, area='js/audioflix', verdict='KILLED') for i in range(16)]
+            new_rows += [dict(path=f'js/thin_new{i}.js', ordinal=2, area='js/scraper', verdict='KILLED') for i in range(5)]
+            older.write_text(''.join(json.dumps(r) + '\n' for r in old_rows), encoding='utf-8')
+            newer.write_text(''.join(json.dumps(r) + '\n' for r in new_rows), encoding='utf-8')
+            os.utime(older, (1_700_000_000, 1_700_000_000))
+            os.utime(newer, (1_700_000_100, 1_700_000_100))
+            _, sample = cell_report.catch_rates(repo)
+            by_area = sample['calibrationReadiness']['byArea']
+            self.assertEqual((by_area['js/audioflix']['killed'], by_area['js/audioflix']['measured']), (16, 16))
+            self.assertEqual((by_area['js/scraper']['killed'], by_area['js/scraper']['measured']), (5, 15))
+
     def test_overlap_summary_uses_existing_rows_and_separates_reviewed_contracts(self):
         paths = ('a.py', 'b.py', 'c.py')
         snap = SimpleNamespace(repo=None, commit='a'*40, text={}, by_path=dict.fromkeys(paths),

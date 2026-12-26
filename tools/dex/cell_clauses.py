@@ -259,6 +259,43 @@ def interconnectivity_summary(snap):
         topSharedCells=multi[:10], topCoupledPairs=top_pairs)
 
 
+def latest_area_probes(probe_dir, target_per_area=15):
+    """Select the newest full-target (>=target_per_area) probe wave per area so superseded pre-fix waves do not dilute current catch rates."""
+    import json
+    from pathlib import Path
+    folder = Path(probe_dir)
+    if not folder.exists():
+        return {}
+    files = sorted(folder.glob('*.jsonl'), key=lambda p: (p.stat().st_mtime_ns, p.name))
+    per_file = []
+    areas = set()
+    for path in files:
+        by_area = defaultdict(dict)
+        with path.open(encoding='utf-8') as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if row.get('verdict') in ('KILLED', 'SURVIVED'):
+                    by_area[row['area']][(row['path'], row['ordinal'])] = (row['area'], row['verdict'])
+        if by_area:
+            per_file.append(by_area)
+            areas.update(by_area)
+    latest = {}
+    for area_name in sorted(areas):
+        picked = {}
+        for by_area in reversed(per_file):
+            rows = by_area.get(area_name)
+            if not rows:
+                continue
+            for key, val in rows.items():
+                picked.setdefault(key, val)
+            if len(picked) >= target_per_area:
+                break
+        latest.update(picked)
+    return latest
+
+
 def calibration_readiness(killed_by_area, total_by_area, target_per_area=15):
     """Per-area mutation probe calibration readiness against the target sample size."""
     by_area = {}
