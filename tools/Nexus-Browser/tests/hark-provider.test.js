@@ -152,6 +152,7 @@ test('extension manifest grants Hark host access and injects only chat/project w
   assert.deepEqual(group.matches, ['https://hark.com/chat*', 'https://hark.com/projects/*']);
   assert.deepEqual(group.js, [
     'content/provider-adapter-revision.js',
+    'content/provider-content-helpers.js',
     'content/hark-input.js',
     'content/hark-answer.js',
     'content/hark.js',

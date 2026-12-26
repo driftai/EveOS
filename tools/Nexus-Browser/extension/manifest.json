@@ -32,9 +32,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://chat.deepseek.com/*"],
+      "matches": [
+        "https://chat.deepseek.com/*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/deepseek-input.js",
         "content/deepseek-answer.js",
         "content/provider-response-watcher.js",
@@ -51,9 +54,13 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://grok.com/*", "https://x.com/i/grok*"],
+      "matches": [
+        "https://grok.com/*",
+        "https://x.com/i/grok*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/grok-input.js",
         "content/grok-answer.js",
         "content/provider-response-watcher.js",
@@ -68,9 +75,12 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://claude.ai/*"],
+      "matches": [
+        "https://claude.ai/*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/claude-input.js",
         "content/claude-answer.js",
         "content/provider-response-watcher.js",
@@ -87,9 +97,12 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://chatgpt.com/*"],
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/response-deadline.js",
         "content/chatgpt-page-state.js",
         "content/chatgpt-input.js",
@@ -109,9 +122,13 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://gemini.google.com/*", "https://aistudio.google.com/*"],
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://aistudio.google.com/*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/gemini-input.js",
         "content/gemini-answer.js",
         "content/gemini.js",
@@ -124,9 +141,13 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://hark.com/chat*", "https://hark.com/projects/*"],
+      "matches": [
+        "https://hark.com/chat*",
+        "https://hark.com/projects/*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/hark-input.js",
         "content/hark-answer.js",
         "content/hark.js",
@@ -139,12 +160,16 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://muse.ai/*"],
+      "matches": [
+        "https://muse.ai/*"
+      ],
       "js": [
         "content/provider-adapter-revision.js",
+        "content/provider-content-helpers.js",
         "content/prompt-delivery.js",
         "content/muse-input.js",
         "content/muse-answer.js",
+        "content/provider-response-watcher.js",
         "content/muse.js",
         "content/dex-provider-control.js",
         "content/machine-file-actions.js",

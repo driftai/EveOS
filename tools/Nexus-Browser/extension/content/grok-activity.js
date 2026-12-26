@@ -2,7 +2,8 @@
   if (typeof window !== 'undefined' && globalThis.__browserAiBridgeGrokActivityLoaded) return;
   if (typeof window !== 'undefined') globalThis.__browserAiBridgeGrokActivityLoaded = true;
 
-  const sessions = new Map();
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
 
   function visible(element) {
     const shared = globalThis.BrowserAiBridgeGrokInput?.visible;
@@ -62,70 +63,13 @@
     return { events };
   }
 
-  function emit(payload) {
-    try { chrome.runtime.sendMessage(payload); } catch {}
-  }
-
-  function stopSession(requestId, emitFinal = true) {
-    const session = sessions.get(requestId);
-    if (!session) return;
-    if (emitFinal) session.sample(true);
-    session.observer?.disconnect();
-    clearInterval(session.timer);
-    clearTimeout(session.timeout);
-    sessions.delete(requestId);
-  }
-
-  function startSession(requestId) {
-    for (const existing of [...sessions.keys()]) stopSession(existing, false);
-
-    const baselineTurns = new Set(assistantTurns());
-    const session = {
-      baselineTurns,
-      lastSignature: '',
-      observer: null,
-      timer: null,
-      timeout: null,
-      sample: null
-    };
-
-    session.sample = (final = false) => {
-      const activity = snapshot(baselineTurns);
-      const signature = JSON.stringify(activity);
-      if (!final && signature === session.lastSignature) return;
-      session.lastSignature = signature;
-      if (!activity.events.length && !final) return;
-      emit({ type: 'activity_update', requestId, activity, final });
-    };
-
-    session.observer = new MutationObserver(() => session.sample(false));
-    session.observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['aria-expanded']
-    });
-    session.timer = setInterval(() => session.sample(false), 500);
-    session.timeout = setTimeout(() => stopSession(requestId, true), 300000);
-    sessions.set(requestId, session);
-  }
-
-  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg.type === 'grok_activity_ping') {
-        sendResponse({ ok: true, adapter: 'grok-visible-activity' });
-        return;
-      }
-      if (msg.type === 'send_prompt' && msg.requestId) {
-        startSession(msg.requestId);
-        return;
-      }
-      if (msg.type === 'activity_stop' && msg.requestId) {
-        stopSession(msg.requestId, true);
-      }
-    });
-  }
+  helpers.attachActivitySessionRuntime({
+    assistantTurns,
+    snapshot,
+    pingType: 'grok_activity_ping',
+    adapterName: 'grok-visible-activity',
+    attributeFilter: ['aria-expanded']
+  });
 
   const api = { assistantTurns, thoughtEventForTurn, snapshot };
   if (typeof window !== 'undefined') globalThis.BrowserAiBridgeGrokActivity = api;

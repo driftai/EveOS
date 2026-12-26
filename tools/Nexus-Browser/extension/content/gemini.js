@@ -6,8 +6,10 @@
     || (typeof module !== 'undefined' && module.exports ? require('./gemini-input.js') : null);
   const answer = globalThis.BrowserAiBridgeGeminiAnswer
     || (typeof module !== 'undefined' && module.exports ? require('./gemini-answer.js') : null);
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
 
-  if (!input || !answer) throw new Error('Gemini bridge modules were not loaded in the expected order.');
+  if (!input || !answer || !helpers) throw new Error('Gemini bridge modules were not loaded in the expected order.');
 
   const active = new Map();
   const GENERATION_HEARTBEAT_MS = 15000;
@@ -345,37 +347,14 @@
     }
   }
 
-  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg.type === 'bridge_ping') {
-        sendResponse({ ok: true, adapter: 'gemini' });
-        return;
-      }
-      if (msg.type === 'capture_latest') {
-        const text = answer.latestAssistantText();
-        const isGenerating = !!input.generationLooksActive(input.frontendFromUrl());
-        sendResponse({
-          ok: true,
-          text,
-          isGenerating,
-          generationState: isGenerating ? 'active' : 'idle',
-          observedAt: Date.now(),
-          completenessHint: isGenerating ? 'unknown' : 'settled'
-        });
-        return;
-      }
-      if (msg.type === 'send_prompt') {
-        submitPrompt(msg.requestId, msg.text, { qualification: msg.qualification || null })
-          .then(() => sendResponse({ ok: true }))
-          .catch((error) => {
-            stopWatcher(msg.requestId);
-            emit({ type: 'adapter_error', requestId: msg.requestId, code: 'PROMPT_SEND_FAILED', message: error.message });
-            sendResponse({ ok: false, error: error.message });
-          });
-        return true;
-      }
-    });
-  }
+  helpers.attachStandardBridgeListener({
+    adapter: 'gemini',
+    answer,
+    isGenerating: () => input.generationLooksActive(input.frontendFromUrl()),
+    submitPrompt,
+    stopWatcher,
+    emit
+  });
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {

@@ -1,6 +1,16 @@
 (() => {
   // Share capture lifecycle, not provider input or submission decisions.
-  function createResponseWatcher({ input, answer, emit }) {
+  function createResponseWatcher({
+    input,
+    answer,
+    emit,
+    readTurn = null,
+    isGenerating: checkGenerating = null,
+    observerOptions = null,
+    reliableSettleMs = 1500,
+    noSignalSettleMs = 15000,
+    onFinalize = null
+  }) {
     const active = new Map();
     const GENERATION_HEARTBEAT_MS = 15000;
 
@@ -31,6 +41,7 @@
       const watcher = {
         baselineCount: baseline.count,
         baselineText: baseline.text,
+        baseline,
         lastText: '',
         lastChangedAt: Date.now(),
         started: false,
@@ -43,14 +54,25 @@
         timeout: null
       };
 
+      function currentTurn() {
+        if (typeof readTurn === 'function') return readTurn(watcher);
+        const nodes = answer.assistantNodes();
+        const text = nodes.length ? answer.getTurnAssistantText(nodes, watcher.baselineCount) : '';
+        return { nodes, text };
+      }
+
       function finalize() {
-        const finalText = answer.getTurnAssistantText(answer.assistantNodes(), watcher.baselineCount) || watcher.lastText;
-        emit({ type: 'response_final', requestId, text: finalText });
+        const finalText = currentTurn().text || watcher.lastText;
+        if (typeof onFinalize === 'function') onFinalize(requestId, finalText, watcher);
+        else emit({ type: 'response_final', requestId, text: finalText });
         stopWatcher(requestId);
       }
 
       function sample() {
-        const isGenerating = input.generationLooksActive();
+        const { nodes, text } = currentTurn();
+        const isGenerating = typeof checkGenerating === 'function'
+          ? !!checkGenerating({ nodes, text, watcher })
+          : !!input.generationLooksActive();
         reportGenerationActivity(watcher, requestId, isGenerating);
         if (isGenerating) {
           watcher.sawGenerating = true;
@@ -60,9 +82,7 @@
           reportGenerationActivity(watcher, requestId, false, true);
         }
 
-        const nodes = answer.assistantNodes();
         if (!nodes.length) return;
-        const text = answer.getTurnAssistantText(nodes, watcher.baselineCount);
         const isNewNode = nodes.length > watcher.baselineCount;
         const changedExisting = text && text !== watcher.baselineText;
         if (!isNewNode && !changedExisting && !watcher.started) return;
@@ -80,13 +100,15 @@
         const now = Date.now();
         const stableFor = now - watcher.lastChangedAt;
         if (watcher.sawGenerating) {
-          if (now - watcher.generatingEndedAt >= 1500 && stableFor >= 1500) return finalize();
+          if (watcher.generatingEndedAt && now - watcher.generatingEndedAt >= reliableSettleMs && stableFor >= reliableSettleMs) return finalize();
+          return;
         }
-        if (!watcher.sawGenerating && stableFor >= 15000) finalize();
+        const settleLimit = typeof noSignalSettleMs === 'function' ? noSignalSettleMs(watcher.lastText, watcher) : noSignalSettleMs;
+        if (stableFor >= settleLimit) finalize();
       }
 
       watcher.observer = new MutationObserver(sample);
-      watcher.observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      watcher.observer.observe(document.body, observerOptions || { subtree: true, childList: true, characterData: true });
       watcher.timer = setInterval(sample, 400);
       watcher.timeout = null;
       active.set(requestId, watcher);

@@ -25,10 +25,15 @@ function providerIds() {
 }
 
 test('every live-qualification provider adapter accepts standardized qualification metadata', () => {
+  const helperCode = fs.readFileSync(path.resolve(ROOT, 'provider-content-helpers.js'), 'utf8');
   for (const providerId of providerIds()) {
     const code = source(providerId);
     assert.match(code, /qualification\s*=\s*null/, providerId);
-    assert.match(code, /msg\.qualification\s*\|\|\s*null/, providerId);
+    assert.ok(
+      /msg\.qualification\s*\|\|\s*null/.test(code)
+        || (/attachStandardBridgeListener\(/.test(code) && /msg\.qualification\s*\|\|\s*null/.test(helperCode)),
+      providerId
+    );
     assert.match(code, /exactOnce/, providerId);
   }
 });

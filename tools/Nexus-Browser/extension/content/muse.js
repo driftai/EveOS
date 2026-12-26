@@ -8,11 +8,13 @@
     || (typeof module !== 'undefined' && module.exports ? require('./muse-answer.js') : null);
   const promptDelivery = globalThis.BrowserAiBridgePromptDelivery
     || (typeof module !== 'undefined' && module.exports ? require('./prompt-delivery.js') : null);
+  const responseWatcher = globalThis.BrowserAiBridgeProviderResponseWatcher
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-response-watcher.js') : null);
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
 
-  if (!input || !answer || !promptDelivery) throw new Error('Muse bridge modules were not loaded in the expected order.');
+  if (!input || !answer || !promptDelivery || !responseWatcher || !helpers) throw new Error('Muse bridge modules were not loaded in the expected order.');
 
-  const active = new Map();
-  const GENERATION_HEARTBEAT_MS = 15000;
   const RELIABLE_GENERATION_SETTLE_MS = 1500;
   const COMPLETE_NO_SIGNAL_SETTLE_MS = 5000;
   const NO_SIGNAL_SETTLE_MS = 15000;
@@ -40,118 +42,31 @@
     return /[.!?…\)\]\}"'\`]$/.test(text);
   }
 
-  function emit(payload) {
-    try { chrome.runtime.sendMessage(payload); } catch {}
-  }
-
-  function stopWatcher(requestId) {
-    const watcher = active.get(requestId);
-    if (!watcher) return;
-    watcher.observer?.disconnect();
-    clearInterval(watcher.timer);
-    clearTimeout(watcher.timeout);
-    active.delete(requestId);
-  }
-
-  function reportGenerationActivity(watcher, requestId, isGenerating, force = false) {
-    const stamp = Date.now();
-    const state = isGenerating ? 'active' : 'idle';
-    if (isGenerating) {
-      if (!force && watcher.lastGenerationState === 'active'
-          && stamp - watcher.lastHeartbeatAt < GENERATION_HEARTBEAT_MS) return;
-    } else if (!force && watcher.lastGenerationState !== 'active') {
-      return;
+  const emit = (payload) => { try { chrome.runtime.sendMessage(payload); } catch {} };
+  const { watchResponse, stopWatcher } = responseWatcher.createResponseWatcher({
+    input,
+    answer,
+    emit,
+    isGenerating: ({ text, watcher }) => input.generationLooksActive() || (!!watcher.baseline?.holdAsyncProgress && asyncProgressText(text)),
+    reliableSettleMs: RELIABLE_GENERATION_SETTLE_MS,
+    noSignalSettleMs: (text) => (looksCompleteAssistantText(text) ? COMPLETE_NO_SIGNAL_SETTLE_MS : NO_SIGNAL_SETTLE_MS),
+    observerOptions: { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy', 'data-testid', 'data-state'] },
+    onFinalize: (requestId, finalText, watcher) => {
+      const observedAt = Date.now();
+      emit({
+        type: 'response_final',
+        requestId,
+        text: finalText,
+        observedAt,
+        detail: {
+          adapterSettleMs: Math.max(0, observedAt - (watcher.generatingEndedAt || watcher.lastChangedAt)),
+          stableForMs: Math.max(0, observedAt - watcher.lastChangedAt),
+          reliableGeneration: watcher.sawGenerating
+        }
+      });
     }
-    watcher.lastGenerationState = state;
-    watcher.lastHeartbeatAt = stamp;
-    emit({ type: 'response_activity', requestId, isGenerating, generationState: state, observedAt: stamp });
-  }
-
-  function watchResponse(requestId, baseline) {
-    const watcher = {
-      baselineCount: baseline.count,
-      baselineText: baseline.text,
-      lastText: '',
-      lastChangedAt: Date.now(),
-      started: false,
-      sawGenerating: false,
-      generatingEndedAt: 0,
-      lastHeartbeatAt: 0,
-      lastGenerationState: 'unknown',
-      holdAsyncProgress: !!baseline.holdAsyncProgress,
-      observer: null,
-      timer: null,
-      timeout: null
-    };
-
-    function finalize() {
-      const finalText = answer.getTurnAssistantText(answer.assistantNodes(), watcher.baselineCount) || watcher.lastText;
-      const observedAt = Date.now(); emit({ type: 'response_final', requestId, text: finalText, observedAt, detail: { adapterSettleMs: Math.max(0, observedAt - (watcher.generatingEndedAt || watcher.lastChangedAt)), stableForMs: Math.max(0, observedAt - watcher.lastChangedAt), reliableGeneration: watcher.sawGenerating } });
-      stopWatcher(requestId);
-    }
-
-    function sample() {
-      const nativeGenerating = input.generationLooksActive();
-      const nodes = answer.assistantNodes();
-      const text = nodes.length ? answer.getTurnAssistantText(nodes, watcher.baselineCount) : '';
-      const deferredProgress = watcher.holdAsyncProgress && asyncProgressText(text);
-      const isGenerating = nativeGenerating || deferredProgress;
-      reportGenerationActivity(watcher, requestId, isGenerating);
-      if (isGenerating) {
-        watcher.sawGenerating = true;
-        watcher.generatingEndedAt = 0;
-      } else if (watcher.sawGenerating && !watcher.generatingEndedAt) {
-        watcher.generatingEndedAt = Date.now();
-        reportGenerationActivity(watcher, requestId, false, true);
-      }
-
-      if (!nodes.length) return;
-      const isNewNode = nodes.length > watcher.baselineCount;
-      const changedExisting = text && text !== watcher.baselineText;
-      if (!isNewNode && !changedExisting && !watcher.started) return;
-      if (!text) return;
-
-      watcher.started = true;
-      if (text !== watcher.lastText) {
-        watcher.lastText = text;
-        watcher.lastChangedAt = Date.now();
-        emit({ type: 'response_partial', requestId, text });
-        return;
-      }
-
-      if (isGenerating) return;
-      const now = Date.now();
-      const stableFor = now - watcher.lastChangedAt;
-      if (watcher.sawGenerating) {
-        if (watcher.generatingEndedAt && now - watcher.generatingEndedAt >= RELIABLE_GENERATION_SETTLE_MS && stableFor >= RELIABLE_GENERATION_SETTLE_MS) finalize();
-        return;
-      }
-      const settleMs = looksCompleteAssistantText(watcher.lastText) ? COMPLETE_NO_SIGNAL_SETTLE_MS : NO_SIGNAL_SETTLE_MS;
-      if (stableFor >= settleMs) finalize();
-    }
-
-    watcher.observer = new MutationObserver(sample);
-    watcher.observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['aria-busy', 'data-testid', 'data-state']
-    });
-    watcher.timer = setInterval(sample, 400);
-    watcher.timeout = null;
-    active.set(requestId, watcher);
-  }
-
-  function dispatchComposerEnter(composer) {
-    const keyOptions = {
-      key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
-      bubbles: true, cancelable: true
-    };
-    composer.dispatchEvent(new KeyboardEvent('keydown', keyOptions));
-    composer.dispatchEvent(new KeyboardEvent('keypress', keyOptions));
-    composer.dispatchEvent(new KeyboardEvent('keyup', keyOptions));
-  }
+  });
+  const dispatchComposerEnter = (composer) => helpers.dispatchComposerEnter(composer);
 
   async function waitForComposer({
     findComposer = input.findComposer,

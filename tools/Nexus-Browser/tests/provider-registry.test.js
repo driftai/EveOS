@@ -46,6 +46,7 @@ test('ChatGPT provider owns chatgpt.com root and conversation routes', () => {
   assert.deepEqual(chatgpt.urlPrefixes, ['https://chatgpt.com/']);
   assert.deepEqual(chatgpt.contentScripts, [
     'content/provider-adapter-revision.js',
+    'content/provider-content-helpers.js',
     'content/response-deadline.js',
     'content/chatgpt-page-state.js',
     'content/chatgpt-input.js',
@@ -70,6 +71,7 @@ test('Gemini provider owns both Gemini app and AI Studio without creating a seco
   assert.deepEqual(gemini.urlPrefixes, ['https://gemini.google.com/', 'https://aistudio.google.com/']);
   assert.deepEqual(gemini.contentScripts, [
     'content/provider-adapter-revision.js',
+    'content/provider-content-helpers.js',
     'content/gemini-input.js',
     'content/gemini-answer.js',
     'content/gemini.js',
@@ -87,9 +89,11 @@ test('Muse provider owns the authenticated muse.ai app and advertises agent-nati
   assert.deepEqual(muse.urlPrefixes, ['https://muse.ai/']);
   assert.deepEqual(muse.contentScripts, [
     'content/provider-adapter-revision.js',
+    'content/provider-content-helpers.js',
     'content/prompt-delivery.js',
     'content/muse-input.js',
     'content/muse-answer.js',
+    'content/provider-response-watcher.js',
     'content/muse.js',
     'content/dex-provider-control.js',
     'content/machine-file-actions.js',

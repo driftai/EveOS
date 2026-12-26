@@ -2,6 +2,9 @@
   if (typeof window !== 'undefined' && globalThis.__browserAiBridgeDeepSeekInputLoaded) return;
   if (typeof window !== 'undefined') globalThis.__browserAiBridgeDeepSeekInputLoaded = true;
 
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
+
   function visible(element) {
     if (!element) return false;
     const style = getComputedStyle(element);
@@ -26,46 +29,11 @@
   }
 
   function setComposerText(composer, text) {
-    composer.focus();
-    const isTextarea = composer.tagName === 'TEXTAREA' || composer instanceof HTMLTextAreaElement;
-    const isInput = composer.tagName === 'INPUT' || composer instanceof HTMLInputElement;
-
-    if (isTextarea || isInput) {
-      const proto = Object.getPrototypeOf(composer);
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
-        || Object.getOwnPropertyDescriptor((isTextarea ? HTMLTextAreaElement : HTMLInputElement).prototype, 'value')?.set;
-      if (setter) setter.call(composer, text);
-      else composer.value = text;
-      if (composer._valueTracker) {
-        try { composer._valueTracker.setValue(''); } catch {}
-      }
-      try {
-        composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-      } catch {
-        composer.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      composer.dispatchEvent(new Event('change', { bubbles: true }));
-      return;
-    }
-
-    if (composer.isContentEditable) {
-      const range = document.createRange();
-      range.selectNodeContents(composer);
-      const selection = getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      let inserted = false;
-      try { inserted = document.execCommand('insertText', false, text); } catch {}
-      if (!inserted) composer.textContent = text;
-      try {
-        composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-      } catch {
-        composer.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      return;
-    }
-
-    throw new Error('Unsupported DeepSeek composer element.');
+    return helpers.setComposerTextValue(composer, text, {
+      errorLabel: 'Unsupported DeepSeek composer element.',
+      clearValueTracker: true,
+      dispatchChangeOnEditable: false
+    });
   }
 
   function findSendControl(composer) {

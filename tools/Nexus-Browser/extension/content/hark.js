@@ -6,18 +6,13 @@
     || (typeof module !== 'undefined' && module.exports ? require('./hark-input.js') : null);
   const answer = globalThis.BrowserAiBridgeHarkAnswer
     || (typeof module !== 'undefined' && module.exports ? require('./hark-answer.js') : null);
-  if (!input || !answer) throw new Error('Hark bridge modules were not loaded in the expected order.');
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
+  if (!input || !answer || !helpers) throw new Error('Hark bridge modules were not loaded in the expected order.');
 
   const active = new Map();
   const GENERATION_HEARTBEAT_MS = 15000;
-
-  function emit(payload) {
-    try { chrome.runtime.sendMessage(payload); } catch {}
-  }
-
-  function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
+  const emit = (payload) => { try { chrome.runtime.sendMessage(payload); } catch {} };
 
   function escapeRegExp(value) {
     return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -134,43 +129,12 @@
     active.set(requestId, watcher);
   }
 
-  async function waitForComposerText(composer, text, timeoutMs = 1000) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (input.composerContainsText(composer, text)) return true;
-      await sleep(40);
-    }
-    return input.composerContainsText(composer, text);
-  }
-
-  async function waitForDeparture(composer, text, timeoutMs = 1800) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (!input.composerContainsText(composer, text)) return true;
-      await sleep(50);
-    }
-    return !input.composerContainsText(composer, text);
-  }
-
-  async function waitForSendControl(composer, timeoutMs = 1500) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const control = input.findSendControl(composer);
-      if (control) return control;
-      await sleep(50);
-    }
-    return input.findSendControl(composer);
-  }
-
+  const waitForComposerText = (composer, text, timeoutMs = 1000) => helpers.waitUntil(() => input.composerContainsText(composer, text), timeoutMs, 40);
+  const waitForDeparture = (composer, text, timeoutMs = 1800) => helpers.waitUntil(() => !input.composerContainsText(composer, text), timeoutMs, 50);
+  const waitForSendControl = (composer, timeoutMs = 1500) => helpers.waitUntil(() => input.findSendControl(composer), timeoutMs, 50);
   function dispatchEnter(composer) {
-    const options = {
-      key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
-      bubbles: true, cancelable: true, composed: true
-    };
     composer.focus?.();
-    composer.dispatchEvent(new KeyboardEvent('keydown', options));
-    composer.dispatchEvent(new KeyboardEvent('keypress', options));
-    composer.dispatchEvent(new KeyboardEvent('keyup', options));
+    helpers.dispatchComposerEnter(composer, { composed: true });
   }
 
   async function submitPrompt(requestId, text, { qualification = null } = {}) {
@@ -208,37 +172,14 @@
     }
   }
 
-  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg.type === 'bridge_ping') {
-        sendResponse({ ok: true, adapter: 'hark' });
-        return;
-      }
-      if (msg.type === 'capture_latest') {
-        const text = answer.latestAssistantText();
-        const isGenerating = !!input.generationLooksActive();
-        sendResponse({
-          ok: true,
-          text,
-          isGenerating,
-          generationState: isGenerating ? 'active' : 'idle',
-          observedAt: Date.now(),
-          completenessHint: isGenerating ? 'unknown' : 'settled'
-        });
-        return;
-      }
-      if (msg.type === 'send_prompt') {
-        submitPrompt(msg.requestId, msg.text, { qualification: msg.qualification || null })
-          .then(() => sendResponse({ ok: true }))
-          .catch((error) => {
-            stopWatcher(msg.requestId);
-            emit({ type: 'adapter_error', requestId: msg.requestId, code: 'PROMPT_SEND_FAILED', message: error.message });
-            sendResponse({ ok: false, error: error.message });
-          });
-        return true;
-      }
-    });
-  }
+  helpers.attachStandardBridgeListener({
+    adapter: 'hark',
+    answer,
+    isGenerating: () => input.generationLooksActive(),
+    submitPrompt,
+    stopWatcher,
+    emit
+  });
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {

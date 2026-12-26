@@ -2,6 +2,9 @@
   if (typeof window !== 'undefined' && globalThis.__browserAiBridgeClaudeActivityLoaded) return;
   if (typeof window !== 'undefined') globalThis.__browserAiBridgeClaudeActivityLoaded = true;
 
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
+
   const searchHelpers = globalThis.BrowserAiBridgeClaudeActivitySearch
     || (typeof module !== 'undefined' && module.exports ? require('./claude-activity-search.js') : null);
   const commandHelpers = globalThis.BrowserAiBridgeClaudeActivityCommand
@@ -10,7 +13,6 @@
     throw new Error('Claude activity helpers were not loaded before claude-activity.js.');
   }
 
-  const sessions = new Map();
   const RESPONSE_SELECTOR = '.standard-markdown, .progressive-markdown';
   const STATUS_HEADER_SELECTOR = '.row-start-1';
   const TOOL_SUMMARY_RE = /\b(?:searched the web|read\s+(?:a|[\d,]+)\s+pages?|recalled memory|added to memory|web search|used\s+(?:a|[\d,]+)\s+tools?|ran\s+(?:a|[\d,]+)\s+(?:tools?|commands?)|ran\s+(?:a\s+)?command)\b/i;
@@ -287,67 +289,13 @@
     return { events: turns.flatMap(eventsForTurn) };
   }
 
-  function emit(payload) {
-    try { chrome.runtime.sendMessage(payload); } catch {}
-  }
-
-  function stopSession(requestId, emitFinal = true) {
-    const session = sessions.get(requestId);
-    if (!session) return;
-    if (emitFinal) session.sample(true);
-    session.observer?.disconnect();
-    clearInterval(session.timer);
-    clearTimeout(session.timeout);
-    sessions.delete(requestId);
-  }
-
-  function startSession(requestId) {
-    for (const existing of [...sessions.keys()]) stopSession(existing, false);
-    const baselineTurns = new Set(assistantTurns());
-    const session = {
-      baselineTurns,
-      lastSignature: '',
-      observer: null,
-      timer: null,
-      timeout: null,
-      sample: null
-    };
-
-    session.sample = (final = false) => {
-      const activity = snapshot(baselineTurns);
-      const signature = JSON.stringify(activity);
-      if (!final && signature === session.lastSignature) return;
-      session.lastSignature = signature;
-      if (!activity.events.length && !final) return;
-      emit({ type: 'activity_update', requestId, activity, final });
-    };
-
-    session.observer = new MutationObserver(() => session.sample(false));
-    session.observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['aria-expanded', 'data-is-streaming']
-    });
-    session.timer = setInterval(() => session.sample(false), 500);
-    session.timeout = setTimeout(() => stopSession(requestId, true), 300000);
-    sessions.set(requestId, session);
-  }
-
-  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg.type === 'claude_activity_ping') {
-        sendResponse({ ok: true, adapter: 'claude-visible-activity' });
-        return;
-      }
-      if (msg.type === 'send_prompt' && msg.requestId) {
-        startSession(msg.requestId);
-        return;
-      }
-      if (msg.type === 'activity_stop' && msg.requestId) stopSession(msg.requestId, true);
-    });
-  }
+  helpers.attachActivitySessionRuntime({
+    assistantTurns,
+    snapshot,
+    pingType: 'claude_activity_ping',
+    adapterName: 'claude-visible-activity',
+    attributeFilter: ['aria-expanded', 'data-is-streaming']
+  });
 
   const api = {
     assistantTurns,

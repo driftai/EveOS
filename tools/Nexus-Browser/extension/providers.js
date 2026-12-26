@@ -352,6 +352,7 @@
             'content/prompt-delivery.js',
             'content/muse-input.js',
             'content/muse-answer.js',
+            'content/provider-response-watcher.js',
             'content/muse.js'
           ],
           globals: [
@@ -361,7 +362,8 @@
             '__browserAiBridgeMuseLoaded',
             'BrowserAiBridgePromptDelivery',
             'BrowserAiBridgeMuseInput',
-            'BrowserAiBridgeMuseAnswer'
+            'BrowserAiBridgeMuseAnswer',
+            'BrowserAiBridgeProviderResponseWatcher'
           ]
         }
       ]
@@ -370,8 +372,8 @@
     const providerGroups = provider.groups.map((group) => group.expectedAdapter === provider.id
       ? {
           ...group,
-          files: [ADAPTER_REVISION_FILE, ...group.files],
-          globals: [...ADAPTER_REVISION_GLOBALS, ...group.globals]
+          files: [ADAPTER_REVISION_FILE, 'content/provider-content-helpers.js', ...group.files],
+          globals: [...ADAPTER_REVISION_GLOBALS, 'BrowserAiBridgeProviderContentHelpers', ...group.globals]
         }
       : group);
     const groups = [...providerGroups, PROVIDER_CONTROL_GROUP, PROVIDER_HEALTH_GROUP];

@@ -11,27 +11,13 @@
 
   const responseWatcher = globalThis.BrowserAiBridgeProviderResponseWatcher
     || (typeof module !== 'undefined' && module.exports ? require('./provider-response-watcher.js') : null);
-  if (!responseWatcher) throw new Error('Provider response watcher was not loaded in the expected order.');
+  const helpers = globalThis.BrowserAiBridgeProviderContentHelpers
+    || (typeof module !== 'undefined' && module.exports ? require('./provider-content-helpers.js') : null);
+  if (!responseWatcher || !helpers) throw new Error('Provider response watcher was not loaded in the expected order.');
 
-  function emit(payload) {
-    try { chrome.runtime.sendMessage(payload); } catch {}
-  }
-
+  const emit = (payload) => { try { chrome.runtime.sendMessage(payload); } catch {} };
   const { watchResponse, stopWatcher } = responseWatcher.createResponseWatcher({ input, answer, emit });
-
-  function dispatchComposerEnter(composer) {
-    const keyOptions = {
-      key: 'Enter',
-      code: 'Enter',
-      keyCode: 13,
-      which: 13,
-      bubbles: true,
-      cancelable: true
-    };
-    composer.dispatchEvent(new KeyboardEvent('keydown', keyOptions));
-    composer.dispatchEvent(new KeyboardEvent('keypress', keyOptions));
-    composer.dispatchEvent(new KeyboardEvent('keyup', keyOptions));
-  }
+  const dispatchComposerEnter = (composer) => helpers.dispatchComposerEnter(composer);
 
   async function submitPrompt(requestId, text, { qualification = null } = {}) {
     const composer = input.findComposer();
@@ -46,25 +32,11 @@
     };
 
     input.setComposerText(composer, text);
-    let sendControl = null;
-    const started = Date.now();
-    while (Date.now() - started < 1500) {
-      sendControl = input.findSendControl(composer);
-      if (sendControl) break;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    const sendControl = await helpers.waitUntil(() => input.findSendControl(composer), 1500, 50);
 
     const exactOnce = qualification?.exactOnce === true;
-    const composerText = () => String(composer?.value ?? composer?.innerText ?? composer?.textContent ?? '').replace(/\s+/g, ' ').trim();
-    const departed = async () => {
-      const wanted = String(text || '').replace(/\s+/g, ' ').trim();
-      const deadline = Date.now() + 1500;
-      while (Date.now() < deadline) {
-        if (!composerText().includes(wanted)) return true;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      return !composerText().includes(wanted);
-    };
+    const wanted = String(text || '').replace(/\s+/g, ' ').trim();
+    const departed = () => helpers.waitUntil(() => !helpers.normalizedComposerText(composer).includes(wanted), 1500, 50);
     watchResponse(requestId, baseline);
     if (sendControl) {
       if (input.isUnsafeSendControl?.(sendControl)) {
@@ -84,37 +56,14 @@
     }
   }
 
-  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      if (msg.type === 'bridge_ping') {
-        sendResponse({ ok: true, adapter: 'grok' });
-        return;
-      }
-      if (msg.type === 'capture_latest') {
-        const text = answer.latestAssistantText();
-        const isGenerating = !!input.generationLooksActive();
-        sendResponse({
-          ok: true,
-          text,
-          isGenerating,
-          generationState: isGenerating ? 'active' : 'idle',
-          observedAt: Date.now(),
-          completenessHint: isGenerating ? 'unknown' : 'settled'
-        });
-        return;
-      }
-      if (msg.type === 'send_prompt') {
-        submitPrompt(msg.requestId, msg.text, { qualification: msg.qualification || null })
-          .then(() => sendResponse({ ok: true }))
-          .catch((error) => {
-            stopWatcher(msg.requestId);
-            emit({ type: 'adapter_error', requestId: msg.requestId, code: 'PROMPT_SEND_FAILED', message: error.message });
-            sendResponse({ ok: false, error: error.message });
-          });
-        return true;
-      }
-    });
-  }
+  helpers.attachStandardBridgeListener({
+    adapter: 'grok',
+    answer,
+    isGenerating: () => input.generationLooksActive(),
+    submitPrompt,
+    stopWatcher,
+    emit
+  });
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { ...input, ...answer, watchResponse, submitPrompt, stopWatcher, dispatchComposerEnter };
