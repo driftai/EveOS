@@ -18,6 +18,7 @@ const check = (condition, message) => { if (!condition) fails.push(message); };
 function runLegacyApplyGuard() {
     const calls = [];
     const noOp = () => {};
+    const linkWrites = [];
     const dataStore = {
         captureReady: true,
         applySharedReady: true,
@@ -43,7 +44,7 @@ function runLegacyApplyGuard() {
         buildFolderMaps: () => ({}),
         collectFolderSubtreeIds: () => new Set(),
         mergeFolderSubtree: noOp,
-        setLinks: noOp,
+        setLinks: (links) => { linkWrites.push(links); },
         setConfig: noOp,
         setBookmarkFolders: noOp,
         setQuickPins: noOp,
@@ -73,6 +74,13 @@ function runLegacyApplyGuard() {
     const legacyNested = { music: [{ id: 'm1' }], marker: 'legacy-nested' };
     dataStore.applyState({ bookmarks: { config: { audioflix: legacyNested } } });
     check(calls.length === 2 && calls[1].value.marker === 'legacy-nested', 'legacy nested Audioflix backup lost compatibility');
+
+    // A held core startup (journal recovery, epoch admission) must not apply an imported bookmark.
+    const bookmark = { metadata: { workspaceId: 'ws-1' }, bookmarks: { links: [{ id: 'b1', url: 'https://example.com' }] } };
+    window.__eveCoreStartupHold = { reason: 'journal-unverified' };
+    check(dataStore.applyBookmarkState(bookmark) === false && linkWrites.length === 0, 'bookmark import applied while core startup was held');
+    window.__eveCoreStartupHold = null;
+    check(dataStore.applyBookmarkState(bookmark) === true && linkWrites.length === 1, 'bookmark import was refused after the startup hold cleared');
 }
 
 function createBackupHarness(initialState = {}, options = {}) {
