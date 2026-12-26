@@ -8,7 +8,7 @@ import * as wfConfig from '../tools/WatchFusion/src/server/config.js';
 import { parseYoutubeUrl, youtubeUrlFromId } from '../tools/WatchFusion/src/server/youtube.js';
 import { directMediaProvider } from '../tools/WatchFusion/src/server/direct-media-provider.js';
 import { findMediaProvider, listMediaProviders, registerMediaProvider } from '../tools/WatchFusion/src/server/media-provider-registry.js';
-import { hardenNuvioYoutubeProxyHtml, isNuvioBuilt, parsePropertiesFile } from '../tools/WatchFusion/src/server/nuvio-config.js';
+import { discoverBackend, hardenNuvioYoutubeProxyHtml, isNuvioBuilt, parsePropertiesFile } from '../tools/WatchFusion/src/server/nuvio-config.js';
 import { createPlayoutCoordinator, TIMING_VERSION } from '../tools/WatchFusion/src/server/playout-coordinator.js';
 import { clientBuild, createRoomUpdateCoordinator, publisherReady, stampClientBundle } from '../tools/WatchFusion/src/server/room-update-coordinator.js';
 
@@ -47,7 +47,9 @@ test('WatchFusion config, youtube parser, and media provider registry resolve ex
   assert.equal(findMediaProvider('https://example.com/episode/1').id, 'browser-page');
 });
 
-test('WatchFusion nuvio-config parses property files, checks dist completeness, and hardens youtube proxy HTML', () => {
+test('WatchFusion nuvio-config parses property files, checks dist completeness, and hardens youtube proxy HTML', async () => {
+  assert.deepEqual(await discoverBackend(''), {});
+  assert.deepEqual(await discoverBackend('http://127.0.0.1:9999'), {});
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-nuvio-cfg-'));
   try {
     const props = path.join(dir, 'nuvio.properties');

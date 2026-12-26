@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -186,6 +187,71 @@ class WorldBookRuntimeContractTests(unittest.TestCase):
         self.assertEqual(int_state["integrity"]["intentionalScaffoldingIds"], ["a", "b"])
         self.assertEqual(int_state["integrity"]["preferences"], {})
         self.assertFalse(rt["ensure_integrity_state"](int_state))
+
+    def test_foundation_transfer_snapshot_and_narration_document_contracts(self):
+        rt = self.rt
+        # 00_foundation.py
+        root = rt["default_virtual_root"]()
+        self.assertEqual(root["id"], "root")
+        self.assertTrue(any(c["name"] == "Characters" for c in root["children"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "out.json"
+            rt["atomic_write_json"](target, {"ok": True, "v": 2})
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"ok": True, "v": 2})
+
+            # 40_transfer.py
+            chars = root["children"][0]
+            chars["sharedTags"] = ["CoreCast"]
+            hero = rt["default_virtual_node"]("file", "Aria")
+            hero["tags"] = ["Protagonist"]
+            hero["visibleTags"] = ["Protagonist"]
+            chars["children"].append(hero)
+            self.assertIs(rt["find_virtual_node"](root, hero["id"]), hero)
+            self.assertIsNone(rt["find_virtual_node"](root, "missing-id"))
+            self.assertEqual(rt["unique_virtual_name"](chars, "Aria"), "Aria (Imported 2)")
+            self.assertEqual(rt["unique_virtual_name"](chars, "NewChar"), "NewChar")
+            self.assertEqual(rt["safe_zip_component"]("CON.txt"), "_CON.txt")
+            self.assertEqual(rt["safe_zip_component"]('a<b>c:d.'), "a_b_c_d")
+
+            # 60_snapshot_import.py
+            prev_state = rt["STATE"]
+            try:
+                rt["STATE"] = {"virtualRoot": root, "tagAutomation": {"pathTagsEnabled": True}}
+                path_recs = rt["virtual_path_records"](hero["id"])
+                self.assertEqual([n["name"] for n in path_recs], ["World Book", "Characters", "Aria"])
+                eff = rt["virtual_effective_tag_details"](hero["id"])
+                by_name = {d["name"]: d for d in eff}
+                self.assertEqual(by_name["Protagonist"]["visible"], True)
+                self.assertEqual(by_name["CoreCast"]["sources"][0]["type"], "shared")
+                self.assertEqual(rt["virtual_effective_tags"](hero["id"]), ["Protagonist", "CoreCast"])
+                meta = []
+                entries = rt["virtual_zip_entries"](hero, ["World Book"], meta)
+                self.assertEqual(len(meta), 1)
+                self.assertTrue(len(entries) >= 1)
+            finally:
+                rt["STATE"] = prev_state
+
+            snap_name = rt["normalize_import_name"]({"project": {"title": "Eldoria"}, "exportedAt": "2026-12-26T10:11:12Z"})
+            self.assertEqual(snap_name, "Eldoria — 2026-12-26T10-11-12")
+
+            # 72_narration_documents.py
+            self.assertEqual(rt["narration_safe_id"]("reader-abc_123"), "reader-abc_123")
+            with self.assertRaises(ValueError):
+                rt["narration_safe_id"]("../escape")
+            self.assertEqual(rt["decode_narration_text"]("Hello world".encode("utf-8-sig")), "Hello world")
+
+            html_file = Path(tmp) / "chapter.html"
+            html_file.write_text("<html><head><style>p{color:red}</style><script>bad()</script></head><body><h1>Ch 1</h1><p>First line.</p></body></html>", encoding="utf-8")
+            extracted, fmt = rt["extract_narration_text"](html_file)
+            self.assertEqual(fmt, "html")
+            self.assertIn("Ch 1", extracted)
+            self.assertIn("First line.", extracted)
+            self.assertNotIn("bad()", extracted)
+
+            bad_file = Path(tmp) / "blob.bin"
+            bad_file.write_bytes(b"\x00\x01")
+            with self.assertRaises(ValueError):
+                rt["extract_narration_text"](bad_file)
 
 
 if __name__ == "__main__":

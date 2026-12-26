@@ -100,6 +100,11 @@ test('audioflix.transport formats times, persists durations, renders controls, a
     assert.equal(updates.length, 1);
     const resolvedItem = { id: 'm2', type: 'music', url: 'https://provider.test/track/1', duration: 0 };
     assert.equal(await tr.probeItem(resolvedItem, 'music', { resolveProvider: true }), 245);
+    windowObj.EveAudioflixAudioSource.needsResolution = () => false;
+    const directHttp = { id: 'm3', type: 'music', url: 'https://cdn.test/direct.mp3', duration: 0 };
+    assert.equal(await tr.probeItem(directHttp, 'music'), 95);
+    const dataItem = { id: 'm4', type: 'music', url: 'data:audio/wav;base64,AA==', duration: 0 };
+    assert.equal(await tr.probeItem(dataItem, 'music'), 95);
 
     const html = tr.render({ id: 'm1', title: 'Song', volume: 0.75, duration: 95 }, 'music');
     assert.match(html, /data-af-transport-id="m1"/);
