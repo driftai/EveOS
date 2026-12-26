@@ -1,5 +1,6 @@
 """Statement-removal probes keep killed, survived and text-pinned outcomes apart."""
 import argparse
+import contextlib, io
 import json
 import subprocess
 from pathlib import Path
@@ -60,9 +61,11 @@ class Usefulness(unittest.TestCase):
                     patch.object(usefulness, 'restore'), \
                     patch.object(usefulness, 'candidates', return_value=rows), \
                     patch.object(usefulness, 'run_check', side_effect=fake_run_check), \
-                    patch('js_measurement.verified_flow_parser', return_value=None):
+                    patch('js_measurement.verified_flow_parser', return_value=None), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
                 usefulness.cli(args)
             written = {r['path']: r for r in map(json.loads, out.read_text(encoding='utf-8').splitlines())}
+            self.assertIn(f"DEX_USEFUL survivor survive.py:{written['survive.py']['line']} extend: {written['survive.py']['ran'][0]}", printed.getvalue())
             self.assertEqual({path: r['verdict'] for path, r in written.items()},
                              {'kill.py': 'KILLED', 'survive.py': 'SURVIVED', 'pin.py': 'PINNED_ONLY'})
             self.assertEqual(written['kill.py']['caught'], 'fixture-kill')

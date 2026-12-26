@@ -321,7 +321,7 @@ def record(ctx, probe, checks, verdict, caught=None, pinned=()):
     row = probe['row']
     line = json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
                            line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
-                           caught=caught, pinned=list(pinned), checks=len(checks),
+                           caught=caught, pinned=list(pinned), checks=len(checks), ran=sorted(checks)[:3],
                            blob=row['oid'], origin=ctx['origin'],
                            checkSetSha256=hashlib.sha256(json.dumps(sorted(checks)).encode()).hexdigest())) + '\n'
     lock = ctx.get('write_lock')
@@ -416,6 +416,8 @@ def report(out):
     total = [k for v in areas.values() for k in v]
     for name, kills in sorted(areas.items()) + [('ALL', total)]:
         print(f"DEX_USEFUL {name}: killed {sum(kills)}/{len(kills)} interval {wilson(sum(kills), len(kills))}")
+    for r in [r for r in rows if r['verdict'] == 'SURVIVED' and r.get('ran')][:20]:  # Extend a check that already runs it.
+        print(f"DEX_USEFUL survivor {r['path']}:{r.get('line')} extend: {', '.join(r['ran'])}")
 
 def arguments(sub):
     p = sub.add_parser('useful', help='sampled statement-removal probes: observed vs verified')
