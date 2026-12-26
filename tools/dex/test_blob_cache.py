@@ -47,13 +47,13 @@ class BlobCacheTests(unittest.TestCase):
             repo = self._make_repo(tmp)
             snap = ae.Snapshot(repo, 'HEAD')
             paths = sorted(snap.by_path)
-            with patch.dict(os.environ, {'DEX_NO_BLOB_CACHE': '1'}):
+            with patch.object(os, 'environ', {**os.environ, 'DEX_NO_BLOB_CACHE': '1'}):
                 tok_cold = ae.token_index(snap)
                 dup_cold = ae.duplicates(snap)
                 sym_cold = ae.python_symbols(snap, tok_cold)
                 ref_cold = freshness.lane_aware_references(snap, tok_cold, paths)
 
-            with patch.dict(os.environ, {'DEX_NO_BLOB_CACHE': '0'}):
+            with patch.object(os, 'environ', {**os.environ, 'DEX_NO_BLOB_CACHE': '0'}):
                 # Seed cache
                 ae.token_index(snap)
                 ae.duplicates(snap)

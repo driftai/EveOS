@@ -243,7 +243,8 @@ class DexSpeedupsTests(unittest.TestCase):
                 cmd=[f'{sys.executable} -B check_env.py'],
             )
             env_clean = {k: v for k, v in os.environ.items() if k != 'DEX_TEST_PARSER'}
-            with patch.dict(os.environ, env_clean, clear=True), \
+            # Keep empty Git config values intact in Windows children while testing local parser discovery.
+            with patch.object(os, 'environ', env_clean), \
                     patch('js_measurement.verified_flow_parser', return_value=None), \
                     redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as ctx:
                 observe_batch.cli_batch(args)

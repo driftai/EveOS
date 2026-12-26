@@ -163,7 +163,7 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
             with self.subTest(case=name):
                 parent = self.parent.parent/f'affected-20261216T010204{index:06d}Z'
                 parent.mkdir()
-                with patch.dict(os.environ,{**base,**extra},clear=True), patch.object(execution,'ROOT',self.root):
+                with patch.object(os, 'environ', {**base,**extra}), patch.object(execution,'ROOT',self.root):
                     original = dict(os.environ)
                     gate = execution.run_gate(dict(label='fast',argv=audit.FAST),parent,
                         registry=execution.ProcessRegistry(),quiet=True,fresh_nested=True)
@@ -185,7 +185,7 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         # Outside the exact owned fresh FAST invocation, inherited settings are not scrubbed.
         import sys
         parent = self.parent.parent/'environment-scope-control'; parent.mkdir()
-        with patch.dict(os.environ,{**base,**inherited},clear=True), patch.object(execution,'ROOT',self.root):
+        with patch.object(os, 'environ', {**base,**inherited}), patch.object(execution,'ROOT',self.root):
             gate = execution.run_gate(dict(label='fast',argv=[sys.executable,'-c',
                 'import os; print(os.environ.get("GIT_PAGER"),os.environ.get("GIT_PYTHON_GIT_EXECUTABLE"),os.environ.get("GIT_PYTHON_REFRESH"))']),
                 parent,registry=execution.ProcessRegistry(),quiet=True,fresh_nested=True)

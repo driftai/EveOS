@@ -74,9 +74,14 @@ class CrossReaderGenerationTests(unittest.TestCase):
         self.assertEqual(a.DERIVED, frozenset(p for p in a._PROPORTIONAL if p == 'package.json' or p == profile
                                               or p.startswith('tools/qualification/')))
         self.assertEqual(a._PROPORTIONAL[selector], '62e774614668fd0d9ae47001b91d08d25ae5a3ea')
-        self.assertEqual({p: o for p, o in a._FAST_ASSET_GRAPH.items() if p not in a.DERIVED}, a.OWNERS)
+        self.assertEqual({p: o for p, o in a._DISCOVERY_GRAPH.items() if p not in a.DERIVED}, a.OWNERS)
         self.assertTrue(any(p.startswith('tools/audit/') for p in a.OWNERS) and log in a.OWNERS)
         self.assertTrue(a.asset_owner_generation(a._DERIVED_PRODUCERS))
+        self.assertTrue(a.asset_owner_generation(a._FAST_ASSET_GRAPH))
+        self.assertTrue(a.asset_owner_generation(a._DISCOVERY_GRAPH))
+        discovery = exact(q._DISCOVERY_EVENT_BUS)
+        for path in q._DISCOVERY_EVENT_BUS:
+            self.assertFalse(q.event_bus_owner_generation({**discovery, path: dict(mode='100644',oid='f'*40)}))
         self.assertTrue(a.asset_owner_generation({**a._FAST_ASSET_GRAPH, selector: selector_blob}))
         self.assertTrue(a.asset_owner_generation({**a._FAST_ASSET_GRAPH, selector: 'f'*40}))
         self.assertTrue(a.asset_owner_generation(a._CONVERGED))
@@ -196,7 +201,7 @@ class EventBusOwnedCaseReaderTests(unittest.TestCase):
         clean_env={k:v for k,v in os.environ.items() if k.upper() not in
                    ('NODE_OPTIONS','NODE_PATH','NPM_CONFIG_SCRIPT_SHELL','NPM_CONFIG_NODE_OPTIONS')}
         with patch.object(execution,'ROOT',self.repo),patch.object(execution.subprocess,'Popen',side_effect=synthetic), \
-                patch.dict(os.environ,clean_env,clear=True):
+                patch.object(os, 'environ', clean_env):
             gate=execution.run_gate(spec,self.run,registry=execution.ProcessRegistry(),fresh_nested=True,quiet=True)
         self.assertEqual(gate['status'],'PASS'); self.assertIn('commandEvidence',gate)
         validated=validate_manifest(json.loads((self.repo/'tools/qualification/eveos_qualification_manifest.v3.json').read_bytes()),

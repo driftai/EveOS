@@ -293,8 +293,9 @@ _MERGED_EVENT_BUS = {**EVENT_BUS_GENERATIONS[2],
     EVENT_BUS_ARGV[1]:'e8f34fe3ac0d38466903f2280c4a8375c7af6917',
     _DESKTOP_EXECUTION:'84144a64a518c6821513ea4ac7d6a1b1a6f2e2dd',
     _DESKTOP_COLLECTOR:'3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518'}
-EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS)
-
+_DISCOVERY_EVENT_BUS = {**_MERGED_EVENT_BUS, EVENT_BUS_ARGV[1]:'d2b63e9805cb78ff616289de8f80c040ad95a8e0',
+    'js/config/manifest/scripts.parts/11-scraper.search.js':'f115dcd685c1b0554a5e7b75df3cfca46397bdc0'}
+EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS)
 EVENT_BUS_DERIVED = frozenset({EVENT_BUS_ARGV[1], _DESKTOP_EXECUTION, _DESKTOP_COLLECTOR})  # owner-retired pins (2026-12-24): checked against Git at head
 def event_bus_owner_generation(exact):
     return (any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
@@ -308,7 +309,6 @@ EVENT_BUS_READERS = ('tools/dex/qualification_log_evidence.py','tools/dex/qualif
                      'tools/qualification/eveos_affected_passes.py','tools/qualification/eveos_named_unittest.py',
                      'tools/fixtures/fixture_catalog_reader.py','tools/fixtures/storage/eveos_storage_fixture_inputs.py')
 _EVENT_BUS_UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
-
 
 def event_bus_case_readback(repo, head, tree, report, report_path):
     """Verify only this prospective scoped fast receipt; absence is never a passing claim."""

@@ -11,7 +11,7 @@ def git(root, *args):
 class CheckReuse(unittest.TestCase):
     def setUp(self):
         from unittest.mock import patch
-        self.enterContext(patch.dict(os.environ))
+        self.enterContext(patch.object(os, 'environ', os.environ.copy()))
         os.environ.pop('DEX_FULL', None)  # The fixture tests default and opt-in reuse independently.
 
     def repo(self, exit_code=0):

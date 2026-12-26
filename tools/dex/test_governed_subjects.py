@@ -385,7 +385,7 @@ class HistoricalRootReceiptTests(TestCase):
             with self.assertRaisesRegex(ValueError,'no verified exact named'):
                 verify_retained_named_run(view,binding)
             grant=dict(root=str(repo),commit=head,tree=tree)
-            env=patch.dict(os.environ,{HISTORICAL_EXECUTOR_ENV:''}); env.start(); self.addCleanup(env.stop)
+            self.enterContext(patch.object(os, 'environ', {**os.environ, HISTORICAL_EXECUTOR_ENV: ''}))
             # The receipt and a self-declared view grant cannot authorize foreign imports.
             view.executorGrant=grant
             for denied in ('', '{', json.dumps(dict(grant,root=str(repo/'data'))),

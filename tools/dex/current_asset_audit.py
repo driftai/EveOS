@@ -71,7 +71,10 @@ _DERIVED_PRODUCERS = {**_PROPORTIONAL, 'tools/dex/qualification_log_evidence.py'
 _FAST_ASSET_GRAPH = {**_DERIVED_PRODUCERS,
                      'tools/audit/runtime-asset-graph.js': 'e03b4e7eca30dc7cf10472fb10f9660362e69ae8',
                      'tools/audit/sync-runtime-asset-versions.js': 'bdd0c36944eeb73a0c5a39decf15c8450835890e'}
-OWNERS = {p: oid for p, oid in _FAST_ASSET_GRAPH.items() if p not in DERIVED}
+_DISCOVERY_GRAPH = {**_FAST_ASSET_GRAPH, 'tools/dex/qualification_log_evidence.py': '1f1453a3b93a9b74097da255ac40a5b8826a61a0'}
+def _fixed(graph):
+    return {p: oid for p, oid in graph.items() if p not in DERIVED}
+OWNERS = _fixed(_DISCOVERY_GRAPH)
 
 
 def asset_owner_generation(objects):
@@ -79,7 +82,7 @@ def asset_owner_generation(objects):
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
     visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _DERIVED_PRODUCERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _fixed(_FAST_ASSET_GRAPH), _DERIVED_PRODUCERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'
