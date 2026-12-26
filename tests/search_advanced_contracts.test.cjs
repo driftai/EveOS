@@ -193,3 +193,20 @@ test('sa-index.records.chunking chunks builds, falls back on worker errors, and 
     assert.strictEqual(ctx.window.EveOS.NebulaJsonPatch, ctx.window.NebulaJsonPatch);
     assert.strictEqual(ctx.window.EveOS.SearchAdvanced.NebulaJsonPatch, ctx.window.NebulaJsonPatch);
 });
+
+test('search-advanced compact matcher folds accents, URL escapes and separators, and collects coverage tokens', () => {
+    const ctx = vm.createContext({ WeakMap, Set, Array, String, RegExp, decodeURIComponent });
+    ctx.window = ctx;
+    const abs = path.join(ROOT, SA_DIR, 'sa-index.search.compact.js');
+    vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
+    const c = ctx.EveOS.SearchAdvanced.IndexSearchCompact;
+    assert.equal(c.matchesRecord({ title: 'Spider-Man: Homecoming' }, 'spiderman'), true);
+    assert.equal(c.matchesRecord({ title: 'Pokémon Adventures' }, 'pokemon'), true);
+    assert.equal(c.matchesRecord({ url: 'https://example.com/One%20Piece' }, 'onepiece'), true);
+    assert.equal(c.matchesRecord({ path: { pathLabel: 'Manga / Shonen' } }, 'manga shonen'), true);
+    assert.equal(c.matchesRecord({ title: 'Spider-Man' }, 'sp'), false, 'needles under 3 characters never match');
+    assert.equal(c.matchesRecord({ title: 'Batman' }, 'spiderman'), false);
+    assert.equal(c.matchesRecord(null, 'anything'), false);
+    assert.deepEqual([...c.getCoverageTokens({ title: 'One Piece', searchableText: 'Piece of cake' })], ['one', 'piece', 'of', 'cake']);
+    assert.deepEqual([...c.prepare('One  Piece!').tokens], ['one', 'piece']);
+});
