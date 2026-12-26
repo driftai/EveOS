@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 const ROOT=process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
 const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
+const readPath = (rel) => path.join(ROOT,rel);
 function lab({rates=[.75,1],trusted=true,mirror=false,source=true,actualRate=true,startingError=.2,
     decoderDelayMs=()=>0,buffered=()=>true,bufferOnPlay=false,savedModel={}}={}) {
   let now=50000,position=now/1000+startingError,last=now,speed=1,ops=[];
@@ -36,7 +37,7 @@ function play(L,{end=76000,step=250}={}){
 // A gross-lag fast trial may qualify on a brief fresh window, but never on stale timing.
 function grossRecoveryLab(){
  const ctx={Math,Number,Date,Map,Set,Object,JSON};ctx.globalThis=ctx;
- vm.runInNewContext(read('public/client/viewer-release-evidence.js'),ctx);
+ vm.runInNewContext(read('public/client/viewer-release-evidence.js'), ctx, { filename: readPath('public/client/viewer-release-evidence.js') });
  const gate=ctx.WatchFusionReleaseEvidence.createTvRateRecheckGate();
  let at=0,lag=1.47,qualified=true,mirror=false,buffering=false,mode='moving',scope='room:video:epoch:seg3',precision=12,player=1,valid=true;
  const io={baseRate:1,follower:true,hostLinked:false,linkedSourceActive:()=>true,state:()=>player,valid:()=>valid,
@@ -101,7 +102,7 @@ async function run06jidhChecks(check){
  await check('WF06JIDH-07:segment change clears measured handoff without replenishing spent rejoin budget',()=>{const L=postDecoderLab();L.warmup();for(let t=5000;t<=13000;t+=250)L.tryRejoin(t);L.set(13500,{raw:'ROOM:VIDEO:4:8'});assert.equal(L.o.block(L.io.tvIdentity,13500,1.1,'rejoin',L.io),true);for(let t=14000;t<=40000;t+=250)assert.equal(L.tryRejoin(t),false);});
 }
 // TV acquisition: shortened qualified dwell, bounded residual finish, and observable blockers.
-function acquisitionLab(initial=.215){let now=0,lag=initial,qualified=true,precision=12,mode='normal',scope='room:video:epoch:seg3',valid=true,mirror=false,buffer=false,rates=[.75,1,1.25],quiet=30000,player=1;const c={};c.globalThis=c;vm.runInNewContext(read('public/client/viewer-release-evidence.js'),c);const gate=c.WatchFusionReleaseEvidence.createTvRateRecheckGate(),target=()=>30+(mode==='frozen'?0:now/1000)+(mode==='jump'&&now>=3200?.2:0),io={baseRate:1,follower:true,hostLinked:false,valid:()=>valid,linkedSourceActive:()=>true,state:()=>player,availableRates:()=>rates,referenceTrusted:()=>qualified,sourceReferenceQualified:()=>qualified,referenceUncertaintyMs:()=>precision,sourceBuffering:()=>buffer,mirrorContradicted:()=>mirror,now:()=>now,target,current:()=>target()-lag+(mode==='mismatch'?.15:0)};
+function acquisitionLab(initial=.215){let now=0,lag=initial,qualified=true,precision=12,mode='normal',scope='room:video:epoch:seg3',valid=true,mirror=false,buffer=false,rates=[.75,1,1.25],quiet=30000,player=1;const c={};c.globalThis=c;vm.runInNewContext(read('public/client/viewer-release-evidence.js'), c, { filename: readPath('public/client/viewer-release-evidence.js') });const gate=c.WatchFusionReleaseEvidence.createTvRateRecheckGate(),target=()=>30+(mode==='frozen'?0:now/1000)+(mode==='jump'&&now>=3200?.2:0),io={baseRate:1,follower:true,hostLinked:false,valid:()=>valid,linkedSourceActive:()=>true,state:()=>player,availableRates:()=>rates,referenceTrusted:()=>qualified,sourceReferenceQualified:()=>qualified,referenceUncertaintyMs:()=>precision,sourceBuffering:()=>buffer,mirrorContradicted:()=>mirror,now:()=>now,target,current:()=>target()-lag+(mode==='mismatch'?.15:0)};
 const set=(t,patch={})=>{now=t;({lag,qualified,precision,mode,scope,valid,mirror,buffer,rates,quiet,player}={lag,qualified,precision,mode,scope,valid,mirror,buffer,rates,quiet,player,...patch});};const sample=(t,patch={})=>{set(t,patch);return gate.consider({scope,nowMs:now,error:lag,io,rateHonored:false,quietStallMs:quiet,quietRejoinMs:quiet});};const observe=(t,patch={})=>{set(t,patch);gate.observeLock(scope,now,NaN,io);};const settle=(t,extra,patch={},verdict=undefined)=>{const before=io.current(),at=now,rate=lag>0?1.25:.75;set(t,{lag:lag-extra,...patch});gate.settle(scope,verdict,{probe:{nowMs:at,current:before},rate,valid:()=>valid},io);};const run=(a,b,patch=()=>({}),step=250)=>{const accepted=[];for(let t=a;t<=b;t+=step){const r=sample(t,patch(t));if(r)accepted.push([t,r.rate]);}return accepted;};return {gate,io,sample,observe,settle,run};}
 async function run06jidiChecks(check){
  await check('WF06JIDI-01:moderate lead and lag qualify after six seconds quiet plus fresh raw dwell',()=>{for(const error of [.215,-.18]){const L=acquisitionLab(error);assert.deepEqual(L.run(0,8500,t=>({quiet:t})),[[8500,error>0?1.25:.75]]);assert.equal(L.gate.snapshot().attempts,1);}});

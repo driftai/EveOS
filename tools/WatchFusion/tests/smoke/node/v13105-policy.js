@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const CLIENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'public', 'client');
-const load = (name, ctx) => { vm.runInContext(fs.readFileSync(path.join(CLIENT, name), 'utf8'), ctx); return ctx; };
+const load = (name, ctx) => { vm.runInContext(fs.readFileSync(path.join(CLIENT, name), 'utf8'), ctx, { filename: path.join(CLIENT, name) }); return ctx; };
 function context(extra = {}) {
   const ctx = {Date, Math, JSON, ...extra}; ctx.window = ctx.globalThis = ctx;
   return vm.createContext(ctx);

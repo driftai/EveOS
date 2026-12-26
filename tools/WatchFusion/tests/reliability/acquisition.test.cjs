@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),a=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const root=path.resolve(__dirname,'../../public/client');
-function load(name){const c={};vm.runInNewContext(fs.readFileSync(path.join(root,name),'utf8'),c);return c;}
+function load(name){const c={};vm.runInNewContext(fs.readFileSync(path.join(root,name), 'utf8'), c, { filename: path.join(root,name) });return c;}
 function startup(){const g=load('youtube-startup-gate.js').WatchFusionYouTubeStartup.createStartupGate();return {g,read:(t,p=t/1000,o={})=>g.running({roomId:'room',videoId:'AAAAAAAAAAA',epoch:1,segment:1,nowMs:t,current:p,playing:true,buffering:false,drift:.75,rate:1,coldFast:true,...o})};}
 test('cold advancing moderate lag qualifies at 1500ms instead of 2400ms',()=>{const x=startup();for(let t=0;t<1500;t+=250)a.equal(x.read(t).ready,false);a.equal(x.read(1500).ready,true);});
 test('ordinary corrective seek preserves qualified recovery clock but revokes cold shortcut',()=>{const x=startup();for(let t=0;t<=3000;t+=250)x.read(t);a.equal(x.read(3000).ready,true);x.g.seekIssued(false);a.equal(x.read(3100,3.1).ready,true);for(let t=3350;t<=4100;t+=250)x.read(t,3.1);a.equal(x.read(4350,3.1).ready,false);a.ok(x.g.snapshot().stalledMs>=1000);const y=startup();for(let t=0;t<=1000;t+=250)y.read(t);y.g.seekIssued(false);for(let t=1250;t<2500;t+=250)a.equal(y.read(t).ready,false);a.equal(y.read(2500).ready,true);});

@@ -276,7 +276,7 @@ export async function runPlaybackTimingChecks(check) {
     assert.match(bundle, /'client\/viewer-sync-arbiter\.js',\s*'playback-sync\.js'/, 'the arbiter loads before the viewer path');
     assert.doesNotMatch(bundle, /gentle-catchup|sync-seek-health/, 'retired controllers cannot actuate the player');
     for (const script of ['client/linked-playback-sync.js', 'client/youtube-startup-gate.js', 'client/viewer-release-evidence.js', 'client/viewer-timing-math.js', 'client/viewer-sync-arbiter.js', 'playback-sync.js']) {
-      vm.runInNewContext(fs.readFileSync(path.join(CLIENT, '..', script), 'utf8'), context);
+      vm.runInNewContext(fs.readFileSync(path.join(CLIENT, '..', script), 'utf8'), context, { filename: path.join(CLIENT, '..', script) });
     }
     const tickViewer = context.window.applyAdaptiveViewerSync;
     for (; elapsed < 9000; elapsed += 250) {

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, rel);
 
 export function world(extra = {}) {
   let now = 0, seq = 0; const timers = new Map();
@@ -75,7 +76,7 @@ export async function runV13107Checks(check) {
     p.setPlaybackRate=r=>{p.calls.push(['rate',r]);if(r!==1)starts++;
       else if(starts===4 && p.rate!==1){vetoUntil=ctx.clock()+9000;}p.rate=r;};
     p.getCurrentTime=()=>p.position+(p.rate!==1&&(starts===2||starts===3)?.055:0);
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(8000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(8000);
     assert.equal(ctx.WatchFusionZeroConverge.diagnostics().hostRateRecheck.measuredImprovement,true);
     p.position=30+ctx.clock()/1000-.075;ctx.advance(25000);
     assert.equal(starts,4);assert.ok(events.some(e=>e.kind==='zero-actuator-verification-lost'&&e.reason==='verification-context-changed'));
@@ -90,7 +91,7 @@ export async function runV13107Checks(check) {
     ctx.watchFusionPlayout.status=()=>({source:'live',reference:'linked-tab',uncertaintyMs:12});
     ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(30+ctx.clock()/1000-p.position)*1000,timelineObservedAtMs:ctx.clock()});
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(30000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(30000);
     assert.ok(Math.abs(60-p.position)*1000<=25);assert.equal(p.rate,1);
     assert.ok(p.calls.some(([kind,r])=>kind==='rate'&&r>1));
     assert.ok(p.calls.every(([kind])=>kind==='rate'));
@@ -103,7 +104,7 @@ export async function runV13107Checks(check) {
       ctx.watchFusionPlayout.status=()=>({source:'live',reference:'linked-tab',uncertaintyMs:mode==='uncertain'?36:12,mirrorContradicted:mode==='contradicted'});
       ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>mode==='disagree'?'host-source-disagrees':null};
       ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:offset*1000,timelineObservedAtMs:ctx.clock()-(mode==='stale'?601:0)});
-      vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(30000);
+      vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(30000);
       assert.equal(p.calls.length,0,mode);assert.equal(p.rate,1,mode);
     }
   });
@@ -113,7 +114,7 @@ export async function runV13107Checks(check) {
       let applications=0;
       Object.assign(ctx,{autoplayWasBlocked:true,userGesturePrimeUsed:false,authoritativeRoomAudio:()=>({volume:57,muted:false}),
         applyRoomAudioState:()=>{applications++;p.unMute();return true;}});
-      vm.runInContext(read('public/client/room-audio-unlock.js'),ctx);ctx.advance(500);
+      vm.runInContext(read('public/client/room-audio-unlock.js'), ctx, { filename: readPath('public/client/room-audio-unlock.js') });ctx.advance(500);
       for(let i=0;i<4;i++){
         for(const kind of ['pointerdown','keydown','click'])for(const fn of ctx.windowListeners.get(kind)||[])fn({isTrusted:true,target:{closest:()=>null}});
         ctx.advance(1000);
@@ -128,7 +129,7 @@ export async function runV13107Checks(check) {
     const ctx=world(),p=fakePlayer(ctx,{muted:true,state:2});roomGlobals(ctx,p,{targetOffsetSec:0});
     Object.assign(ctx,{autoplayWasBlocked:true,userGesturePrimeUsed:false,authoritativeRoomAudio:()=>({volume:57,muted:false}),
       applyRoomAudioState:()=>{p.unMute();return true;}});
-    vm.runInContext(read('public/client/room-audio-unlock.js'),ctx);ctx.advance(500);
+    vm.runInContext(read('public/client/room-audio-unlock.js'), ctx, { filename: readPath('public/client/room-audio-unlock.js') });ctx.advance(500);
     const button=ctx.nodes.get('watchfusionEnableRoomAudio');assert.equal(button.hidden,false);
     p.state=3;button.click();assert.equal(p.calls.length,0);
     p.state=2;ctx.state.playback.paused=true;button.click();assert.equal(p.calls.length,0);
@@ -136,9 +137,9 @@ export async function runV13107Checks(check) {
   });
   await check('WF06F-07:repeated room audio toggles preserve player motion rate and transport segment',()=>{
     const ctx=world({location:{hostname:'localhost',search:''},URLSearchParams,URL}),p=fakePlayer(ctx);ctx.testPlayer=p;
-    vm.runInContext(read('public/client/core.js'),ctx);
+    vm.runInContext(read('public/client/core.js'), ctx, { filename: readPath('public/client/core.js') });
     vm.runInContext("roomId='ROOM';session={publicId:'TV'};ytPlayer=testPlayer;ytPlayerReady=true;state={hostId:'HOST',presentationEpoch:1,playoutSegment:5,linkedSourceActive:true,source:{videoId:'AAAAAAAAAAA'},playback:{paused:false,rate:1,volume:57,muted:false}};",ctx);
-    vm.runInContext(read('public/client/room-audio-unlock.js'),ctx);
+    vm.runInContext(read('public/client/room-audio-unlock.js'), ctx, { filename: readPath('public/client/room-audio-unlock.js') });
     p.rate=1.25;const start=p.position;
     for(let i=0;i<8;i++){
       vm.runInContext(`state.playback.muted=${i%2===0};applyRoomAudioState();`,ctx);
@@ -154,7 +155,7 @@ export async function runV13107Checks(check) {
     ctx.watchFusionPlayout.status=()=>({source:'live',reference:'linked-tab',uncertaintyMs:10});
     ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(30+ctx.clock()/1000-p.position)*1000,timelineObservedAtMs:ctx.clock()});
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(10000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(10000);
     assert.ok(Math.abs(40-p.position)*1000<=16);assert.equal(p.rate,1);
     assert.ok(p.calls.every(([kind])=>kind==='rate'));
   });
@@ -167,7 +168,7 @@ export async function runV13107Checks(check) {
     let starts=0;const events=[];ctx.watchFusionRoomSyncLog={note:(kind,detail)=>events.push({kind,...detail})};
     p.setPlaybackRate=r=>{p.calls.push(['rate',r]);if(r!==1)starts++;else p.position=29.948+ctx.clock()/1000;p.rate=r;};
     p.getCurrentTime=()=>p.position+(p.rate!==1&&starts===2?.055:0);
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(200000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(200000);
     assert.equal(starts,6);assert.equal(p.rate,1);
     assert.equal(events.filter(e=>e.kind==='zero-actuator-measurement-rearmed').length,1);
     assert.equal(ctx.WatchFusionZeroConverge.diagnostics().hostRateRecheck.measuredImprovement,false);
@@ -180,7 +181,7 @@ export async function runV13107Checks(check) {
     ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:75,timelineObservedAtMs:ctx.clock()});
     ctx.tick=at=>{p.position=29.925+at/1000;};
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(55000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(55000);
     ctx.document.hidden=true;visibility();ctx.advance(2000);ctx.document.hidden=false;visibility();ctx.advance(100000);
     assert.equal(p.calls.filter(([kind,r])=>kind==='rate'&&r!==1).length,3);assert.equal(p.rate,1);
   });
@@ -191,7 +192,7 @@ export async function runV13107Checks(check) {
       ctx.watchFusionPlayout.status=()=>({source:'live',reference:'linked-tab',uncertaintyMs:precision});
       ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
       ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:32,timelineObservedAtMs:ctx.clock()});
-      vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(20000);
+      vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(20000);
       assert.equal(p.calls.length,0);
     }
   });
@@ -202,7 +203,7 @@ export async function runV13107Checks(check) {
     ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(30+ctx.clock()/1000-p.position)*1000,timelineObservedAtMs:ctx.clock()});
     const tick=ctx.tick;let last=0;ctx.tick=at=>{tick(at);p.position-=(at-last)*.0000005;last=at;};
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     for(let i=0;i<18;i++){ctx.advance(10000);assert.ok(Math.abs(30+ctx.clock()/1000-p.position)*1000<35);}
     assert.ok(p.calls.filter(([kind,r])=>kind==='rate'&&r!==1).length>=2);
     assert.ok(p.calls.every(([kind])=>kind==='rate'));assert.equal(p.rate,1);
@@ -214,7 +215,7 @@ export async function runV13107Checks(check) {
     ctx.watchFusionPlayout.status=()=>({source:'live',reference:'linked-tab',uncertaintyMs:12});
     ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(30+ctx.clock()/1000-p.position)*1000,timelineObservedAtMs:ctx.clock()});
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(2275);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(2275);
     assert.equal(p.rate,1.25);ctx.document.hidden=true;visibility();assert.equal(p.rate,1);
     const count=p.calls.length;ctx.advance(60000);assert.equal(p.calls.length,count);
     assert.equal(ctx.WatchFusionZeroConverge.diagnostics().capabilities[0].attempts,1);
@@ -231,7 +232,7 @@ export async function runV13107Checks(check) {
     let commands=0; p.setPlaybackRate=r=>{p.calls.push(['rate',r]); if(r!==1)commands++;p.rate=r;};
     ctx.tick=at=>{p.position=29.925+at/1000;};
     p.getCurrentTime=()=>p.position+(p.rate!==1?.055:0);
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     ctx.advance(55000);assert.equal(commands,3);assert.equal(p.rate,1);
     assert.equal(ctx.WatchFusionZeroConverge.diagnostics().hostRateRecheck.measuredImprovement,false);
     ctx.advance(130000);assert.equal(commands,6);assert.equal(p.rate,1);
@@ -247,7 +248,7 @@ export async function runV13107Checks(check) {
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(30+ctx.clock()/1000-p.position)*1000,timelineObservedAtMs:ctx.clock()});
     // Report an initial cached-time refresh only while rate is applied.
     p.getCurrentTime=()=>p.position+(p.rate!==1?.055:0);
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     ctx.advance(2500);
     assert.equal(ctx.WatchFusionZeroConverge.diagnostics().active,true);
     ctx.advance(9000);
@@ -262,7 +263,7 @@ export async function runV13107Checks(check) {
     ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>null};
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:75,timelineObservedAtMs:ctx.clock()});
     ctx.tick=at=>{p.position=29.925+at/1000;};
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(200000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(200000);
     assert.equal(p.calls.filter(([kind,r])=>kind==='rate'&&r!==1).length,3);
     assert.equal(ctx.WatchFusionZeroConverge.diagnostics().hostRateRecheck.measuredImprovement,false);
     assert.equal(p.rate,1);
@@ -282,7 +283,7 @@ export async function runV13107Checks(check) {
         if(rate===1)p.rate=1;
         else timer=ctx.setTimeout(()=>{p.rate=rate;},delay);
       };
-      vm.runInContext(read('public/client/zero-converge.js'),ctx);
+      vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
       ctx.advance(24000);
       const proven=ctx.WatchFusionZeroConverge.diagnostics().hostRateRecheck.measuredImprovement;
       const residual=Math.abs(54-p.position)*1000;
@@ -300,7 +301,7 @@ export async function runV13107Checks(check) {
       ctx.WatchFusionHostSeekPolicy={sourceBlocker:()=>sourceTrusted?null:'host-source-stale'};
       ctx.watchFusionViewerArbiter.snapshot=()=>({model:{rateHonored:false},locked:Math.abs(p.position-30-ctx.clock()/1000)<=.05,lockedForMs:2000,
         timelineErrorMs:Math.round((30+ctx.clock()/1000-p.position)*1000),timelineObservedAtMs:ctx.clock()});
-      vm.runInContext(read('public/client/zero-converge.js'),ctx);
+      vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
       ctx.advance(27000);
       const error=Math.abs(57-p.position)*1000;
       assert.ok(sourceTrusted?error<=20:error>=430,error);
@@ -318,7 +319,7 @@ export async function runV13107Checks(check) {
     ctx.watchFusionViewerArbiter.snapshot=()=>({model:{rateHonored:false},
       locked:Math.abs(player.position-30-ctx.clock()/1000)<=.05,lockedForMs:2000,
       timelineErrorMs:Math.round((30+ctx.clock()/1000-player.position)*1000),timelineObservedAtMs:ctx.clock()});
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     ctx.advance(2275);
     const previous=player;
     assert.equal(previous.rate,1.25);
@@ -340,7 +341,7 @@ export async function runV13107Checks(check) {
   await check('V13107-01:locked-50ms-walks-toward-zero-despite-a-100ms-shared-reference', () => {
     const ctx = world(); const p = fakePlayer(ctx, {position: 30.05}); // 50 ms ahead
     roomGlobals(ctx, p, {targetOffsetSec: 0, uncertaintyMs: 110});
-    vm.runInContext(read('public/client/zero-converge.js'), ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     ctx.advance(30000);
     const err = Math.abs((30 + 30 - p.position) * 1000);
     assert.ok(err <= 16, 'Locked edge must walk into the 0..16 ms band, residual ' + err.toFixed(1) + ' ms');
@@ -352,7 +353,7 @@ export async function runV13107Checks(check) {
       const ctx = world(); const p = fakePlayer(ctx, {position: 30.04, rates: variant === 'fixed' ? [1] : [.75, 1, 1.25]});
       roomGlobals(ctx, p, {targetOffsetSec: 0});
       if (variant === 'noisy') { let k = 0; ctx.watchFusionYouTubeTarget = () => 30 + ctx.clock() / 1000 + ((k++ % 2) ? .03 : -.03); }
-      vm.runInContext(read('public/client/zero-converge.js'), ctx);
+      vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
       ctx.advance(20000);
       assert.ok(!p.calls.some(([k, r]) => k === 'rate' && r !== 1), variant + ': no actuation');
     }
@@ -360,7 +361,7 @@ export async function runV13107Checks(check) {
   await check('V13107-03:zero-convergence-yields-to-the-arbiter', () => {
     const ctx = world(); const p = fakePlayer(ctx, {position: 30.04});
     roomGlobals(ctx, p, {targetOffsetSec: 0, owns: () => true});
-    vm.runInContext(read('public/client/zero-converge.js'), ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     ctx.advance(15000);
     assert.equal(p.calls.length, 0, 'never two rate owners at once');
   });
@@ -373,7 +374,7 @@ export async function runV13107Checks(check) {
     ctx.watchFusionLinkedTab = {active: () => true, applying: () => false, pendingControl: () => false, suppressPlaybackEcho() {},
       control: (...a) => sent.push(a), metadata: () => { if (ctx.Date.now() - sampledAt > 250) sampledAt = ctx.Date.now();
         return {pageUrl: 'https://www.youtube.com/watch?v=AAAAAAAAAAA', paused: false, rate: 1, sampledAt, currentTime: 30 + (sampledAt - 1.7e12) / 1000}; }};
-    vm.runInContext(read('public/client/solo-link-sync.js'), ctx);
+    vm.runInContext(read('public/client/solo-link-sync.js'), ctx, { filename: readPath('public/client/solo-link-sync.js') });
     ctx.advance(30000);
     const err = Math.abs((30 + 30 - p.position) * 1000);
     assert.ok(err <= 20, 'solo preview must settle within 20 ms of the linked tab, got ' + err.toFixed(1));
@@ -390,7 +391,7 @@ export async function runV13107Checks(check) {
   await check('V13107-06:wedged-tv-buffering-gets-one-reload-then-one-rebuild-and-ignores-a-frozen-blink', () => {
     const ctx = world(); const notes = [];
     ctx.watchFusionRoomSyncLog = {note: k => notes.push(k)}; ctx.ensurePlayer = () => notes.push('ensure');
-    vm.runInContext(read('public/client/tv-decoder-rescue.js'), ctx);
+    vm.runInContext(read('public/client/tv-decoder-rescue.js'), ctx, { filename: readPath('public/client/tv-decoder-rescue.js') });
     const R = ctx.WatchFusionDecoderRescue; let reloads = 0, rebuilds = 0;
     for (let t = 0; t <= 120000; t += 500) {
       const blink = t % 20000 === 10000; // the linked source reads "frozen" for one report every 20 s
@@ -411,7 +412,7 @@ export async function runV13107Checks(check) {
       Object.assign(ctx, {autoplayWasBlocked: true, userGesturePrimeUsed: false, authoritativeRoomAudio: () => ({volume: 72, muted: false}),
         applyRoomAudioState: () => true});
       vm.runInContext('var autoplayWasBlocked=true,userGesturePrimeUsed=false;', ctx);
-      vm.runInContext(read('public/client/room-audio-unlock.js'), ctx);
+      vm.runInContext(read('public/client/room-audio-unlock.js'), ctx, { filename: readPath('public/client/room-audio-unlock.js') });
       assert.ok(ctx.windowListeners.get('pointerdown')?.length && ctx.windowListeners.get('keydown')?.length,
         'audio fallback installs real gesture listeners instead of inventing success');
       ctx.advance(6000);

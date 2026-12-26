@@ -10,6 +10,7 @@ import { createFakeYouTube, PROFILES } from './fake-youtube.js';
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = rel => fs.readFileSync(path.join(ROOT, 'public', rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, 'public', rel);
 // The same order static-files.js bundles for the synchronization path.
 export function viewerScripts({fineTrim = false} = {}) {
   const bundle = fs.readFileSync(path.join(ROOT, 'src/server/static-files.js'), 'utf8');
@@ -58,7 +59,7 @@ export async function createRoomLab({seed = 7, sourceNoiseMs = 12, sourceHiccups
   // Linked-tab publisher: real mirrorPlan decides when the room anchor is republished.
   const mirrorCtx = {performance: clock.performance, Date: clock.Date}; mirrorCtx.window = mirrorCtx.globalThis = mirrorCtx;
   vm.createContext(mirrorCtx);
-  vm.runInContext(read('client/linked-playback-sync.js'), mirrorCtx);
+  vm.runInContext(read('client/linked-playback-sync.js'), mirrorCtx, { filename: readPath('client/linked-playback-sync.js') });
   const mirror = mirrorCtx.WatchFusionLinkedPlaybackSync;
   clock.setInterval(() => {
     if (!linkedOnline) return;
@@ -139,7 +140,7 @@ export async function createRoomLab({seed = 7, sourceNoiseMs = 12, sourceHiccups
     });
     vm.createContext(ctx);
     for (const script of viewerScripts({fineTrim})) vm.runInContext(read(script), ctx, {filename: script});
-    if (id === room.hostId) vm.runInContext(read('client/sync-room-log.js'),ctx);
+    if (id === room.hostId) vm.runInContext(read('client/sync-room-log.js'), ctx, { filename: readPath('client/sync-room-log.js') });
     const device = {
       name, memberId: id, player, ctx, latencyMs, samples: [],
       receive(snapshot) {

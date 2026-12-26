@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 function read(relative) { return fs.readFileSync(path.join(ROOT,relative),'utf8'); }
+const readPath = (relative) => path.join(ROOT,relative);
 function assert(ok, reason) {if(!ok)throw new Error(reason);}
 function tvHarness() {
   const ctx={console, window:{}, setTimeout}; ctx.globalThis=ctx;
-  vm.runInNewContext(read('public/client/viewer-release-evidence.js'),ctx,{timeout:1500});
+  vm.runInNewContext(read('public/client/viewer-release-evidence.js'), ctx, { filename: readPath('public/client/viewer-release-evidence.js'), timeout:1500 });
   const api=ctx.WatchFusionReleaseEvidence;
   assert(!!api?.tvRecoveryOwner,'TV recovery owner missing');
   const owner=api.tvRecoveryOwner;
@@ -41,7 +42,7 @@ function logHarness({legacy=false,blocked=false}={}) {
     performance:{now:()=>1000},estimatedServerNow:()=>1000,
     setTimeout(cb,t){if(t===0)stats.yield++;return setTimeout(cb,t)},Date};
   ctx.window=ctx;
-  vm.runInNewContext(read('public/client/sync-room-log.js'),ctx,{timeout:1500});
+  vm.runInNewContext(read('public/client/sync-room-log.js'), ctx, { filename: readPath('public/client/sync-room-log.js'), timeout:1500 });
   assert(typeof ctx.watchFusionRoomSyncLog?.note==='function','Log API unavailable');
   return {ctx,callbacks,writes,fallback,stats,area,copy};
 }

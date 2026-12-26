@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 const ROOT=process.env.WF_FALSIFIER_ROOT||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
 const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
+const readPath = (rel) => path.join(ROOT,rel);
 // Sanitized actual 44 snapshots, [delta-ms, host-target-ms, TV-target-ms, TV-clock-state].
 const PHYSICAL_20261121_STEADY = [[0,-3,-177,"thin"],[5606,-5,-170,"thin"],[5596,-3,-172,"thin"],[2804,-5,-178,"bounded"],[5594,-2,-179,"bounded"],[2799,-3,-173,"thin"],[5613,-4,-166,"bounded"],[2792,-6,-169,"thin"],[5598,-5,-171,"thin"],[5604,-6,-170,"thin"],[5596,-7,-172,"thin"],[5665,-5,-165,"thin"],[5536,-3,-169,"thin"],[2805,-6,-170,"bounded"],[5598,-7,-168,"thin"],[5597,-3,-173,"thin"],[5599,-6,-166,"bounded"],[5601,-6,-172,"bounded"],[2807,-6,-169,"thin"],[2791,-6,-165,"bounded"],[2804,-5,-169,"thin"],[5596,-4,-171,"thin"],[5602,-3,-162,"thin"],[5606,-7,-173,"thin"],[5600,-5,-170,"thin"],[5592,-5,-179,"thin"],[2858,-7,-169,"bounded"],[2750,-4,-175,"thin"],[5601,-5,-169,"thin"],[5593,-6,-169,"bounded"],[5597,-6,-170,"thin"],[2805,-6,-179,"bounded"],[5603,-5,-176,"thin"],[5593,-7,-175,"thin"],[2808,-6,-173,"bounded"],[2792,-6,-175,"thin"],[5602,-5,-171,"thin"],[5600,-5,-170,"thin"],[5600,-6,-167,"thin"],[5598,-4,-179,"thin"],[2813,-5,-179,"bounded"],[5645,-5,-164,"bounded"],[5553,-7,-168,"bounded"],[2794,-4,-170,"thin"]];
 
@@ -15,7 +16,7 @@ function decoderLab() {
   const actions=[],notes=[];
   const ctx={window:{watchFusionRoomSyncLog:{note:(type,value)=>notes.push({type,value})}},
     document:{get hidden(){return hidden;}},Number,Math,Date,console};
-  vm.runInNewContext(read('public/client/tv-decoder-rescue.js'),ctx);
+  vm.runInNewContext(read('public/client/tv-decoder-rescue.js'), ctx, { filename: readPath('public/client/tv-decoder-rescue.js') });
   const decoder=ctx.window.WatchFusionDecoderRescue;
   const input=(t,changes={})=>({scope:'ROOM:VIDEO:4:20',nowMs:t,buffering:true,playing:false,exhausted:false,
     trusted:true,sourceBuffering:false,drift:-12,position:0,reload:()=>actions.push('reload'),
@@ -41,7 +42,7 @@ function logLab(){
       members:[{id:'host',name:'Laptop'},{id:'tv',name:'TV'}]},
     performance:{now:()=>now},estimatedServerNow:()=>now,Date:ClockDate,JSON,Math,Number,Map,Set,Object,console};
   ctx.watchFusionLinkedTab={active:()=>true,metadata:()=>metadata};ctx.isHost=()=>true;ctx.window=ctx;
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-room-log.js'),ctx,{filename:'sync-room-log.js'});
   const peer=(member,offset,changes={})=>({member,playoutSegment:ctx.state.playoutSegment,ready:true,playing:true,buffering:false,sampledAt:now-10,
     positionMs:now-10+offset,roomPositionMs:now-10,targetPositionMs:now-10,rate:1,
@@ -64,7 +65,7 @@ function uiLab(){
     session:{publicId:'host'},estimatedServerNow:()=>now,isHost:()=>true,Date:ClockDate,Math,Number,Map,Set,JSON,Object,console};
   ctx.watchFusionPlayout={status:()=>({source:'live',reference:'linked-tab',sourceReferenceAt:now-60,uncertaintyMs:11,authorityBuffering:false}),sourceErrorMs:()=>-5};
   ctx.watchFusionLinkedTab={active:()=>true,metadata:()=>({sampledAt:now,currentTime:now/1000,rate:1,paused:false,tabMuted:true})};ctx.window=ctx;
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-center.js'),ctx,{filename:'sync-center.js'});
   const peer=(member,offset,clockState='bounded',extra={})=>({member,playoutSegment:ctx.state.playoutSegment,ready:true,playing:true,buffering:false,sampledAt:now,
     positionMs:now+offset,roomPositionMs:now,targetPositionMs:now,rate:1,
@@ -166,7 +167,7 @@ export async function runR14vChecks(check){
       ytPlayer:original,ytPlayerReady:true,playerPrimed:true,playerInitializing:true,
       ensurePlayer:(id,time)=>{assert.equal(id,'VIDEO');assert.equal(time,12);order.push('rebuild');},
       Number,Math,Date,console};
-    vm.runInNewContext(read('public/client/tv-decoder-rescue.js'),ctx);
+    vm.runInNewContext(read('public/client/tv-decoder-rescue.js'), ctx, { filename: readPath('public/client/tv-decoder-rescue.js') });
     ctx.window.WatchFusionDecoderRescue.rebuildPlayer('VIDEO',12);
     assert.deepEqual(order,['invalidate','destroy','rebuild']);
     assert.equal(ctx.ytPlayerReady,false);
@@ -177,7 +178,7 @@ export async function runR14vChecks(check){
       document:{hidden:false},ytPlayer:{destroy:()=>order.push('destroy')},
       ytPlayerReady:true,playerPrimed:true,playerInitializing:true,
       ensurePlayer:()=>order.push('rebuild'),Number,Math,Date,console};
-    vm.runInNewContext(read('public/client/tv-decoder-rescue.js'),ctx);
+    vm.runInNewContext(read('public/client/tv-decoder-rescue.js'), ctx, { filename: readPath('public/client/tv-decoder-rescue.js') });
     ctx.window.WatchFusionDecoderRescue.rebuildPlayer('VIDEO',12);
     assert.deepEqual(order,['destroy','rebuild']);
   });

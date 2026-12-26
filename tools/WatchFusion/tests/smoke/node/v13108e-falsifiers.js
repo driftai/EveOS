@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, rel);
 const exists = rel => fs.existsSync(path.join(ROOT, rel));
 
 async function routes() {
@@ -51,7 +52,7 @@ function roomLog(hostDiag = {}) {
   ctx.window = ctx;
   ctx.WatchFusionHostPeerRecovery = {diagnostics: () => ({outcome: 'source-not-trusted', stage: 'observe', attempts: 0, peerCount: 0})};
   ctx.WatchFusionHostSourceConverge = {diagnostics: () => ({outcome: 'solo-source-verifying', stage: 'verifying', attempts: 1, witnesses: 8, errorMs: -341, ...hostDiag})};
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-room-log.js'), ctx, {filename: 'sync-room-log.js'});
   return {log: ctx.window.watchFusionRoomSyncLog, advance: ms => { now += ms; }, at: () => now};
 }
@@ -180,7 +181,7 @@ export async function runV13108eChecks(check) {
       WatchFusionLivePeer:class{constructor(o){peer=o;this.socket={readyState:1};this.viewerId='v';}control(a,v){sent.push([a,v]);return true;}stop(){}},
       command:async(type,body,receipt)=>{commands.push([type,{...body}]);if(type==='volume'){ctx.state.roomAudioPinned=true;ctx.state.playback.volume=body.volume;ctx.state.playback.muted=body.muted;}else if(receipt)receipt.status=200;return true;}};
     ctx.window=ctx.globalThis=ctx;ctx.watchFusionMediaResolver={resolveAndLoad:async url=>{ctx.state.source={videoId:url.slice(-11)};return true;}};
-    vm.createContext(ctx);vm.runInContext(read('public/client/linked-playback-sync.js'),ctx);vm.runInContext(read('public/client/linked-tab.js'),ctx);
+    vm.createContext(ctx);vm.runInContext(read('public/client/linked-playback-sync.js'), ctx, { filename: readPath('public/client/linked-playback-sync.js') });vm.runInContext(read('public/client/linked-tab.js'), ctx, { filename: readPath('public/client/linked-tab.js') });
     await ctx.watchFusionLinkedTab.start();
     const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
     const sample=async(video,volume)=>{now+=300;peer.onMetadata({pageUrl:'https://youtube.com/watch?v='+video,volume,muted:false,currentTime:40,duration:200,rate:1,paused:false,sampledAt:now});await flush();};
@@ -196,7 +197,7 @@ export async function runV13108eChecks(check) {
   });
   await check('WF06JB-03:pinned host output restores a decoder reset without sending transport or source commands',()=>{
     let now=1000,writes=0,echoes=0;const player={volume:73,muted:false,getVolume(){return this.volume;},isMuted(){return this.muted;},setVolume(v){writes++;this.volume=v;},mute(){this.muted=true;},unMute(){this.muted=false;}};
-    const ctx={URL,URLSearchParams,location:{hostname:'localhost',search:''},performance:{now:()=>now},document:{getElementById:()=>null},setTimeout:()=>1,clearTimeout(){},player,console,watchFusionLinkedTab:{active:()=>true,control(){echoes++;},pendingControl:()=>false}};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(read('public/client/core.js'),ctx);
+    const ctx={URL,URLSearchParams,location:{hostname:'localhost',search:''},performance:{now:()=>now},document:{getElementById:()=>null},setTimeout:()=>1,clearTimeout(){},player,console,watchFusionLinkedTab:{active:()=>true,control(){echoes++;},pendingControl:()=>false}};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(read('public/client/core.js'), ctx, { filename: readPath('public/client/core.js') });
     vm.runInContext("roomId='ROOM';session={publicId:'HOST'};ytPlayer=player;ytPlayerReady=true;state={hostId:'HOST',presentationEpoch:1,playoutSegment:7,linkedSourceActive:true,roomAudioPinned:true,source:{videoId:'AAAAAAAAAAA'},playback:{volume:73,muted:false,rate:1,paused:false}};applyRoomAudioState();",ctx);
     player.volume=20;now+=1000;vm.runInContext('observeYouTubeAudio();',ctx);assert.equal(player.volume,73);assert.equal(echoes,0);
     vm.runInContext('state.playback.volume=51;applyRoomAudioState();',ctx);assert.equal(player.volume,51);
@@ -207,7 +208,7 @@ export async function runV13108eChecks(check) {
   });
   await check('V13108E-05:volume-only-source-change-keeps-the-mirror-anchor-timeline', () => {
     const ctx = {window: {}, Math, Number, Date, performance: {now: () => 0}, console};
-    ctx.globalThis = ctx; vm.runInNewContext(read('public/client/linked-playback-sync.js'), ctx);
+    ctx.globalThis = ctx; vm.runInNewContext(read('public/client/linked-playback-sync.js'), ctx, { filename: readPath('public/client/linked-playback-sync.js') });
     const sync = ctx.window.WatchFusionLinkedPlaybackSync || ctx.WatchFusionLinkedPlaybackSync;
     const t0 = 1000000, meta = (at, current, extra = {}) => ({sampledAt: at, currentTime: current, paused: false, rate: 1, volume: .31, ...extra});
     let plan = sync.mirrorPlan(meta(t0, 80), null, {now: t0});
@@ -239,7 +240,7 @@ export async function runV13108eChecks(check) {
   await check('V13108E-07:sensor-provenance-reports-held-reads-cadence-and-which-output-is-audible', () => {
     assert.ok(exists('public/client/sensor-provenance.js'), 'sensor-provenance.js missing');
     const ctx = {Math, Number, performance: {now: () => 0}};
-    ctx.globalThis = ctx; vm.runInNewContext(read('public/client/sensor-provenance.js'), ctx);
+    ctx.globalThis = ctx; vm.runInNewContext(read('public/client/sensor-provenance.js'), ctx, { filename: readPath('public/client/sensor-provenance.js') });
     const s = ctx.WatchFusionSensorProvenance, player = {getVolume: () => 60, isMuted: () => false};
     for (let t = 0; t <= 2000; t += 50) s.track(player, t, Math.floor(t / 250) * .25, true);
     const d = s.describe({media: player, now: 2120, clock: {boundMs: 5, spreadMs: 2, ageMs: 1000, samples: 5, precise: true}, source: {tabMuted: true, paused: false, volume: .4}});

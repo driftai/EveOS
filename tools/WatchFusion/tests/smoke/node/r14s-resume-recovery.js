@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const ROOT = process.env.WF_R14S_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const readPath = (p) => path.join(ROOT, p);
 const SCOPE = 'ROOM:AAAAAAAAAAA:4:20';
 function lab(store = new Map(), wallBase = 1000000) {
   let wall = wallBase; class ClockDate extends Date {static now(){return wall;}}
@@ -15,7 +16,7 @@ function lab(store = new Map(), wallBase = 1000000) {
   const actions = [], notes = [];
   const ctx = {window: {watchFusionRoomSyncLog:{note:(kind, detail)=>notes.push([kind,detail])}},
     document:{get hidden(){return hidden;}}, sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}, Number, Math, Date:ClockDate, console};
-  vm.runInNewContext(read('public/client/tv-decoder-rescue.js'), ctx);
+  vm.runInNewContext(read('public/client/tv-decoder-rescue.js'), ctx, { filename: readPath('public/client/tv-decoder-rescue.js') });
   const rescue = ctx.window.WatchFusionDecoderRescue;
   const input = (t, opts = {}) => (wall=wallBase+t,{scope:SCOPE, nowMs:t, buffering:true, playing:false, exhausted:false,
     trusted:true, sourceBuffering:false, drift:-12, position:0,

@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 const ROOT=process.env.WF_FALSIFIER_ROOT||path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..','..','..');
 const read=p=>fs.readFileSync(path.join(ROOT,p),'utf8');
+const readPath = (p) => path.join(ROOT,p);
 
 function uiLab(){
   let now=200000, metadata={sampledAt:now,currentTime:20,rate:1,paused:false,tabMuted:true};
@@ -18,7 +19,7 @@ function uiLab(){
     session:{publicId:'host'},estimatedServerNow:()=>now,isHost:()=>true,Date:ClockDate,Math,Number,Map,Set,JSON,Object,console};
   ctx.watchFusionPlayout={status:()=>({source:'live',reference:'linked-tab',sourceReferenceAt:now-60,uncertaintyMs:11,authorityBuffering:false}),sourceErrorMs:()=>-20};
   ctx.watchFusionLinkedTab={active:()=>true,metadata:()=>metadata};ctx.window=ctx;
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-center.js'),ctx,{filename:'sync-center.js'});
   const peers=(id,offset,extra={})=>({member:id,playoutSegment:ctx.state.playoutSegment,ready:true,playing:true,buffering:false,sampledAt:now,
     positionMs:now+offset,roomPositionMs:now,targetPositionMs:now,rate:1,
@@ -37,7 +38,7 @@ function logLab(){
       members:[{id:'host',name:'Laptop'},{id:'tv',name:'TV'}]},
     performance:{now:()=>now},estimatedServerNow:()=>now,Date:ClockDate,JSON,Math,Number,Map,Set,Object,console};
   ctx.watchFusionLinkedTab={active:()=>true,metadata:()=>metadata};ctx.isHost=()=>true;ctx.window=ctx;
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-room-log.js'),ctx,{filename:'sync-room-log.js'});
   const peer=(member,offset,extra={})=>({member,playoutSegment:ctx.state.playoutSegment,ready:true,playing:true,buffering:false,sampledAt:now-10,
     positionMs:now-10+offset,roomPositionMs:now-10,targetPositionMs:now-10,rate:1,sensor:{clockState:'bounded',clockBoundMs:8,heldMs:0,audibleOutput:'player'},

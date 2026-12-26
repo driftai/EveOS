@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 const ROOT=process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
 const read=rel=>fs.readFileSync(path.join(ROOT,rel),'utf8');
+const readPath = (rel) => path.join(ROOT,rel);
 
 // Simulate background timers at 1s while fresh source events arrive every 200ms.
 function hiddenHostLab({initial=1.018,host=true,source=true,contradicted=false,rateHonored=true,hidden=true}={}){
@@ -12,7 +13,7 @@ function hiddenHostLab({initial=1.018,host=true,source=true,contradicted=false,r
   const c={console,Math,Number,Date,Map,Set,JSON,performance:{now:()=>now},document:{hidden,addEventListener:(n,fn)=>{if(n==='visibilitychange')visibility=fn;}},setInterval:fn=>{interval=fn;return 1;},setTimeout:(fn,ms)=>{timeout={id:++seq,fn,at:Math.ceil((now+ms)/1000)*1000};return seq;},clearTimeout:id=>{if(timeout?.id===id)timeout=null;}};c.window=c.globalThis=c;
   const target=()=>30+now/1000,p={getCurrentTime:()=>position,getPlaybackRate:()=>speed,getAvailablePlaybackRates:()=>[.75,1,1.25],setPlaybackRate:r=>{ops.push(r);if(rateHonored)speed=r;},getPlayerState:()=>1,getVideoData:()=>({video_id:'vid'}),getDuration:()=>1000};
   Object.assign(c,{roomId:'room',ytPlayer:p,ytPlayerReady:true,playerInitializing:false,primingPlayer:false,isHost:()=>host,state:{source:{videoId:'vid'},playback:{rate:1,paused:false,ended:false},linkedSourceActive:true,presentationEpoch:1,playoutSegment:1},estimatedServerNow:()=>now,watchFusionYouTubeTarget:target,watchPartyClock:{precise:()=>true,rttMs:()=>5},watchFusionViewerArbiter:{owns:()=>false,snapshot:()=>({timelineObservedAtMs:now,timelineErrorMs:(target()-position)*1000})},watchFusionPlayout:{status:()=>({source:source?'live':'stale',reference:'linked-tab',uncertaintyMs:10,mirrorContradicted:contradicted}),sourceBuffering:()=>false},WatchFusionHostSeekPolicy:{sourceBlocker:()=>source&&!contradicted?null:'host-source-unverified'},watchFusionRoomSyncLog:{note:(kind,detail)=>notes.push({kind,...detail})}});
-  vm.runInNewContext(read('public/client/zero-converge.js'),c);const controller=c.WatchFusionZeroConverge;
+  vm.runInNewContext(read('public/client/zero-converge.js'), c, { filename: readPath('public/client/zero-converge.js') });const controller=c.WatchFusionZeroConverge;
   return {c,ops,notes,controller,residual:()=>Math.round((position-target())*1000),speed:()=>speed,visible:()=>{c.document.hidden=false;visibility?.();},run:(end,period=200)=>{while(now<end){now+=50;position+=.05*speed;if(timeout&&now>=timeout.at){const f=timeout.fn;timeout=null;f();}if(now%1000===0)interval();if(period&&now%period===0)controller.sourceWake?.();}}};
 }
 async function run06jidgChecks(check){

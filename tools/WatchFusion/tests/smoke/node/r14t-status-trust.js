@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 
 const ROOT = process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, rel);
 function uiLab() {
   let now = 200_000;
   const nodes = new Map();
@@ -19,7 +20,7 @@ function uiLab() {
     Math,Date,Number,Map,Set,JSON,Object,console
   };
   context.window=context;
-  vm.runInNewContext(read('public/client/precision-policy.js'), context);
+  vm.runInNewContext(read('public/client/precision-policy.js'), context, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-center.js'),context,{filename:'sync-center.js'});
   const render = peers => {
     const list=node('ul');
@@ -38,7 +39,7 @@ function logLab() {
     state:{presentationEpoch:1,playoutSegment:1,hostId:'host',playback:{rate:1,position:now/1000,projectedAt:now},members:[{id:'host',name:'Laptop'},{id:'tv',name:'TV'}]},
     estimatedServerNow:()=>now,performance:{now:()=>now},Date,JSON,Math,Number,Map,Set,Object,console};
   ctx.window=ctx; ctx.isHost=()=>true;
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-room-log.js'),ctx,{filename:'sync-room-log.js'});
   const peer=(member,offset,overrides={})=>({member,playoutSegment:ctx.state.playoutSegment,ready:true,playing:true,buffering:false,
     sampledAt:now-10,positionMs:now-10+offset,roomPositionMs:now-10,targetPositionMs:now-10,rate:1,

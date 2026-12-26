@@ -221,7 +221,7 @@ export async function runFastSmoke() {
     context.window.watchFusionMediaResolver={loadCandidate:async()=>{loaded+=1;context.state.source={kind:'media',url:'/youtube-direct.m3u8',originalUrl:'https://youtu.be/H7OPLMNYi-Q'};return true;}};
     context.window.mediaPlayback={ensureSource:async()=>true,restore:async()=>{restored+=1;return true;}};
     vm.createContext(context);
-    vm.runInContext(fs.readFileSync(path.join(PROJECT_ROOT,'public','client','youtube-stability.js'),'utf8'),context);
+    vm.runInContext(fs.readFileSync(path.join(PROJECT_ROOT,'public','client','youtube-stability.js'), 'utf8'), context, { filename: path.join(PROJECT_ROOT,'public','client','youtube-stability.js') });
     context.window.watchFusionYoutubeStability.observe(3);
     callbacks.shift()();
     assert.equal(directResolutions,0,'buffering must not silently replace the YouTube iframe');
@@ -237,7 +237,7 @@ export async function runFastSmoke() {
   await check('FAST-02D:linked-youtube-sync-does-not-seek-loop', () => {
     const context={Date,performance:{now:()=>5000}};context.globalThis=context.window=context;
     vm.createContext(context);
-    vm.runInContext(fs.readFileSync(path.join(PROJECT_ROOT,'public','client','linked-playback-sync.js'),'utf8'),context);
+    vm.runInContext(fs.readFileSync(path.join(PROJECT_ROOT,'public','client','linked-playback-sync.js'), 'utf8'), context, { filename: path.join(PROJECT_ROOT,'public','client','linked-playback-sync.js') });
     const sync=context.WatchFusionLinkedPlaybackSync,now=10000;
     assert.equal(sync.projectedPosition({currentTime:10,paused:false,rate:1,sampledAt:9600},now),10.4);
     assert.deepEqual({...sync.youtubePlan({currentTime:10,paused:false,rate:1,sampledAt:9600},1,10.1,{now})},{target:10.4,drift:0.3000000000000007,seek:false,pause:false,play:false});

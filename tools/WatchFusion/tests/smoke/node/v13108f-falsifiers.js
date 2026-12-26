@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, rel);
 
 // The real core.js clock code (medianNumber .. watchPartyClock), driven by a simulated network.
 function clockLab() {
@@ -39,7 +40,7 @@ function clockLab() {
 }
 function provenance() {
   const ctx = {Math, Number, performance: {now: () => 0}};
-  ctx.globalThis = ctx; vm.runInNewContext(read('public/client/sensor-provenance.js'), ctx);
+  ctx.globalThis = ctx; vm.runInNewContext(read('public/client/sensor-provenance.js'), ctx, { filename: readPath('public/client/sensor-provenance.js') });
   return ctx.WatchFusionSensorProvenance;
 }
 function roomLog() {
@@ -52,7 +53,7 @@ function roomLog() {
       members: [{id: 'h', name: 'Laptop-Side'}, {id: 'tv', name: 'TV'}, {id: 'ph', name: 'Phone'}]},
     estimatedServerNow: () => now, setTimeout, console, Date, JSON, Math, Object, Number, Array, String, RegExp};
   ctx.window = ctx;
-  vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
+  vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
   vm.runInNewContext(read('public/client/sync-room-log.js'), ctx, {filename: 'sync-room-log.js'});
   return {log: ctx.window.watchFusionRoomSyncLog, advance: ms => { now += ms; }, at: () => now};
 }

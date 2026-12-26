@@ -21,7 +21,7 @@ function deadlineFixture({host=false, background=false}={}) {
   let now=0, pos=29, playing=true, valid=true, speed=1; const timers=[],ops=[];
   const ctx={Math,Number,JSON,Map,Set,console,performance:{now:()=>now}};ctx.window=ctx.globalThis=ctx;
   ctx.setTimeout=(fn,ms)=>{timers.push({fn,due:now+ms});return timers.length;};ctx.clearTimeout=()=>{};
-  for(const script of ['viewer-release-evidence','viewer-timing-math','host-seek-policy','viewer-sync-arbiter'])vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/'+script+'.js',import.meta.url),'utf8'),ctx);
+  for(const script of ['viewer-release-evidence','viewer-timing-math','host-seek-policy','viewer-sync-arbiter'])vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/'+script+'.js',import.meta.url), 'utf8'), ctx, { filename: String(new URL('../../../../public/client/'+script+'.js',import.meta.url)) });
   const arb=ctx.WatchFusionViewerSyncArbiter.createViewerSyncArbiter({timers:{setTimeout:ctx.setTimeout,clearTimeout:ctx.clearTimeout}});
   const io={baseRate:1,hostLinked:host,follower:!host,linkedSourceActive:()=>true,background:()=>background,valid:()=>valid,
     now:()=>now,target:()=>30+now/1000,current:()=>pos,state:()=>playing?1:2,availableRates:()=>[1],buffered:()=>true,
@@ -57,8 +57,8 @@ export const RECOVERY_SCENARIOS = {
     let now=1700000000000;const elem={value:'',textContent:'',open:false,addEventListener(){}};
     class ClockDate extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}}
     const ctx={Date:ClockDate,document:{getElementById:()=>elem},performance:{now:()=>now},estimatedServerNow:()=>now,roomId:'room',session:{memberId:'h'},isHost:()=>true,state:{source:{videoId:'A',title:'First'},presentationEpoch:1,playoutSegment:1,hostId:'h',playback:{rate:1,position:60,projectedAt:now-10},members:[{id:'h',name:'Host'},{id:'tv',name:'TV'}]}};ctx.window=ctx.globalThis=ctx;
-    vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/precision-policy.js',import.meta.url),'utf8'),ctx);
-    vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/sync-room-log.js',import.meta.url),'utf8'),ctx);
+    vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/precision-policy.js',import.meta.url), 'utf8'), ctx, { filename: String(new URL('../../../../public/client/precision-policy.js',import.meta.url)) });
+    vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/sync-room-log.js',import.meta.url), 'utf8'), ctx, { filename: String(new URL('../../../../public/client/sync-room-log.js',import.meta.url)) });
     const log=ctx.watchFusionRoomSyncLog,peer=(member,error)=>({member,playoutSegment:ctx.state.playoutSegment,sampledAt:now-10,positionMs:60000+now-10-ctx.state.playback.projectedAt+error,roomPositionMs:60000+now-10-ctx.state.playback.projectedAt,targetPositionMs:60000+now-10-ctx.state.playback.projectedAt,ready:true,playing:true,buffering:false,rate:1,rttMs:10,audible:true,sensor:{domain:'player-timeline',heldMs:0,audibleOutput:'player',clockBoundMs:6,clockState:'bounded',timelineState:'advancing'}});
     const observe=rows=>log.observe(rows,{reference:'linked-tab',source:'live',sourceReferenceAt:now-20},{members:2,reporting:rows.length});
     observe([peer('h',0),peer('tv',20)]);now+=5000;observe([peer('h',0)]);now+=5000;observe([peer('h',0),peer('tv',230)]);
@@ -66,7 +66,7 @@ export const RECOVERY_SCENARIOS = {
     const r=JSON.parse(log.export()),t=r.trackSummaries?.[0];return {ok:r.snapshots.length===1&&r.trackSummaries?.length===2&&t.samples===3&&t.within50===1&&t.qualifiedWithin50===1&&t.unready===1&&t.unmeasured===1&&t.above100===1,detail:{retained:r.snapshots.length,first:t}};
   },
   async 'SYNC-46:interrupted decoder progress is not a verified release'() {
-    const ctx={};ctx.window=ctx.globalThis=ctx;vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/viewer-release-evidence.js',import.meta.url),'utf8'),ctx);
+    const ctx={};ctx.window=ctx.globalThis=ctx;vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/viewer-release-evidence.js',import.meta.url), 'utf8'), ctx, { filename: String(new URL('../../../../public/client/viewer-release-evidence.js',import.meta.url)) });
     function run(interrupt){const e=ctx.WatchFusionReleaseEvidence.createReleaseEvidence();let pos=20,state=1;e.start(0);const io={state:()=>state,current:()=>pos,baseRate:1,referenceTrusted:()=>true,sourceBuffering:()=>false};
       for(let t=200;t<=2600;t+=200){state=interrupt&&t===1000?3:1;if(state===1)pos+=.2;e.observe(t,io);}
       return e.qualified({releaseVerified:true,releasedAt:0},2600);}
@@ -92,7 +92,7 @@ export const RECOVERY_SCENARIOS = {
   },
   async 'SYNC-49:coherent fresh mirror samples tolerate slower cadence without weakening source identity'() {
     let now=10000;const c={segment:1,sourcePhaseMs:4,phaseMs:4,anchorAt:now,anchorPositionMs:30000,rate:1};const ctx={Date:{now:()=>now},performance:{now:()=>now},estimatedServerNow:()=>now,watchFusionPlayout:{status:()=>c,hasSourceReference:()=>true}};ctx.window=ctx.globalThis=ctx;
-    vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/mirror-convergence-gate.js',import.meta.url),'utf8'),ctx);
+    vm.runInNewContext(fs.readFileSync(new URL('../../../../public/client/mirror-convergence-gate.js',import.meta.url), 'utf8'), ctx, { filename: String(new URL('../../../../public/client/mirror-convergence-gate.js',import.meta.url)) });
     const gate=ctx.WatchFusionMirrorConvergenceGate,plan={publish:true,reason:'drift',drift:1.1},sample=(age=0)=>({pageUrl:'p',sampledAt:now-age,currentTime:30.004+(now-age-10000)/1000,rate:1});
     gate.defer(plan,sample(),'p');const first=gate.rebase(plan,sample(),'p');now+=1200;const coherent=gate.rebase(plan,sample(),'p');gate.defer(plan,sample(),'p');gate.rebase(plan,sample(),'p');now+=1200;const stale=gate.rebase(plan,sample(600),'p');
     return {ok:!first&&coherent&&!stale&&gate.diagnostics().published===0,detail:{first,coherent,stale}};

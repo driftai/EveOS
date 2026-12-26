@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, rel);
 
 function world() {
   let now = 0, seq = 0; const timers = new Map(), notes = [];
@@ -43,7 +44,7 @@ function world() {
   ctx.setNow = v => { now = v; };
   return ctx;
 }
-const guardCtx = () => { const ctx = world(); vm.runInContext(read('public/client/linked-mirror-guard.js'), ctx); return ctx; };
+const guardCtx = () => { const ctx = world(); vm.runInContext(read('public/client/linked-mirror-guard.js'), ctx, { filename: readPath('public/client/linked-mirror-guard.js') }); return ctx; };
 const authority = (over = {}) => ({roomId: 'ROOM', linkId: 'L1', hostId: 'A', host: true, linkedActive: true, proof: true,
   sourceKey: 'AAAAAAAAAAA', sourceMatches: true, say: () => {}, ...over});
 
@@ -99,7 +100,7 @@ export async function runV13108Checks(check) {
     assert.equal(G.stalledRepeat({publish: true, reason: 'seek'}, {paused: false, currentTime: 611.2}, page), false, 'a seek is never held');
   });
   await check('V13108-05:tv-buffering-dwell-survives-playout-segment-churn', () => {
-    const ctx = world(); vm.runInContext(read('public/client/tv-decoder-rescue.js'), ctx);
+    const ctx = world(); vm.runInContext(read('public/client/tv-decoder-rescue.js'), ctx, { filename: readPath('public/client/tv-decoder-rescue.js') });
     const R = ctx.WatchFusionDecoderRescue; let reloads = 0, rebuilds = 0;
     for (let t = 0; t <= 60000; t += 250) { // segment bumps every second, as in the 3:22-3:24 PM churn
       R.consider({scope: 'ROOM:AAAAAAAAAAA:4:' + Math.floor(t / 1000), nowMs: t, buffering: true, playing: false, trusted: true,
@@ -151,7 +152,7 @@ export async function runV13108Checks(check) {
       state: {source: {videoId: 'AAAAAAAAAAA'}, presentationEpoch: 4, playback: {paused: false}},
       authoritativeRoomAudio: () => ({volume: 37, muted: false}), applyRoomAudioState() {}});
     vm.runInContext('var autoplayWasBlocked = true, userGesturePrimeUsed = false;', ctx);
-    vm.runInContext(read('public/client/room-audio-unlock.js'), ctx);
+    vm.runInContext(read('public/client/room-audio-unlock.js'), ctx, { filename: readPath('public/client/room-audio-unlock.js') });
     assert.ok(ctx.windowListeners.get('pointerdown')?.length && ctx.windowListeners.get('keydown')?.length,
       'audio recovery must retain real gesture listeners after a player rebuild');
     ctx.advance(4000);
@@ -186,7 +187,7 @@ export async function runV13108Checks(check) {
         return receipt.status===200;
       }});
     const code = read('public/client/linked-tab.js');
-    vm.runInContext(read('public/client/linked-playback-sync.js'),ctx);
+    vm.runInContext(read('public/client/linked-playback-sync.js'), ctx, { filename: readPath('public/client/linked-playback-sync.js') });
     vm.runInContext(code.slice(code.indexOf('async function mirrorNow'),code.indexOf('function scheduleMirror')),ctx);
     const emit = (position,force) => ctx.mirrorNow({currentTime:position,sampledAt:Date.now(),pageUrl:'fixture'},force);
     assert.equal(await emit(422,true),false);

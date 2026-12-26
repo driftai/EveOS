@@ -12,11 +12,12 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 const ROOT = process.env.WF_FALSIFIER_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readPath = (rel) => path.join(ROOT, rel);
 const exists = rel => fs.existsSync(path.join(ROOT, rel));
 function host() {
   let now = 0; const notes = [];
   const ctx = {window: {watchFusionRoomSyncLog: {note: (kind, detail) => notes.push({kind, ...detail})}}, performance: {now: () => now}, console, Math, Number};
-  vm.runInNewContext(read('public/client/host-source-converge.js'), ctx);
+  vm.runInNewContext(read('public/client/host-source-converge.js'), ctx, { filename: readPath('public/client/host-source-converge.js') });
   return {H: ctx.window.WatchFusionHostSourceConverge, notes, kinds: () => notes.map(n => n.kind)};
 }
 const make = (o = {}) => ({scope: 'room:video:epoch', segment: 4, nowMs: 0, errorMs: 340,
@@ -47,7 +48,7 @@ export async function runV13108gChecks(check) {
     if(mode==='ignored'||mode==='jump')ctx.tick=at=>{p.position=29.982+at/1000;};
     if(mode==='jump')p.getCurrentTime=()=>p.position+(p.rate!==1?.034:0);
     if(mode==='already-close')p.position=29.993;
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     return {ctx,p,events,starts:()=>started,error:()=>Math.abs(ctx.watchFusionYouTubeTarget()-p.position)*1000};
   };
   await check('WF06JF-01:qualified 18ms host residual reaches 10ms without a seek and holds',()=>{
@@ -106,7 +107,7 @@ export async function runV13108gChecks(check) {
     p.setPlaybackRate=r=>{p.calls.push(['rate',r]);if(r!==1)starts++;else if(p.rate!==1&&starts<=3){p.position=ctx.watchFusionYouTubeTarget()-.079;}p.rate=r;};
     if(mode==='ignored')ctx.tick=at=>{p.position=29.921+at/1000;};
     if(mode==='timer-overrun'){const set=ctx.setTimeout;ctx.setTimeout=(fn,ms)=>set(fn,ms===50?1000:ms);}
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     return {ctx,p,events,starts:()=>starts,error:()=>Math.abs(ctx.watchFusionYouTubeTarget()-p.position)*1000};
   };
   await check('WF06JG-03:qualified TV 79ms plateau gets a bounded fresh trial after neutral measured motion',()=>{
@@ -146,7 +147,7 @@ export async function runV13108gChecks(check) {
     ctx.watchFusionRoomSyncLog={note:(kind,detail)=>events.push({kind,...detail})};
     p.setPlaybackRate=r=>{p.calls.push(['rate',r]);ctx.clearTimeout(timer);if(r===1)p.rate=1;else {starts++;startedAt=ctx.clock();timer=ctx.setTimeout(()=>{p.rate=r;},175);}};
     if(mode==='ignored')ctx.tick=at=>{p.position=29.91+at/1000;};
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
     return {ctx,p,events,starts:()=>starts,shift:()=>{shift=.12;},error:()=>Math.abs(ctx.watchFusionYouTubeTarget()-p.position)*1000};
   };
   await check('WF06JD-01:viewer measured rate progress survives short reference vetoes and retains fine alignment',()=>{
@@ -180,7 +181,7 @@ export async function runV13108gChecks(check) {
     ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(30+ctx.clock()/1000-p.position)*1000,timelineObservedAtMs:ctx.clock()});
     ctx.watchFusionRoomSyncLog={note:(kind,detail)=>events.push({kind,...detail})};
     p.setPlaybackRate=r=>{p.calls.push(['rate',r]);if(r!==1){starts++;startedAt=ctx.clock();}p.rate=r;};
-    vm.runInContext(read('public/client/zero-converge.js'),ctx);ctx.advance(45000);
+    vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });ctx.advance(45000);
     assert.ok(Math.abs(75-p.position)*1000<=25,`residual ${Math.round((75-p.position)*1000)}ms`);
     assert.ok(events.filter(e=>e.kind==='zero-actuator-finished'&&e.reason==='reference-changed').length>=3);
     assert.ok(events.filter(e=>e.kind==='zero-actuator-verified'&&e.reason==='verified').length>=3);
@@ -199,7 +200,7 @@ export async function runV13108gChecks(check) {
       ctx.watchFusionViewerArbiter.snapshot=()=>({timelineErrorMs:(ctx.watchFusionYouTubeTarget()-p.position)*1000,timelineObservedAtMs:ctx.clock()});
       ctx.watchFusionRoomSyncLog={note:(kind,detail)=>events.push({kind,...detail})};
       p.setPlaybackRate=r=>{if(r!==1)start=ctx.clock();p.rate=r;};
-      vm.runInContext(read('public/client/zero-converge.js'),ctx);
+      vm.runInContext(read('public/client/zero-converge.js'), ctx, { filename: readPath('public/client/zero-converge.js') });
       for(let i=0;i<60&&start===-Infinity;i++)ctx.advance(100);
       assert.ok(Number.isFinite(start));ctx.advance(550);veto=true;ctx.advance(100);
       if(mode==='shifted-target')shift=.2;else if(mode==='new-player')ctx.ytPlayer={...p};else ctx.state.playoutSegment++;
@@ -280,7 +281,7 @@ export async function runV13108gChecks(check) {
   await check('V13108G-06:mirror-gate-exposes-a-held-large-disagreement-and-its-sample-age', () => {
     let perf = 10000, wall = 1_700_000_000_000; const notes = [];
     const ctx = {window: {watchFusionRoomSyncLog: {note: (kind, d) => notes.push({kind, ...d})}}, performance: {now: () => perf}, Date: {now: () => wall}, Math, Number};
-    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'), ctx);
+    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'), ctx, { filename: readPath('public/client/mirror-convergence-gate.js') });
     const G = ctx.window.WatchFusionMirrorConvergenceGate;
     assert.equal(typeof G.contradicted, 'function', 'no contradiction signal');
     const plan = drift => ({publish: true, reason: 'drift', drift});
@@ -300,7 +301,7 @@ export async function runV13108gChecks(check) {
     const c = {sourcePhaseMs:-41};
     const ctx = {window:{watchFusionPlayout:{status:()=>c,hasSourceReference:()=>true}},
       Date:{now:()=>now},performance:{now:()=>now},estimatedServerNow:()=>now,Math,Number};
-    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'),ctx);
+    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'), ctx, { filename: readPath('public/client/mirror-convergence-gate.js') });
     const gate=ctx.window.WatchFusionMirrorConvergenceGate;
     assert.equal(gate.defer({publish:true,reason:'drift',drift:-1.18},{sampledAt:now,currentTime:30},'p'),true);
     assert.ok(gate.contradicted());
@@ -321,7 +322,7 @@ export async function runV13108gChecks(check) {
     const c = {sourcePhaseMs:-150};
     const ctx = {window:{watchFusionPlayout:{status:()=>c,hasSourceReference:()=>fresh}},
       Date:{now:()=>now},performance:{now:()=>now},estimatedServerNow:()=>now,Math,Number};
-    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'),ctx);
+    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'), ctx, { filename: readPath('public/client/mirror-convergence-gate.js') });
     const gate=ctx.window.WatchFusionMirrorConvergenceGate;
     const plan={publish:true,reason:'drift',drift:-3.7};
     for(let i=0;i<=4;i++){
@@ -343,7 +344,7 @@ export async function runV13108gChecks(check) {
     const ctx = {window:{watchFusionPlayout:{status:()=>c,hasSourceReference:()=>true},
       watchFusionRoomSyncLog:{note:(kind, detail)=>notes.push({kind, ...detail})}},
       Date:{now:()=>now},performance:{now:()=>now},estimatedServerNow:()=>now,Math,Number};
-    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'),ctx);
+    vm.runInNewContext(read('public/client/mirror-convergence-gate.js'), ctx, { filename: readPath('public/client/mirror-convergence-gate.js') });
     const gate=ctx.window.WatchFusionMirrorConvergenceGate;
     const plan={publish:true,reason:'drift',drift:1.05};
     const sample=offset=>({pageUrl:'p',sampledAt:now,currentTime:30.004+(now-10_000)/1000+offset,rate:1});
@@ -371,10 +372,10 @@ export async function runV13108gChecks(check) {
     ctx.setTimeout = (fn, ms) => { timers.push({at: now + ms, fn}); return timers.length; }; ctx.clearTimeout = () => {};
     ctx.localStorage = {getItem: () => null, setItem() {}};
     // Match the app's script order in this isolated deterministic VM.
-    vm.runInNewContext(read('public/client/viewer-release-evidence.js'), ctx);
-    vm.runInNewContext(read('public/client/viewer-timing-math.js'), ctx);
-    vm.runInNewContext(read('public/client/viewer-sync-arbiter.js'), ctx);
-    vm.runInNewContext(read('public/client/rejoin-probe.js'), ctx);
+    vm.runInNewContext(read('public/client/viewer-release-evidence.js'), ctx, { filename: readPath('public/client/viewer-release-evidence.js') });
+    vm.runInNewContext(read('public/client/viewer-timing-math.js'), ctx, { filename: readPath('public/client/viewer-timing-math.js') });
+    vm.runInNewContext(read('public/client/viewer-sync-arbiter.js'), ctx, { filename: readPath('public/client/viewer-sync-arbiter.js') });
+    vm.runInNewContext(read('public/client/rejoin-probe.js'), ctx, { filename: readPath('public/client/rejoin-probe.js') });
     const A = ctx.WatchFusionViewerSyncArbiter.createViewerSyncArbiter({timers: {setTimeout: ctx.setTimeout, clearTimeout: ctx.clearTimeout}});
     ctx.watchFusionViewerArbiter = A;
     const target = at => 100.5 + at / 1000; // the room is 500 ms ahead of the laptop
@@ -414,8 +415,8 @@ export async function runV13108gChecks(check) {
       state: {presentationEpoch: 1, playoutSegment: 6, hostId: 'h', playback: {rate: 1, position:60, projectedAt:now-10}, members: [{id: 'h', name: 'Laptop-Side'}]},
       estimatedServerNow: () => now, setTimeout, console, Date, JSON, Math, Object, Number, Array, String, RegExp};
     ctx.window = ctx;
-    vm.runInNewContext(read('public/client/precision-policy.js'), ctx);
-    vm.runInNewContext(read('public/client/sync-room-log.js'), ctx);
+    vm.runInNewContext(read('public/client/precision-policy.js'), ctx, { filename: readPath('public/client/precision-policy.js') });
+    vm.runInNewContext(read('public/client/sync-room-log.js'), ctx, { filename: readPath('public/client/sync-room-log.js') });
     const log = ctx.watchFusionRoomSyncLog;
     const peer = () => ({member: 'h', playoutSegment:6, sampledAt: now - 10, positionMs: 60000 - 300, roomPositionMs: 60000, targetPositionMs: 60000,
       ready: true, playing: true, buffering: false, rttMs: 10, rate: 1, audible: true});
