@@ -51,7 +51,7 @@
         "tools/smoke/favicon_late_cache_dom_update_browser_smoke.js"
       ],
       "beforeCommit": "08bf371a55b178eff37c3014c0e2e2eb1ca73485",
-      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
+      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
       "contract": "Both views preserve shared custom icon, fallback and cache recovery behavior while retaining distinct local bookmark glyphs."
     },
     {
@@ -166,7 +166,7 @@
         "tools/smoke/dashboard_startup_deferred_favicon_smoke.js"
       ],
       "beforeCommit": "45feac3286998fcb407d0bd1d4feb7d521804f7c",
-      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
+      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
       "contract": "Startup and cached favicon paths share placeholder rendering and hostname rules while retaining their separate cache, failure and provider policies. Browser checks cover placeholder parity, reserved-domain exclusion, first paint and late cache updates."
     },
     {
@@ -195,7 +195,7 @@
         "tools/smoke/nebula_json_transaction_smoke.js"
       ],
       "beforeCommit": "baabd6d57430e07e833a50420ce4d20b17d7122d",
-      "reviewedAt": "1735e4834a4516deb93b72cd058ab2cf832ef31d",
+      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
       "contract": "The Datapack editor and Nebula patch path share the same identifier and text normalizers. Exact code comparison preserved case-sensitive identifier and case-insensitive text rules; the browser smoke covers duplicate identifiers, blanks, whitespace and saved order."
     },
     {
@@ -243,7 +243,7 @@
         "tools/smoke/playwright-browser.js"
       ],
       "beforeCommit": "a709383cdae398783a26898aa79eff90cc9a9994",
-      "reviewedAt": "a9f8dd593ef45ab46339dc33e399411d5bf024db",
+      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
       "contract": "Both browser smokes used the same isolated Python server, headless Chromium viewport, localStorage seed, diagnostics and cleanup. Before and after runs preserved the distinct readiness predicates, assertion bodies and identical result JSON; DEX no longer reports the overlap. This review covers shared test setup, not equivalence of the tested features."
     },
     {

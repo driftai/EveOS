@@ -208,7 +208,7 @@ export function setupExtendedPianoFrontendPort({ api, parent, parentOrigin, repl
   const progressSnapshot = () => {
     const p = latestProgress || {};
     const bar = byId('eventSeekRange');
-    const total = Math.max(0, firstFinite(Number(p.total_events) > 0 ? p.total_events : undefined, media?.()?.total, p.sheet_total, Number(bar?.max) > 1 ? bar.max : 0));
+    const total = Math.max(0, Number(p.total_events) > 0 ? Number(p.total_events) : firstFinite(media?.()?.total, p.sheet_total, Number(bar?.max) > 1 ? bar.max : 0));
     const index = firstFinite(p.current_index, Number(bar?.value) > 0 ? bar.value : 0);
     const preview = sheetProgressPreview(notation?.() || {}, index, total);
     return { status: String(p.status || byId('statusChip')?.dataset.state || 'idle').slice(0, 30),
