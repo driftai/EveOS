@@ -321,7 +321,7 @@ def record(ctx, probe, checks, verdict, caught=None, pinned=()):
     row = probe['row']
     line = json.dumps(dict(path=row['path'], area=row['area'], ordinal=row['unit']['ordinal'],
                            line=row['unit']['line'], kind=row['unit']['kind'], verdict=verdict,
-                           caught=caught, pinned=list(pinned), checks=len(checks), ran=sorted(checks)[:3],
+                           caught=caught, pinned=list(pinned), checks=len(checks), ran=list(checks)[:3],
                            blob=row['oid'], origin=ctx['origin'],
                            checkSetSha256=hashlib.sha256(json.dumps(sorted(checks)).encode()).hexdigest())) + '\n'
     lock = ctx.get('write_lock')
