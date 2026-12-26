@@ -29,7 +29,7 @@ def parse_commands(cmds=(), batch_file=''):
         if parts:
             out.append(parts)
     if batch_file:
-        for line in Path(batch_file).read_text(encoding='utf-8').splitlines():
+        for line in Path(batch_file).read_text(encoding='utf-8-sig').splitlines():
             line = line.strip()
             if not line or line.startswith('#'):
                 continue
@@ -52,7 +52,10 @@ def run_isolated(root, argv, *, log_path=None, env_extra=None, carry_cases=()):
         if env_extra:
             env.update(env_extra)
         env.update(extra)
-        command = ['npm.cmd', *argv[1:]] if os.name == 'nt' and argv[0] == 'npm' else argv
+        exe = argv[0]
+        if os.name == 'nt':
+            exe = 'npm.cmd' if exe == 'npm' else (shutil.which(exe) or exe)
+        command = [exe, *argv[1:]]
         if log_path is not None:
             with Path(log_path).open('wb') as stream:
                 proc = subprocess.run(command, cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT)

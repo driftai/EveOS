@@ -87,11 +87,12 @@ class DexSpeedupsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             bf = root / 'cmds.txt'
-            bf.write_text('# comment\n\npython -B -c "print(1)"\n', encoding='utf-8')
+            bf.write_text('node --test b.js\n# comment\n\npython -B -c "print(1)"\n', encoding='utf-8-sig')
             parsed = observe_batch.parse_commands(['node --test a.js'], str(bf))
-            self.assertEqual(len(parsed), 2)
+            self.assertEqual(len(parsed), 3)
             self.assertEqual(parsed[0], ['node', '--test', 'a.js'])
-            self.assertEqual(parsed[1][:3], ['python', '-B', '-c'])
+            self.assertEqual(parsed[1], ['node', '--test', 'b.js'])
+            self.assertEqual(parsed[2][:3], ['python', '-B', '-c'])
 
             def git(*a):
                 return subprocess.check_output(['git', '-C', str(root), *a], stderr=subprocess.PIPE).decode().strip()
