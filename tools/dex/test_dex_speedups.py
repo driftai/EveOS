@@ -108,9 +108,21 @@ class DexSpeedupsTests(unittest.TestCase):
                 repo=str(root), flow_parser='', jobs=2, batch_file='',
                 cmd=[f'{sys.executable} -B run_a.py', f'{sys.executable} -B run_b.py'],
             )
-            with self.assertRaises(SystemExit) as ctx:
+            import io
+            from contextlib import redirect_stdout
+            buf_quiet = io.StringIO()
+            with redirect_stdout(buf_quiet), self.assertRaises(SystemExit) as ctx:
                 observe_batch.cli_batch(args)
             self.assertEqual(ctx.exception.code, 0)
+            self.assertNotIn('DEX_OBSERVE_ITEM OK', buf_quiet.getvalue())
+            self.assertIn('DEX_OBSERVE_BATCH ok=2/2', buf_quiet.getvalue())
+
+            buf_verbose = io.StringIO()
+            args.verbose = True
+            with redirect_stdout(buf_verbose), self.assertRaises(SystemExit) as ctx2:
+                observe_batch.cli_batch(args)
+            self.assertEqual(ctx2.exception.code, 0)
+            self.assertIn('DEX_OBSERVE_ITEM OK', buf_verbose.getvalue())
 
             store = json.loads((root / 'data/runtime/dex-observations/store.json').read_text(encoding='utf-8'))
             observed_paths = {row['path'] for row in store['blobs'].values()}

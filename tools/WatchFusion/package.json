@@ -17,7 +17,7 @@
     "test:browser": "node scripts/CHECK-ARCHITECTURE.mjs --quiet && node tests/smoke/run.js --browser --quiet",
     "test:integration": "node scripts/CHECK-ARCHITECTURE.mjs --quiet && node tests/smoke/run.js --integration --quiet",
     "test:security": "node scripts/CHECK-ARCHITECTURE.mjs --quiet && node tests/smoke/run.js --security --quiet",
-    "test:smoke:verbose": "node scripts/CHECK-ARCHITECTURE.mjs && node tests/smoke/run.js --fast --verbose",
+    "test:smoke:verbose": "node scripts/CHECK-ARCHITECTURE.mjs --verbose && node tests/smoke/run.js --fast --verbose",
     "test:architecture": "node scripts/CHECK-ARCHITECTURE.mjs",
     "test:all": "npm run --silent test"
   },

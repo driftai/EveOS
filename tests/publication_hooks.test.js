@@ -101,7 +101,7 @@ test('pre-push clears hook-exported Git selectors before qualification', () => {
 });
 test('structural suite always includes publication-contract regressions', () => {
     const scripts = JSON.parse(read('package.json')).scripts;
-    assert.equal(scripts['test:publication-hooks'], 'node --test tests/publication_hooks.test.js');
+    assert.equal(scripts['test:publication-hooks'], 'node --test --test-reporter=dot tests/publication_hooks.test.js');
     assert.ok(scripts['test:guardrails'].startsWith('npm run --silent test:guardrails:shared && '));
     assert.ok(scripts['test:guardrails:shared'].startsWith('npm run --silent test:publication-hooks && '));
     assert.equal(scripts['hooks:install'], 'node tools/setup/eveos_author_identity.mjs --apply');

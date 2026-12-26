@@ -7,7 +7,8 @@ const ROOT = path.resolve(__dirname, '..');
 const RESULTS = path.join(ROOT, 'test-results');
 const MAX_LINES = 450;
 const MAX_FAILURE_LINES = 40;
-const quiet = process.argv.includes('--quiet') || process.argv.includes('-q');
+const verbose = process.argv.includes('--verbose') || process.argv.includes('-v');
+const quiet = !verbose;
 const violations = [];
 
 function addViolation(id, detail) {

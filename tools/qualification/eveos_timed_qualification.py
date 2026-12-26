@@ -219,7 +219,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     previous = prior_report(profile, evidence, gate_labels=[item['label'] for item in gates], jobs=jobs)
     selected_at = time.monotonic()
     estimate = previous.get('elapsedSeconds') if previous else None
-    quiet = profile == 'affected' and not verbose
+    quiet = not verbose
     if not quiet:
         say('QUALIFICATION_V3_STARTED', 'profile', profile, 'gates', len(gates), 'workers', jobs,
             'estimate', clock(estimate) if estimate else 'UNKNOWN', 'evidence', evidence)
@@ -385,7 +385,8 @@ def main():
     parser.add_argument('--dex-impact-sha256',help='SHA-256 witness for the supplied DEX impact file.')
     parser.add_argument('--plan', action='store_true', help='Print the selected commands as JSON without executing them.')
     parser.add_argument('--fresh', action='store_true', help='Disable affected-pass reuse or force fresh children in timed fast.')
-    parser.add_argument('--verbose', action='store_true', help='Show per-gate progress in the affected profile.')
+    parser.add_argument('--verbose', '-v', action='store_true', help='Show per-gate start/progress lines (quiet summary is the default).')
+    parser.add_argument('--quiet', '-q', action='store_true', help='Accepted for compatibility (quiet summary is already the default).')
     parser.add_argument('--jobs', type=int, choices=[1,2,3,4], default=3)
     parser.add_argument('--heartbeat', type=int, default=15)
     parser.add_argument('--slow-warning', type=int, default=3600, dest='timeout')

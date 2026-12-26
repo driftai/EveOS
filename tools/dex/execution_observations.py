@@ -353,9 +353,7 @@ def arguments(sub):
     cmd.add_argument('--flow-parser')
     cmd.add_argument('--import-store', metavar='PATH', help='merge exact-blob observations from another store.json without running a check')
     cmd.add_argument('--reuse', action='store_true', help='skip the check when its last pass footprint is unchanged (DEX_FULL=1 runs it anyway)')
-    cmd.add_argument('--cmd', action='append', help='repeatable command string for parallel batch observation (one store/footprint save)')
-    cmd.add_argument('--batch-file', default='', help='file of check commands (one per line) for parallel batch observation')
-    cmd.add_argument('--jobs', type=int, default=0, help='parallel workers for --cmd/--batch-file (0 = auto up to 4)')
+    from observe_batch import register_batch_args; register_batch_args(cmd)
     cmd.add_argument('argv', nargs='*', help='the check to run, after --')
 
 

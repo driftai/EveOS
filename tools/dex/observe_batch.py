@@ -281,6 +281,15 @@ def persist_batch(root, runs, *, source_ok=True, flow_parser='', blob_cache=None
     return merge_batch(root, _light_snapshot(root, 'HEAD'), parser, runs)
 
 
+def register_batch_args(cmd):
+    """Attach batch-observation and quiet-by-default verbosity flags to `dex observe`."""
+    cmd.add_argument('--cmd', action='append', help='repeatable command string for parallel batch observation (one store/footprint save)')
+    cmd.add_argument('--batch-file', default='', help='file of check commands (one per line) for parallel batch observation')
+    cmd.add_argument('--jobs', type=int, default=0, help='parallel workers for --cmd/--batch-file (0 = auto up to 8)')
+    cmd.add_argument('--verbose', '-v', action='store_true', help='print every passing item line (default: failures + 1-line summary)')
+    cmd.add_argument('--quiet', '-q', action='store_true', help='accepted for compatibility (quiet summary is already the default)')
+
+
 def cli_batch(args):
     import check_reuse
     root = os.path.realpath(args.repo)
@@ -298,9 +307,11 @@ def cli_batch(args):
 
     ok_count = sum(1 for r in runs if r['code'] == 0)
     first_fail = next((r['code'] for r in runs if r['code'] != 0), 0)
+    verbose = bool(getattr(args, 'verbose', False))
     for r in runs:
-        tag = 'OK  ' if r['code'] == 0 else f'FAIL({r["code"]})'
-        print(f"DEX_OBSERVE_ITEM {tag} ({r['seconds']:.2f}s) {r['label']}")
+        if r['code'] != 0 or verbose:
+            tag = 'OK  ' if r['code'] == 0 else f'FAIL({r["code"]})'
+            print(f"DEX_OBSERVE_ITEM {tag} ({r['seconds']:.2f}s) {r['label']}")
     print(f"DEX_OBSERVE_BATCH ok={ok_count}/{len(runs)} jobs={jobs} files={result['files']} "
           f"newlyObserved={result['newlyObserved']} retainedBlobs={result['retainedBlobs']} "
           f"saved={result['saved']} elapsed={time.monotonic() - t0:.2f}s")
