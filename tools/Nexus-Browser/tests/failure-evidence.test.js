@@ -192,3 +192,24 @@ test('diagnose exposes the newest qualification log failure excerpt', (t) => {
   assert.ok(evidence.failureExcerpt.some((line) => /newest failure/.test(line)));
   assert.ok(evidence.failureExcerpt.some((line) => /AssertionError/.test(line)));
 });
+
+test('runtime log selection honors the current override, then the legacy path and configured data directory', () => {
+  const { defaultLogPath } = require('../scripts/runtime-log');
+  const { dataDir } = require('../runtime-config');
+  const current = 'NEXUS_BROWSER_SERVER_LOG', legacy = 'BROWSER_AI_BRIDGE_SERVER_LOG';
+  const saved = [current, legacy].map(name => [name, process.env[name]]);
+  try {
+    process.env[current] = 'current.log';
+    process.env[legacy] = 'legacy.log';
+    assert.equal(defaultLogPath(), 'current.log');
+    delete process.env[current];
+    assert.equal(defaultLogPath(), 'legacy.log');
+    delete process.env[legacy];
+    assert.equal(defaultLogPath(), path.join(dataDir(), 'server.log'));
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

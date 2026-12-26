@@ -260,3 +260,27 @@ test('a normally loaded scanner still dispatches the first command it sees', () 
   context.module.exports.sample(); clock += 1000; context.module.exports.sample();
   assert.equal(sent.length, 1);
 });
+
+test('malformed command diagnostics strip action buttons but keep intervening prose', () => {
+  const bad = '[[DEX:CMD {"action":"rooms",}]]';
+  const parsed = content.malformedTrailingCommand([bad, 'Copy response', 'Read aloud', 'Share'].join('\r\n'));
+  assert.deepEqual(parsed, { code: 'INVALID_JSON', raw: bad });
+  const prose = bad + '\nmore instructions';
+  assert.deepEqual(content.malformedTrailingCommand(prose + '\nRetry'), { code: 'TRAILING_TEXT', raw: prose });
+});
+
+test('extension scripts register separate provider and watch bridges without CommonJS', async () => {
+  const vm = require('node:vm');
+  const ctx = vm.createContext({ NexusBrowserRuntimeConfig: {} });
+  for (const file of ['dex-provider-control-bridge.js', 'novawatch-bridge.js']) {
+    const filename = path.join(root, 'extension', file);
+    vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+  }
+  const control = ctx.BrowserAiBridgeDexProviderControlBridge;
+  const target = { providerId: 'test', targetClassId: 'online-origin', targetId: 14 };
+  assert.equal(control.sameTarget(target, { ...target, targetId: '14' }), true);
+  assert.equal(control.sameTarget(target, { ...target, targetId: 15 }), false);
+  const watch = ctx.BrowserAiBridgeNovaWatchBridge.createNovaWatchBridge({ getChrome: () => ({}) });
+  assert.equal(await watch.handleBridgeCommand({ type: 'unrelated' }), false);
+  assert.equal(watch.handleRuntimeMessage({ type: 'unrelated' }), null);
+});

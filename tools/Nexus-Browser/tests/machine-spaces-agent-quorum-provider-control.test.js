@@ -89,3 +89,16 @@ test('provider flow opens, votes, inspects and closes an exact-origin workflow',
   assert.equal(closed.result.ok, true);
   assert.equal(closed.result.data.finalDecision, 'approved');
 });
+
+test('an exact relay origin with an unrecognized executor cannot register quorum presence', () => {
+  const quorum = createAgentQuorumCoordinator();
+  const control = createAgentQuorumProviderControl({ quorum });
+  const input = exactInput('quorum_presence');
+  input.origin.executorMemberId = 'member-unknown';
+  input.origin.executorName = 'Unrecognized Member';
+  const before = quorum.snapshot();
+  const { result } = routed(control, input);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'MACHINE_QUORUM_AGENT_UNKNOWN');
+  assert.deepEqual(quorum.snapshot(), before);
+});

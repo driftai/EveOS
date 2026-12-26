@@ -360,3 +360,15 @@ test('normalization preserves response body whitespace and indentation', () => {
   assert.equal(parsed.done, true);
   assert.equal(parsed.text, 'Summary:\n  - Item 1\n    - Indented sub-item\n\n```js\nconst x = 1;\n```');
 });
+
+test('final-control evidence ignores ordinary replies and omits the text of malformed commands', () => {
+  const events = [];
+  const record = input => finalControlEvidence.record(row => events.push(row), input);
+  assert.equal(record({ text: 'ordinary reply', parsed: {} }), null);
+  assert.equal(events.length, 0);
+  record({ text: 'private example', parsed: { malformedCommand: true }, transportMatch: true });
+  assert.equal(events.length, 1);
+  assert.equal(events[0].code, 'DEX_FINAL_CONTROL_DISPOSITION');
+  assert.equal(events[0].evidence.malformed, true);
+  assert.doesNotMatch(JSON.stringify(events), /private example/);
+});

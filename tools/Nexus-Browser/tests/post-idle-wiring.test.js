@@ -55,3 +55,33 @@ test('existing Astro can return an authenticated report without another Dex turn
   assert.match(read('DEX-MODE.md'), /Durable post-idle maintenance handoff/);
   assert.match(read('dex/post-idle-maintenance.js'), /no acknowledgement loop/i);
 });
+
+test('post-idle dispatch preserves the source and command and refuses unsupported actions', () => {
+  const { runPostIdleCommand } = require('../dex/post-idle-control.js');
+  const source = { targetId: 17 };
+  for (const [action, method] of Object.entries({
+    arm_post_idle: 'arm', post_idle_status: 'status', cancel_post_idle: 'cancel', report_post_idle: 'report'
+  })) {
+    const command = { action };
+    const service = { [method]: input => input };
+    const result = runPostIdleCommand(service, action, source, command);
+    assert.equal(result.source, source);
+    assert.equal(result.command, command);
+  }
+  assert.equal(runPostIdleCommand(null, 'arm_post_idle').code, 'POST_IDLE_UNAVAILABLE');
+  assert.equal(runPostIdleCommand({}, 'unsupported').code, 'POST_IDLE_BAD_ACTION');
+});
+
+test('a post-idle lease blocks a new relay before any room lookup', () => {
+  const { createDexServerScheduler } = require('../dex/server-scheduler.js');
+  let busy = true, reads = 0;
+  const scheduler = createDexServerScheduler({
+    maintenanceBusy: () => busy, stateStore: { load() { reads++; return { rooms: [] }; } }
+  });
+  const input = { roomId: 'missing', sourceMessageId: 'message' };
+  assert.equal(scheduler.startRelay(input).code, 'POST_IDLE_LEASE_BUSY');
+  assert.equal(reads, 0);
+  busy = false;
+  assert.equal(scheduler.startRelay(input).code, 'DEX_RELAY_SOURCE_NOT_FOUND');
+  assert.equal(reads, 1);
+});

@@ -165,3 +165,31 @@ test('WatchFusion room-update-coordinator stamps builds, enforces member acks, h
   assert.equal(publisherReady(room, 'lnk-1', stream, false, 5300), false);
   assert.equal(publisherReady(room, 'lnk-1', stream, true, 9000), false);
 });
+
+test('public media links reject unsupported schemes and embedded credentials before any lookup', async () => {
+  const { assertPublicHttpUrl } = await import('../tools/WatchFusion/src/server/public-url.js');
+  for (const url of ['ftp://192.0.2.1/media', 'https://viewer@192.0.2.1/media', 'http://:example@192.0.2.1/media']) {
+    await assert.rejects(assertPublicHttpUrl(url), /without embedded credentials/);
+  }
+  await assert.rejects(assertPublicHttpUrl('http://127.0.0.1/media'), /loopback/);
+});
+
+test('linked buffering creates one recovery per stall and ignores viewer-only buffering', () => {
+  const coord = createPlayoutCoordinator();
+  coord.transport({ position: 10, rate: 1, paused: false, ended: false, updatedAt: 1000 });
+  const report = (time, buffering, id = 'linked') => coord.observe(id, {
+    sampledAt: time, positionMs: 9000 + time, ready: true, playing: !buffering,
+    buffering, uncertaintyMs: 10, outputSession: 'player'
+  }, time);
+  const recovery = now => coord.coordinate({ now, authority: 'linked', viewers: new Set(['viewer']) }).sourceRecovery;
+  report(1100, true, 'viewer');
+  for (let t = 1200; t <= 2800; t += 400) report(t, false);
+  assert.equal(recovery(2850), null);
+  for (const [start, sequence] of [[3000, 1], [5500, 2]]) {
+    report(start, true);
+    report(start + 100, true);
+    assert.equal(recovery(start + 150), null);
+    for (let delta = 200; delta <= 1800; delta += 400) report(start + delta, false);
+    assert.deepEqual(recovery(start + 1850), { sequence, ageMs: 1750 });
+  }
+});
