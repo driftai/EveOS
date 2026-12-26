@@ -132,11 +132,28 @@ test('online provider adapters report activity and do not own hard response time
     // Adapters may delegate activity reporting to the shared response watcher.
     const delegates = /provider-response-watcher\.js/.test(own);
     assert.match(delegates ? own + '\n' + sharedWatcher : own, /response_activity/, provider);
-    const source = own;
+    const source = /helpers\.attachStandardBridgeListener\s*\(/.test(own)
+      ? own + '\n' + fs.readFileSync(path.join(contentDir, 'provider-content-helpers.js'), 'utf8')
+      : own;
     assert.match(source, /capture_latest[\s\S]{0,700}generationState/, provider);
     assert.doesNotMatch(source, /code:\s*['"]RESPONSE_TIMEOUT(?:_ACTIVE)?['"]/, provider);
   }
   const worker = fs.readFileSync(path.join(__dirname, '..', 'extension', 'service-worker.js'), 'utf8');
   assert.match(worker, /response_activity/);
   assert.match(worker, /capture_result[\s\S]{0,500}generationState/);
+});
+
+test('shared adapter captures the latest reply with active and idle generation states', () => {
+  const filename = path.join(__dirname, '..', 'extension', 'content', 'provider-content-helpers.js');
+  let listener, busy = true;
+  const ctx = { chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } } };
+  require('node:vm').runInNewContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+  ctx.BrowserAiBridgeProviderContentHelpers.attachStandardBridgeListener({
+    answer: { latestAssistantText: () => busy ? 'draft' : 'final' }, isGenerating: () => busy
+  });
+  const replies = [];
+  for (busy of [true, false]) listener({ type: 'capture_latest' }, {}, row => {
+    replies.push([row.ok, row.text, row.isGenerating, row.generationState, row.completenessHint]);
+  });
+  assert.deepEqual(replies, [[true, 'draft', true, 'active', 'unknown'], [true, 'final', false, 'idle', 'settled']]);
 });

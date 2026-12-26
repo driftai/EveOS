@@ -79,14 +79,22 @@ test('API search renders only the current provider claim and reports cache hits 
     assert.equal(after.at(-1).cacheMiss, true);
     assert.equal(counter.textContent, '0');
     assert.equal(await search.loadCachedQuery('red', el, null, options), null);
+    const callbacks = after.length;
     const hit = await search.loadCachedQuery('blue', el, null, options);
     assert.equal(hit.sources, entry);
+    assert.equal(after.length, callbacks + 1);
+    assert.equal(after.at(-1).entry, entry);
+    assert.equal(after.at(-1).categoryName, 'Books');
+    assert.equal(after.at(-1).fromCache, true);
     assert.deepEqual(touches.at(-1), ['blue', 'Books']);
     assert.equal(counter.textContent, '1');
 });
 
 test('knowledge cache retains undated populated entries and ranks scoped offline results', async () => {
     const { ctx, search } = runtime();
+    const excerpt = { title: 'Star', isTextMatch: true, matchNumber: 3 };
+    assert.equal(search.resolveKnowledgeResultTitle(excerpt, 'wikipedia'), 'Star · Excerpt 3');
+    assert.equal(search.resolveKnowledgeResultTitle({ ...excerpt, matchNumber: 0 }, 'wikipedia'), 'Star · Excerpt');
     ctx.Date = class extends Date { static now() { return 42000; } };
     search.loadSavedKnowledgeSources = () => ({
         wikiEntries: [{ title: 'Star' }, { title: 'Empty' }], fandomDomains: ['story.example']
@@ -120,6 +128,7 @@ test('knowledge cache retains undated populated entries and ranks scoped offline
 
 test('display modules can load first and retain their mappings when helpers arrive', () => {
     const cases = [
+        ['itunes', 'getiTunesMeta', { collectionViewUrl: 'https://example.test/9' }, 'https://example.test/9'],
         ['kitsu', 'getKitsuMeta', { id: 8, type: 'anime', attributes: {} }, 'https://kitsu.io/anime/8'],
         ['mangadex', 'getMangaDexMeta', { id: 7, attributes: {} }, 'https://mangadex.org/title/7'],
         ['wlnupdates', 'getWlnUpdatesMeta', { id: 4 }, 'https://www.wlnupdates.com/series-id/4/'],
@@ -132,7 +141,15 @@ test('display modules can load first and retain their mappings when helpers arri
         const { DisplayInternals: display } = load(ctx, 'display-' + name);
         load(ctx, 'display-utils');
         assert.equal(display[method](item).url, url, name);
+        if (name === 'mangadex') {
+            const tags = ['genre', 'theme'].map(group => ({ attributes: { group, name: { en: group + ' label' } } }));
+            const meta = display[method]({ ...item, attributes: { tags } });
+            assert.deepEqual([...meta.genres], ['genre label']);
+            assert.ok(meta.tags.includes('theme label'));
+        }
         if (name === 'comick') {
+            const genres = [{ md_genres: { name: 'Adventure' } }, { label: 'Comedy' }];
+            assert.deepEqual([...display[method]({ ...item, genres }).genres], ['Adventure', 'Comedy']);
             for (const [done, label] of [[true, 'Completed'], [false, 'Ongoing']]) {
                 assert.equal(display[method]({ ...item, translation_completed: done }).format, label + ' Translation');
             }
@@ -185,4 +202,82 @@ test('popup routing avoids double proxying and preserves file-origin fallback', 
     assert.equal(await rt.getPopupViewerUrl(target), target);
     rt._bridgeAvailability.popup = true;
     assert.equal(await rt.getPopupViewerUrl(target), rt.POPUP_BRIDGE_BASE + suffix);
+});
+
+test('API Core waits for its runtime and rejects HTTP errors even if the status body claims success', async () => {
+    const ctx = vm.createContext({
+        window: { location: { protocol: 'file:' } }, AbortController, setTimeout, clearTimeout, URL
+    });
+    const api = load(ctx, 'api-core');
+    assert.equal(api.Core, undefined);
+    load(ctx, 'api-core.shared', 'api-core.fetch', 'api-core.wikimedia', 'api-core');
+    const rt = api.CoreRuntime;
+    let reads = 0;
+    ctx.fetch = async () => ({ ok: false, json() { reads++; return { status: 'ok' }; } });
+    assert.equal(await rt.probeStatus('https://offline.test'), null);
+    assert.equal(reads, 0);
+    const calls = [], waits = [];
+    rt.probeLocalServices = async () => {};
+    rt._bridgeAvailability.popupWikimedia = true;
+    rt.sleep = async ms => waits.push(ms);
+    const ok = { status: 200 };
+    ctx.fetch = async url => {
+        calls.push(url);
+        return calls.length === 1 ? { status: 429, headers: { get: () => '2' } } : ok;
+    };
+    const page = 'https://en.wikipedia.org/wiki/Blue?x=1';
+    assert.equal(await api.Core.fetchWikimediaResponse(page), ok);
+    assert.deepEqual(waits, [2000]);
+    assert.deepEqual(calls, Array(2).fill(rt.POPUP_BRIDGE_BASE + '/api/proxy?url=' + encodeURIComponent(page)));
+});
+
+test('live preference sync respects keyboard focus and binds a single change handler', async () => {
+    const { ctx, search } = runtime();
+    const handlers = [], events = [];
+    const toggle = { checked: false, dataset: {}, addEventListener: (type, fn) => handlers.push([type, fn]) };
+    ctx.document.getElementById = id => id === 'liveSearchToggle' ? toggle : null;
+    load(ctx, 'components/api-manager-ui-core');
+    search.resolveLivePreference = () => true;
+    search.persistLivePreference = async (name, checked) => events.push([name, checked]);
+    ctx.window.applyFilters = () => events.push('filter');
+    ctx.document.activeElement = toggle;
+    await search.ensureScraperLiveToggleBinding('Books');
+    assert.equal(toggle.checked, false);
+    ctx.document.activeElement = null;
+    await search.ensureScraperLiveToggleBinding('Books');
+    assert.equal(toggle.checked, true);
+    assert.deepEqual(handlers.map(h => h[0]), ['change']);
+    toggle.checked = false;
+    await handlers[0][1]();
+    assert.deepEqual(events, [['Books', false], 'filter']);
+});
+
+test('Unidex excludes empty sources and resolves a cache group again at click time', async () => {
+    const { ctx, search } = runtime();
+    load(ctx, 'components/api-manager-ui-unidex.markup', 'components/api-manager-ui-cache');
+    const input = {}, changes = [];
+    ctx.document.getElementById = id => id === 'searchInput' ? input : null;
+    ctx.window.updateSource = name => changes.push(name);
+    const groups = [{ id: '8', title: 'Sky' }];
+    Object.assign(search, {
+        getProviderLabel: key => key, PROVIDER_ORDER: [['one'], ['two']], escapeHtml: String,
+        formatRelativeTime: () => 'now', ensureCategoryContext: name => name,
+        buildUnifiedCacheListMarkup: () => '', buildSourceCacheGroups: () => groups
+    });
+    const html = search.buildUnidexApiProviderRows([
+        { query: 'old', updatedAt: 1, summary: { perSource: { one: 3, two: 0 } } },
+        { query: 'new', updatedAt: 2, summary: { perSource: { one: 1 } } }
+    ]);
+    assert.match(html, /4 results . 2 queries/);
+    assert.match(html, /data-query="new"/);
+    assert.doesNotMatch(html, /data-provider-key="two"/);
+    let click;
+    const button = { dataset: { groupKey: '8' }, addEventListener(type, fn) { if (type === 'click') click = fn; } };
+    const list = { querySelectorAll: sel => sel === '.api-cache-open-group-btn' ? [button] : [] };
+    await search.wireUnifiedCacheList(list, 'Books');
+    await click();
+    assert.equal(input.value, 'Sky');
+    groups.length = 0;
+    await click();
+    assert.deepEqual(changes, ['unidex']);
 });

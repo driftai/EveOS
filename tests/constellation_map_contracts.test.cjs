@@ -255,6 +255,12 @@ test('rewire resolves live ownership, rejects no-ops and routes folder moves by 
     assert.equal(ns._coreActions.getPrimaryAction(link).action, 'open-link');
     assert.equal(ns._coreActions.getPrimaryAction({ ...link, data: { audioId: 'a' } }).action, 'play-audio');
     ns._canConstellationRewireNode = rw.canRewireNode;
+    const folderActions = ns._renderInspectorCore.getSecondaryActions(folder);
+    assert.ok(folderActions.some(a => a.action === 'detach-to-root'));
+    const parked = { data: { detached: true, detachedRoot: true, detachedEntryId: 'bin' } };
+    assert.equal(rw.isDetachedRootNode(parked), true);
+    parked.data.detachedEntryId = ' ';
+    assert.equal(rw.isDetachedRootNode(parked), false);
     const actions = ns._renderInspectorCore.getSecondaryActions(link);
     assert.deepEqual(Array.from(actions, a => a.action),
         ['open-folder', 'open-category', 'cancel-rewire', 'detach-to-root', 'detach-to-parking']);
@@ -342,4 +348,66 @@ test('inspector switches from overview to selected actions and refreshes the too
     state.pointer.mode = 'rewire';
     view.updateCursor();
     assert.equal(state.canvas.style.cursor, 'grabbing');
+});
+
+test('disabling a rewire during drag restores the source position and clears armed targets', () => {
+    const source = { id: 's', kind: 'link', x: 23, y: 32, vx: 1, vy: 1, data: {} };
+    const state = { nodes: [source], rewire: { enabled: false, sourceNodeId: 's', sourceNodeIds: ['s'] } };
+    const ns = mapRuntime(state, ['core.rewire.runtime', 'core.rewire.sync', 'core.rewire.moves', 'core.rewire'],
+        { window: { EveConstellationMap: {
+            _render: { renderInspector() {}, renderToolbarState() {}, requestDraw() {} },
+            _coreRewire: { findNearestValidTarget: () => ({ node: { id: 'b' }, spec: { label: 'Books' } }) }
+        } } });
+    assert.equal(ns._setConstellationRewireEnabled(true), true);
+    assert.equal(ns._updateConstellationRewireDrag(1, 1, {}), false);
+    Object.assign(state.rewire, { dragging: true, sourceStartX: source.x, sourceStartY: source.y });
+    ns._updateConstellationRewireDrag(1, 1, { x: 44, y: 55 });
+    assert.deepEqual([source.x, source.y, state.rewire.targetNodeId], [44, 55, 'b']);
+    assert.equal(ns._setConstellationRewireEnabled(false), false);
+    assert.deepEqual([source.x, source.y, source.vx, source.vy], [23, 32, 0, 0]);
+    assert.equal(state.rewire.dragging, false);
+    assert.equal(state.rewire.targetNodeId, '');
+    assert.equal(state.rewire.sourceNodeIds.length, 0);
+});
+
+test('static locks release old anchors and map labels follow the folder, scope and counts', () => {
+    const node = { id: 'x', kind: 'link', staticAnchor: { x: 3, y: 4 } };
+    const state = { titleEl: {}, scopeEl: {}, statsEl: {}, scope: 'tab', nodes: [node], edges: [] };
+    const ns = mapRuntime(state, ['static', 'covers.links', 'render.toolbar.wheel'], {
+        window: {
+            EveBookmarkFolders: { getFolderNameForLink: () => 'Comics' },
+            EveConstellationMap: { _shared: { getWorkspaceName: () => 'Home', getScopeText: s => s.toUpperCase() } }
+        }, globals: { URL }
+    });
+    ns._shared.resetStaticLocks();
+    assert.equal(node.staticAnchor, null);
+    assert.equal(ns._shared.isNodeStatic(node), false);
+    const meta = ns._coversLinks.getLinkMeta('w', 'Reading', { url: 'https://www.example.test/story' });
+    assert.match(meta, /Home.*Reading.*Comics.*example\.test/);
+    ns._renderToolbarWheel.renderHeader();
+    assert.equal(state.scopeEl.textContent, 'TAB');
+    assert.equal(state.statsEl.textContent, '1 nodes - 0 edges');
+});
+
+test('parking transfers preserve entry identity in both drag formats', () => {
+    const values = {}, events = [];
+    const { _detached: drag } = mapRuntime({}, ['detached.drag'], { globals: { setTimeout: fn => fn() } });
+    const dataTransfer = { setData(type, value) { values[type] = value; } };
+    const event = { dataTransfer, stopPropagation: () => events.push('stop'),
+        target: { classList: { add: name => events.push(name) } } };
+    drag.handleDetachedLinkDragStart(event, 'one', 'item');
+    assert.equal(dataTransfer.effectAllowed, 'move');
+    assert.deepEqual(events, ['stop', 'is-dragging']);
+    assert.equal(values['text/plain'], values['application/json']);
+    assert.deepEqual(JSON.parse(values['text/plain']), { type: 'detached-link', entryId: 'one', linkId: 'item' });
+    drag.handleDetachedFolderDragStart(event, 'two', 'folder');
+    assert.deepEqual(JSON.parse(values['application/json']), { type: 'detached-folder', entryId: 'two', folderId: 'folder', detachedRoot: true });
+});
+
+test('disabled blob rendering does not traverse the graph or touch the canvas', () => {
+    const state = { get nodes() { throw new Error('unexpected graph walk'); } };
+    const ns = mapRuntime(state, ['render.blobs'], { window: { EveConstellationMap: {
+        _shared: { isBlobVisualsEnabled: () => false }
+    } } });
+    ns._renderBlobs.drawBlobLayers(null);
 });
