@@ -146,6 +146,46 @@ class DexSpeedupsTests(unittest.TestCase):
             self.assertIn('Ran 2 tests across 2 workers', proc.stderr)
             self.assertTrue(callable(epu.run_parallel))
 
+    def test_accepted_blobs_matches_clean_crlf_and_rejects_dirty_files(self):
+        import hashlib
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lf = b'const x = 1;\nconst y = 2;\n'
+            crlf = lf.replace(b'\n', b'\r\n')
+            oid = hashlib.sha1(b'blob %d\0' % len(lf) + lf).hexdigest()
+            crlf_oid = hashlib.sha1(b'blob %d\0' % len(crlf) + crlf).hexdigest()
+            (root / 'clean.js').write_bytes(crlf)
+            (root / 'dirty.js').write_bytes(b'const x = 99;\r\nconst y = 2;\r\n')
+            snap = SimpleNamespace(by_path={
+                'clean.js': SimpleNamespace(oid=oid),
+                'dirty.js': SimpleNamespace(oid=oid),
+            })
+            allowed = usefulness_fast.accepted_blobs(root, snap, ['clean.js', 'dirty.js'])
+            self.assertEqual(allowed['clean.js'], {oid, crlf_oid})
+            self.assertEqual(allowed['dirty.js'], {oid})
+
+    def test_runner_prefers_top_level_dir_flag_over_start_dir(self):
+        key = 'python -B -m unittest discover -s tools/Piano-Auto-Player/tests -t tools/Piano-Auto-Player -p test_*.py :: tests.test_core.Case.test_ok'
+        self.assertEqual(
+            usefulness.runner(key),
+            'unittest tools/Piano-Auto-Player tests.test_core.Case.test_ok',
+        )
+
+    def test_spread_sample_round_robins_across_files_in_area(self):
+        order = {'CRITICAL': 0, 'HIGH': 1, 'STANDARD': 2}
+        pool = [
+            dict(area='tools/dex', path='a.py', criticality='CRITICAL', unit={'ordinal': i}) for i in range(1, 10)
+        ] + [
+            dict(area='tools/dex', path='b.py', criticality='STANDARD', unit={'ordinal': i}) for i in range(1, 5)
+        ] + [
+            dict(area='tools/dex', path='c.py', criticality='HIGH', unit={'ordinal': i}) for i in range(1, 5)
+        ]
+        sample = usefulness_fast.spread_sample(pool, per_area=6, seed=42, criticality_order=order)
+        self.assertEqual(len(sample), 6)
+        self.assertEqual({r['path'] for r in sample}, {'a.py', 'b.py', 'c.py'})
+        self.assertEqual([r['path'] for r in sample[:3]], ['a.py', 'c.py', 'b.py'])
+
 
 if __name__ == '__main__':
     unittest.main()

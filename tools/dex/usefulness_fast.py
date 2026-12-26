@@ -1,9 +1,11 @@
 """Fast batch validation, route pruning, and parallel worktree helpers for `dex useful`."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 from queue import Queue
+import random
 import subprocess
 import threading
 import time
@@ -126,6 +128,57 @@ def fast_worktree_add(root, wt):
          'worktree', 'add', '--detach', '--quiet', str(wt), 'HEAD'],
         check=True,
     )
+
+
+def accepted_blobs(root, snap, paths):
+    """Map each tracked path to {HEAD_oid} plus its CRLF checkout blob id when verified clean."""
+    base = Path(root).resolve()
+    out = {}
+    for path in paths:
+        oid = snap.by_path[path].oid
+        allowed = {oid}
+        try:
+            raw = (base / path).read_bytes()
+        except OSError:
+            out[path] = allowed
+            continue
+        if b'\r\n' in raw:
+            norm = raw.replace(b'\r\n', b'\n')
+            if hashlib.sha1(b'blob %d\0' % len(norm) + norm).hexdigest() == oid:
+                allowed.add(hashlib.sha1(b'blob %d\0' % len(raw) + raw).hexdigest())
+        out[path] = allowed
+    return out
+
+
+def spread_sample(pool, per_area, seed, criticality_order):
+    """Round-robin across files within each area (prioritizing criticality) so one file cannot dominate."""
+    rng = random.Random(seed)
+    by_area_file = {}
+    for row in pool:
+        by_area_file.setdefault(row['area'], {}).setdefault(row['path'], []).append(row)
+    selected = []
+    for area_files in by_area_file.values():
+        buckets = []
+        for path, rows in area_files.items():
+            rng.shuffle(rows)
+            crit = criticality_order.get(rows[0].get('criticality', 'STANDARD'), 2)
+            buckets.append((crit, rng.random(), path, rows))
+        buckets.sort(key=lambda item: (item[0], item[1]))
+        taken = 0
+        depth = 0
+        while taken < per_area:
+            progressed = False
+            for _, _, _, rows in buckets:
+                if depth < len(rows):
+                    selected.append(rows[depth])
+                    taken += 1
+                    progressed = True
+                    if taken >= per_area:
+                        break
+            if not progressed:
+                break
+            depth += 1
+    return selected
 
 
 def run_probe_groups(root, primary_wt, args, env, origin, out, ready, started,

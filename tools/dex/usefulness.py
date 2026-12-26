@@ -92,8 +92,9 @@ def runner(key, files=()):
         return 'node --test ' + case[len('node:'):]
     words = command.split()
     if 'unittest' in words and not case.startswith('__main__.'):
-        if '-s' in words:
-            return f"unittest {words[words.index('-s') + 1]} {case}"
+        if '-t' in words or '-s' in words:
+            flag = '-t' if '-t' in words else '-s'
+            return f"unittest {words[words.index(flag) + 1]} {case}"
         mod = case.split('.', 1)[0] + '.py'
         hit = next((p for p in files if p == mod or p.endswith('/' + mod)), '')
         if hit:
@@ -125,7 +126,7 @@ def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, 
     from cell_clauses import criticality
     from freshness import Snapshot, measurements
     from execution_observations import hits_for
-    from usefulness_fast import select_routes
+    from usefulness_fast import accepted_blobs, select_routes
     checks = load_footprints(root)['checks']
     if not checks and (Path(root) / STORE / 'footprints.json').is_file():
         checks = json.loads((Path(root) / STORE / 'footprints.json').read_text()).get('checks', {})
@@ -135,7 +136,7 @@ def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, 
     paths = sorted(p for p in observed if not is_test(p)
                    and (area_set is None or area(p) in area_set)
                    and (criticality_filter is None or criticality(p) == criticality_filter))
-    path_set, covering = set(paths), {}
+    path_blobs, covering = accepted_blobs(root, snap, paths), {}
     for key, entry in checks.items():
         probe = runner(key, entry.get('files', ()))
         if probe is None or entry['exit'] != 0:
@@ -144,14 +145,15 @@ def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, 
         seconds = entry.get('seconds') or (timings or {}).get(name) or (2 if ' :: ' in key else 60)
         nfiles = len(entry['files'])
         for path, row in entry['files'].items():
-            if path not in path_set: continue
+            allowed = path_blobs.get(path)
+            if not allowed or row.get('blob') not in allowed: continue
             rel = relevance(path, probe)
             if not rel and nfiles > 100: continue
             tier = 0 if (rel and nfiles <= 150) else (1 if nfiles <= 50 else (2 if rel else 3))
             candidate = (tier, -rel, round(float(seconds), 2), nfiles, probe)
-            routes = covering.setdefault((path, row['blob']), {})
+            routes = covering.setdefault(path, {})
             routes[probe] = min(routes.get(probe, candidate), candidate)
-    selected = {p: select_routes(covering.get((p, snap.by_path[p].oid), {}), budget, max_checks) for p in paths}
+    selected = {p: select_routes(covering.get(p, {}), budget, max_checks) for p in paths}
     paths = [p for p in paths if selected[p]]
     if not paths: return []
     try: measured = list(measurements(snap, paths, parser, full_paths=paths))
@@ -279,14 +281,9 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
         pool = candidates(root, parser, args.budget, timings, args.max_checks)
     if crit_filter: pool = [r for r in pool if r.get('criticality') == crit_filter]
     if area_filter: pool = [r for r in pool if r.get('area') in set(area_filter)]
-    random.Random(args.seed).shuffle(pool)
-    pool.sort(key=lambda r: CRITICALITY_ORDER.get(r.get('criticality', 'STANDARD'), 2))
-    by_area = {}
-    for row in pool:
-        by_area.setdefault(row['area'], []).append(row)
-    sample = [rows[i] for i in range(args.per_area) for rows in by_area.values() if i < len(rows)]
+    from usefulness_fast import run_probe_groups, spread_sample, stage_validated_probes
+    sample = spread_sample(pool, args.per_area, args.seed, CRITICALITY_ORDER)
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
-    from usefulness_fast import run_probe_groups, stage_validated_probes
     out.parent.mkdir(parents=True, exist_ok=True)
     started, ready, staged = time.time(), {}, []
     for row in sample:
