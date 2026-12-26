@@ -58,7 +58,8 @@ function loadLibraryModules() {
         `${LIB}/stats/stats-calc.ratings.distribution.js`,
         `${LIB}/stats/stats-renderer-kpi.js`
     ]) {
-        vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), sandbox, { filename: rel });
+        const full = path.join(ROOT, rel);
+        vm.runInContext(fs.readFileSync(full, 'utf8'), sandbox, { filename: full });
     }
     return sandbox.EveLibrary;
 }

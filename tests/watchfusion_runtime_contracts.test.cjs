@@ -123,7 +123,8 @@ function makeEnv(extra = {}) {
 }
 
 function loadWf(env, file) {
-    vm.runInContext(fs.readFileSync(path.join(WF_DIR, file), 'utf8'), env, { filename: file });
+    const full = path.join(WF_DIR, file);
+    vm.runInContext(fs.readFileSync(full, 'utf8'), env, { filename: full });
 }
 
 test('watchfusion.bootstrap loads companions/styles and wires top-bar button via observer', async () => {

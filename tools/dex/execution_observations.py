@@ -155,9 +155,8 @@ def python_lines(folder):
         for path, numbers in json.loads(Path(name).read_text()).items(): lines.setdefault(path, set()).update(numbers)
     return lines
 
-
 def js_ranges(root, folders):
-    ranges = {}
+    ranges, root = {}, Path(root).resolve()
     for folder in folders:
         for name in [folder] if str(folder).endswith('.json') else glob.glob(os.path.join(folder, '*.json')):
             for script in json.loads(Path(name).read_text()).get('result', []):
@@ -166,11 +165,12 @@ def js_ranges(root, folders):
                     parts = urlsplit(url)
                     if parts.netloc not in ('', 'localhost'): continue
                     url = url2pathname(parts.path)
-                try: path = Path(url).relative_to(root).as_posix()
-                except ValueError: continue
+                if not url or url.startswith('node:'): continue
+                try: path = (Path(url) if Path(url).is_absolute() else root / url).resolve().relative_to(root).as_posix()
+                except (OSError, ValueError): continue
+                if path == '.': continue
                 spans = ranges.setdefault(path, [])
-                for fn in script['functions']:
-                    spans.extend((r['startOffset'], r['endOffset'], r['count']) for r in fn['ranges'])
+                for fn in script['functions']: spans.extend((r['startOffset'], r['endOffset'], r['count']) for r in fn['ranges'])
     return ranges
 
 

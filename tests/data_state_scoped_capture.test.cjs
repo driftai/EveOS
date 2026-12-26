@@ -35,7 +35,8 @@ function loadScopedCapture(stateFixture, extra = {}) {
         `${DS}/data-state.capture.scoped.js`
     ];
     for (const rel of files) {
-        vm.runInContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), sandbox, { filename: rel });
+        const full = path.join(ROOT, rel);
+        vm.runInContext(fs.readFileSync(full, 'utf8'), sandbox, { filename: full });
     }
     const base = {
         getConfig: () => stateFixture.config,

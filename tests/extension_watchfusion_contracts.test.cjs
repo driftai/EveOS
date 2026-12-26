@@ -126,10 +126,11 @@ test('watchfusion.mode-select renders exposure selector, syncs state, switches m
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
+    const wfModePath = path.join(ROOT, 'js/modules/features/watchfusion/watchfusion.mode-select.js');
     vm.runInContext(
-        fs.readFileSync(path.join(ROOT, 'js/modules/features/watchfusion/watchfusion.mode-select.js'), 'utf8'),
+        fs.readFileSync(wfModePath, 'utf8'),
         sandbox,
-        { filename: 'watchfusion.mode-select.js' }
+        { filename: wfModePath }
     );
 
     // Sync creates selector with 3 modes and disables when controlPortCurrent === false.

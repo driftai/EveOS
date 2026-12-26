@@ -18,7 +18,8 @@ function loadLocalScope() {
     sandbox.window = sandbox;
     vm.createContext(sandbox);
     for (const f of [`${MSS}/modular-state-sync.api.context.local.shared.js`, `${MSS}/modular-state-sync.api.context.local.scope.js`]) {
-        vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sandbox, { filename: f });
+        const full = path.join(ROOT, f);
+        vm.runInContext(fs.readFileSync(full, 'utf8'), sandbox, { filename: full });
     }
     return sandbox.EveDataStore._modularSync.localContextScope;
 }
@@ -91,7 +92,8 @@ function loadApiContext(opts = {}) {
     };
     sandbox.EveDataStore = { _modularSync: ns };
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, `${MSS}/modular-state-sync.api.context.js`), 'utf8'), sandbox, { filename: 'modular-state-sync.api.context.js' });
+    const ctxPath = path.join(ROOT, `${MSS}/modular-state-sync.api.context.js`);
+    vm.runInContext(fs.readFileSync(ctxPath, 'utf8'), sandbox, { filename: ctxPath });
     return { ns, sandbox, sentWs, brainCalls, streamEvents, displayMessages, queries, getClipboard: () => clipboardText, getSyncCalls: () => syncCalls };
 }
 
@@ -248,7 +250,8 @@ test('contextScopeApi normalizes modes/scopes, filters inactive/hidden tabs, des
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, `${MSS}/modular-state-sync.api.context.scope.js`), 'utf8'), sandbox, { filename: 'modular-state-sync.api.context.scope.js' });
+    const scopePath = path.join(ROOT, `${MSS}/modular-state-sync.api.context.scope.js`);
+    vm.runInContext(fs.readFileSync(scopePath, 'utf8'), sandbox, { filename: scopePath });
     const api = sandbox.EveDataStore._modularSync.contextScopeApi;
 
     assert.equal(api.normalizeContextMode('json'), 'full');

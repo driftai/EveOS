@@ -20,7 +20,7 @@ function load(files, respond) {
         fetch: async (url) => { calls.push(url); return respond(url); },
     };
     vm.createContext(context);
-    for (const name of files) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), context, { filename: name });
+    for (const name of files) { const full = path.join(dir, name); vm.runInContext(fs.readFileSync(full, 'utf8'), context, { filename: full }); }
     return { strategies: context.window.EveOS.Autotitle.Strategies, parse: context.window.EveOS.Autotitle.HtmlParse, calls };
 }
 

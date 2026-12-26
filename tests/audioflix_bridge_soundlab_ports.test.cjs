@@ -34,7 +34,8 @@ function loadSoundLabProxy() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, `${AF}/audioflix.soundlab.proxy.js`), 'utf8'), sandbox, { filename: 'audioflix.soundlab.proxy.js' });
+    const proxyPath = path.join(ROOT, `${AF}/audioflix.soundlab.proxy.js`);
+    vm.runInContext(fs.readFileSync(proxyPath, 'utf8'), sandbox, { filename: proxyPath });
     return { proxy: sandbox.EveAudioflixSoundLabProxy, sockets };
 }
 
@@ -55,7 +56,8 @@ function loadAudioBridge() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, `${AF}/audioflix.audio.bridge.js`), 'utf8'), sandbox, { filename: 'audioflix.audio.bridge.js' });
+    const bridgePath = path.join(ROOT, `${AF}/audioflix.audio.bridge.js`);
+    vm.runInContext(fs.readFileSync(bridgePath, 'utf8'), sandbox, { filename: bridgePath });
     return { bridge: sandbox.EveAudioflixAudioBridge, timers, setClock: (v) => { clock = v; } };
 }
 

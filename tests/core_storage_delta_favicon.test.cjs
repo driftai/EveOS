@@ -24,7 +24,8 @@ function loadDeltaSandbox() {
     sandbox.window = sandbox;
     sandbox.constellationDetachedChains = { c1: true };
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/core/storage.delta.js'), 'utf8'), sandbox, { filename: 'storage.delta.js' });
+    const deltaPath = path.join(ROOT, 'js/modules/core/storage.delta.js');
+    vm.runInContext(fs.readFileSync(deltaPath, 'utf8'), sandbox, { filename: deltaPath });
     return { sandbox, events };
 }
 
@@ -48,7 +49,8 @@ function loadFaviconSandbox(opts = {}) {
     sandbox.window = sandbox;
     if (opts.cache) sandbox.EveFaviconCache = opts.cache;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/core/favicon-utils.js'), 'utf8'), sandbox, { filename: 'favicon-utils.js' });
+    const favPath = path.join(ROOT, 'js/modules/core/favicon-utils.js');
+    vm.runInContext(fs.readFileSync(favPath, 'utf8'), sandbox, { filename: favPath });
     return { utils: sandbox.EveFaviconUtils, storage, nowValue };
 }
 

@@ -53,7 +53,8 @@ function makeSandbox(extra = {}) {
 }
 
 function loadAt(sandbox, rel) {
-    vm.runInContext(fs.readFileSync(path.join(AT_DIR, rel), 'utf8'), sandbox, { filename: rel });
+    const full = path.join(AT_DIR, rel);
+    vm.runInContext(fs.readFileSync(full, 'utf8'), sandbox, { filename: full });
 }
 
 test('Autotitle UrlSlug extracts readable titles and ignores root or invalid URLs', () => {

@@ -38,10 +38,11 @@ function loadMismatchReport(liveLinks = {}) {
         }
     };
     vm.createContext(sandbox);
+    const reportPath = path.join(ROOT, 'js/modules/features/data-transfer/data-transfer.backup-mismatch-report.js');
     vm.runInContext(
-        fs.readFileSync(path.join(ROOT, 'js/modules/features/data-transfer/data-transfer.backup-mismatch-report.js'), 'utf8'),
+        fs.readFileSync(reportPath, 'utf8'),
         sandbox,
-        { filename: 'data-transfer.backup-mismatch-report.js' }
+        { filename: reportPath }
     );
     return sandbox.EveDataTransfer.BackupMismatchReportCore;
 }
@@ -122,10 +123,11 @@ test('data-transfer shared remap helpers parse scoped/folder targets, infer rest
     const sandbox = { window: {}, JSON, Object, Array, String };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
+    const remapPath = path.join(ROOT, 'js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js');
     vm.runInContext(
-        fs.readFileSync(path.join(ROOT, 'js/modules/features/data-transfer/data-transfer.shared.remap.helpers.js'), 'utf8'),
+        fs.readFileSync(remapPath, 'utf8'),
         sandbox,
-        { filename: 'data-transfer.shared.remap.helpers.js' }
+        { filename: remapPath }
     );
     const h = sandbox.EveDataTransfer._sharedRemapHelpers;
     const cyc = {}; cyc.self = cyc;
