@@ -427,7 +427,7 @@ class QualificationCaptureInput(unittest.TestCase):
         argv=[owner.SCRIPT,name,row['entry']]
         for value in (raw,raw.replace(marker,marker+marker,1)):
             with patch.object(owner.sys,'argv',argv), patch.object(owner.sys,'path',list(owner.sys.path)), \
-                 patch.dict(owner.os.environ,{},clear=True), patch.object(Path,'read_bytes',return_value=value), \
+                 patch.object(owner.os,'environ',{}), patch.object(Path,'read_bytes',return_value=value), \
                  patch.object(owner.runpy,'run_path') as entry:
                 if value==raw:
                     owner.main()

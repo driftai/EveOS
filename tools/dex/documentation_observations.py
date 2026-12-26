@@ -75,9 +75,10 @@ def guarded_module_options(body, selectors):
             return None
         flags.update(values)
 
-
 def written_options(steps, root, selectors):
     """Specialize only a bounded literal command loop. Never infer option absence."""
+    if [ast.unparse(s) for s in steps[:2]] == ['import cli_extensions', 'if cli_extensions.fast_dispatch():\n    return']:
+        steps = steps[2:]
     if len(selectors)!=1 or not 2<len(steps)<=160:
         return set()
     selected=selectors[0]

@@ -375,6 +375,10 @@ class WrittenCliOutputRoutesTests(unittest.TestCase):
         text=(root/'test_ledger_derived_lineage.py').read_text(encoding='utf-8-sig')
         routes=dex_cli_dispatches(source,'scorecard')
         self.assertEqual(set(routes),{'scorecard'})
+        guard = '    import cli_extensions\n    if cli_extensions.fast_dispatch(): return\n'
+        self.assertIn(guard, source)
+        self.assertEqual(set(dex_cli_dispatches(source.replace(guard, ''), 'scorecard')), {'scorecard'})
+        self.assertFalse(dex_cli_dispatches(source.replace('cli_extensions.fast_dispatch()', 'other_dispatch()'), 'scorecard'))
         proofs=written_dex_cli_outputs(text,routes)
         self.assertEqual({p['field'] for p in proofs},{'lifecycleSteps','historicalCoverage','comparisonScope'})
         self.assertEqual({p['artifact'] for p in proofs},{'impact.json'})
