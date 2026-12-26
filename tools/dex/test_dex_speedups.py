@@ -123,6 +123,28 @@ class DexSpeedupsTests(unittest.TestCase):
             self.assertEqual(res['newlyObserved'], 0)
             self.assertFalse(res['saved'])
 
+    def test_parallel_unittest_helper_collects_and_runs_sharded_cases(self):
+        qual_dir = str(Path(__file__).resolve().parents[1] / 'qualification')
+        if qual_dir not in sys.path:
+            sys.path.insert(0, qual_dir)
+        import eveos_parallel_unittest as epu
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'sample_test.py'
+            script.write_text(
+                f"import sys, unittest\nsys.path.insert(0, {qual_dir!r})\n"
+                "class Demo(unittest.TestCase):\n"
+                "    def test_one(self): self.assertEqual(1 + 1, 2)\n"
+                "    def test_two(self): self.assertEqual(2 + 2, 4)\n"
+                "if __name__ == '__main__':\n"
+                "    from eveos_parallel_unittest import run_parallel\n"
+                "    run_parallel(__file__, sys.argv[1:], workers=2)\n",
+                encoding='utf-8',
+            )
+            proc = subprocess.run([sys.executable, '-B', str(script), '-q'], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn('Ran 2 tests across 2 workers', proc.stderr)
+            self.assertTrue(callable(epu.run_parallel))
+
 
 if __name__ == '__main__':
     unittest.main()

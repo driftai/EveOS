@@ -1,10 +1,11 @@
-"""Parallel multi-command batch runner for `dex observe`.
+"""Parallel multi-command batch runner for `dex observe` and publication guardrails.
 
 Runs N check commands concurrently in isolated observation scratch directories, then
 commits all footprints and execution observations in one snapshot + one store lock.
 """
 from concurrent.futures import ThreadPoolExecutor
 import glob
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,16 +39,25 @@ def parse_commands(cmds=(), batch_file=''):
     return out
 
 
-def run_isolated(root, argv):
+def run_isolated(root, argv, *, log_path=None, env_extra=None, carry_cases=()):
     """Thread-safe equivalent of execution_observations.run() returning a self-contained dict."""
+    root = os.path.realpath(root)
     work, extra = observation_env(root)
     began = time.monotonic()
     try:
         (work / 'cases').mkdir()
-        (work / 'cases' / 'carry.json').write_text('[]', encoding='utf-8')
+        (work / 'cases' / 'carry.json').write_text(json.dumps(sorted(carry_cases)), encoding='utf-8')
         extra.update(DEX_CASE_STATE=str(work / 'cases'), DEX_CASE_MODULE=str(HERE / 'case_reuse.py'))
+        env = dict(os.environ)
+        if env_extra:
+            env.update(env_extra)
+        env.update(extra)
         command = ['npm.cmd', *argv[1:]] if os.name == 'nt' and argv[0] == 'npm' else argv
-        proc = subprocess.run(command, cwd=root, env=dict(os.environ, **extra), capture_output=True)
+        if log_path is not None:
+            with Path(log_path).open('wb') as stream:
+                proc = subprocess.run(command, cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT)
+        else:
+            proc = subprocess.run(command, cwd=root, env=env, capture_output=True)
         seconds = round(time.monotonic() - began, 2)
         py, js, reads = collect(root, work)
         cases, case_counts, import_ok = {}, dict(carried=0, ran=0), True
@@ -76,8 +86,9 @@ def run_isolated(root, argv):
                 row['files'] = sorted(p for p, spans in js_ranges(root, dumps).items() if any(s[2] for s in spans))
                 rf = work / 'reads' / f'reads-node-{pid}.json'
                 row['reads'] = json.loads(rf.read_text(encoding='utf-8')) if rf.exists() else []
-        return dict(argv=argv, label=' '.join(argv), code=proc.returncode, seconds=seconds,
-                    py=py, js=js, reads=reads, cases=cases, case_counts=case_counts, import_ok=import_ok)
+        return dict(argv=list(argv), label=' '.join(argv), code=proc.returncode, seconds=seconds,
+                    py=py, js=js, reads=reads, cases=cases, case_counts=case_counts,
+                    import_ok=import_ok, carry_cases=tuple(carry_cases))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -86,7 +97,6 @@ def merge_batch(root, snap, parser, runs):
     """Merge observations from many commands into store.json under ONE lock and ONE save."""
     from check_reuse_store import shared_root_lock
     from freshness import measurements
-    import hashlib
     combined_py, combined_js, by_path_cmds = {}, {}, {}
     for r in runs:
         for p, lines in r['py'].items():
@@ -160,8 +170,115 @@ def merge_batch(root, snap, parser, runs):
     return dict(files=files, newlyObserved=added, retainedBlobs=len(store['blobs']), saved=dirty)
 
 
-def cli_batch(args):
+def _cached_blob(root, path, cache, *, allow_missing=False):
+    import check_reuse
+    key = (path, allow_missing)
+    if key not in cache:
+        cache[key] = check_reuse.blob(root, path, allow_missing=allow_missing)
+    return cache[key]
+
+
+def persist_batch(root, runs, *, source_ok=True, flow_parser='', blob_cache=None):
+    """Persist all footprints, case shards, and execution observations in one transaction each."""
     from js_measurement import verified_flow_parser
+    import check_reuse
+    root = os.path.realpath(root)
+    if not runs:
+        return dict(files=0, newlyObserved=0, retainedBlobs=0, saved=False)
+    if not source_ok:
+        for r in runs:
+            try:
+                check_reuse.mark_unstable(root, r['argv'], r['code'])
+            except Exception:
+                pass
+        return dict(files=0, newlyObserved=0, retainedBlobs=0, saved=False)
+
+    cache = blob_cache if blob_cache is not None else {}
+    prepared = []
+    all_paths = set()
+    for r in runs:
+        if not r.get('import_ok', True):
+            try:
+                check_reuse.mark_unstable(root, r['argv'], r['code'])
+            except Exception:
+                pass
+            continue
+        weights = footprint_weights(r['py'], r['js'], r['reads'])
+        if r.get('carry_cases'):
+            for path in check_reuse.case_paths(root, r['argv'], r['carry_cases']):
+                weights.setdefault(path, 1)
+        for row in r['cases'].values():
+            for key in ('files', 'reads', 'imports'):
+                for path in row.get(key, ()):
+                    weights.setdefault(path, 1)
+        all_paths.update(weights)
+        prepared.append((r, weights))
+
+    ignored = check_reuse.ignored_inputs(root, all_paths) if all_paths else set()
+    fp_rows = {}
+    now = int(time.time())
+    for r, weights in prepared:
+        if ignored is None:
+            continue
+        files = {}
+        for p, w in sorted(weights.items()):
+            if not check_reuse.relevant(p):
+                continue
+            b = _cached_blob(root, p, cache, allow_missing=(p in ignored))
+            if b:
+                files[p] = dict(blob=b, weight=max(1, w))
+        ctx = check_reuse.context(root, r['argv'], dex=check_reuse.touches_dex(files), cache=cache)
+        if ctx['portOverrides'] is None:
+            continue
+        external = check_reuse.external_execution_reason(r['argv'], ctx, files)
+        generation = check_reuse.new_generation()
+        fp_rows[r['label']] = dict(
+            exit=r['code'], files=files, context=ctx, at=now, seconds=r['seconds'],
+            sourceStable=not external, witnessVersion=check_reuse.WITNESS_VERSION if not external else None,
+            generation=generation, caseImportPolicy=check_reuse.CASE_IMPORT_POLICY,
+            **(dict(nonReusable=external) if external else {}),
+        )
+        if r['cases'] and not external:
+            rows = dict(r['cases'])
+            session = rows.pop('', {})
+            shared = (set(session.get('files', [])) | set(session.get('reads', []))
+                      | set(session.get('imports', []))
+                      | {p for p in r['reads'] if p == 'git:' or p.startswith(('dir:', 'net:'))})
+            fixtures = {}
+            for key in [k for k in rows if k.startswith('class:')]:
+                crow = rows.pop(key)
+                fixtures[key[len('class:'):]] = set(crow['files']) | set(crow['reads']) | set(crow.get('imports', ()))
+            if rows:
+                missing = {p for p, frow in files.items() if frow['blob'] == check_reuse.MISSING}
+                plain = check_reuse.context(root, r['argv'], case=True, cache=cache)
+                dex_ctx = check_reuse.context(root, r['argv'], True, case=True, cache=cache)
+                for case, crow in rows.items():
+                    paths = (shared | set(crow['files']) | set(crow['reads']) | set(crow.get('imports', ()))
+                             | fixtures.get(case.rsplit('.', 1)[0], set()))
+                    cfiles = {}
+                    for p in sorted(paths):
+                        if not check_reuse.relevant(p):
+                            continue
+                        b = _cached_blob(root, p, cache, allow_missing=True)
+                        if b and (b != check_reuse.MISSING or p in missing):
+                            cfiles[p] = dict(blob=b, weight=1)
+                    fp_rows[r['label'] + ' :: ' + case] = dict(
+                        exit=0 if crow.get('outcome') == 'pass' else 1, at=now, sourceStable=True,
+                        generation=generation, caseImportPolicy=check_reuse.CASE_IMPORT_POLICY,
+                        witnessVersion=check_reuse.WITNESS_VERSION,
+                        context=dex_ctx if check_reuse.touches_dex(cfiles) else plain, files=cfiles,
+                    )
+    if fp_rows:
+        check_reuse.update_checks(root, fp_rows)
+
+    configured = flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
+        ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
+        cwd=root, capture_output=True, text=True).stdout.strip()
+    parser = verified_flow_parser(configured) if configured else None
+    return merge_batch(root, _light_snapshot(root, 'HEAD'), parser, runs)
+
+
+def cli_batch(args):
     import check_reuse
     root = os.path.realpath(args.repo)
     commands = parse_commands(getattr(args, 'cmd', None), getattr(args, 'batch_file', ''))
@@ -170,42 +287,11 @@ def cli_batch(args):
     t0 = time.monotonic()
     witness = check_reuse.source_witness(root)
     req_jobs = getattr(args, 'jobs', 0)
-    jobs = min(4, len(commands)) if req_jobs <= 0 else min(req_jobs, len(commands))
+    jobs = min(8, len(commands)) if req_jobs <= 0 else min(req_jobs, len(commands))
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         runs = list(pool.map(lambda argv: run_isolated(root, argv), commands))
     source_ok = witness is not None and check_reuse.source_witness(root) == witness
-
-    # Build all stable footprint rows using one shared blob cache and persist in ONE transaction.
-    fp_rows, blob_cache = {}, {}
-    for r in runs:
-        if not source_ok or not r['import_ok']:
-            continue
-        weights = footprint_weights(r['py'], r['js'], r['reads'])
-        for row in r['cases'].values():
-            for key in ('files', 'reads', 'imports'):
-                for path in row.get(key, ()):
-                    weights.setdefault(path, 1)
-        files = {p: dict(blob=blob_cache.setdefault((p, False), check_reuse.blob(root, p)), weight=w)
-                 for p, w in sorted(weights.items()) if check_reuse.relevant(p)}
-        if any(v['blob'] is None for v in files.values()):
-            continue
-        ctx = check_reuse.context(root, r['argv'], dex=check_reuse.touches_dex(files), cache=blob_cache)
-        if ctx['portOverrides'] is None:
-            continue
-        external = check_reuse.external_execution_reason(r['argv'], ctx, files)
-        fp_rows[r['label']] = dict(
-            exit=r['code'], files=files, context=ctx, at=int(time.time()), seconds=r['seconds'],
-            sourceStable=not external, witnessVersion=check_reuse.WITNESS_VERSION,
-            generation=check_reuse.new_generation(), **(dict(nonReusable=external) if external else {}),
-        )
-    if fp_rows:
-        check_reuse.update_checks(root, fp_rows)
-
-    configured = args.flow_parser or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
-        ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
-        cwd=root, capture_output=True, text=True).stdout.strip()
-    parser = verified_flow_parser(configured) if configured else None
-    result = merge_batch(root, _light_snapshot(root, 'HEAD'), parser, runs) if source_ok else dict(files=0, newlyObserved=0, retainedBlobs=0, saved=False)
+    result = persist_batch(root, runs, source_ok=source_ok, flow_parser=getattr(args, 'flow_parser', '') or '')
 
     ok_count = sum(1 for r in runs if r['code'] == 0)
     first_fail = next((r['code'] for r in runs if r['code'] != 0), 0)

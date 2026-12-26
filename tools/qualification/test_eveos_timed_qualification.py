@@ -437,4 +437,4 @@ class TimedQualificationTests(unittest.TestCase):
                 gates, _ = runner.affected_plan_for_files(files, 'fixture')
                 self.assertEqual(publication_scripts(gates), expected)
                 self.assertEqual(publication_scripts(gates, full=True), ['test:guardrails'])
-if __name__ == '__main__': unittest.main()
+if __name__ == '__main__': from eveos_parallel_unittest import run_parallel; run_parallel(__file__, sys.argv[1:])

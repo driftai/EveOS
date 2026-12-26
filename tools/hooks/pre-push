@@ -62,14 +62,29 @@ if git cat-file -e "$base_oid:tools/dex/genesis.json" 2>/dev/null; then
     fi
 fi
 
+# Run read-only Genesis verification concurrently with scoped guardrails to shave ~1.2s per push.
+genesis_pid=""
+if git cat-file -e "$candidate_oid:tools/dex/genesis.json" 2>/dev/null; then
+    python -B tools/dex/dex.py genesis --verify --ref "$candidate_oid" &
+    genesis_pid=$!
+fi
+
 # Fresh shared checks and any affected feature guardrails on the exact push range.
+scope_rc=0
 if ! python -B tools/qualification/eveos_publication_scope.py --base "$base_oid"; then
+    scope_rc=1
+fi
+genesis_rc=0
+if [ -n "$genesis_pid" ]; then
+    if ! wait "$genesis_pid"; then
+        genesis_rc=1
+    fi
+fi
+if [ "$scope_rc" -ne 0 ]; then
     echo "PUSH BLOCKED: mandatory EveOS repository guardrails are RED." >&2
     exit 1
 fi
-# Issued identities must still reproduce from the sealed Genesis on the exact candidate.
-if git cat-file -e "$candidate_oid:tools/dex/genesis.json" 2>/dev/null &&
-   ! python -B tools/dex/dex.py genesis --verify --ref "$candidate_oid"; then
+if [ "$genesis_rc" -ne 0 ]; then
     echo "PUSH BLOCKED: DEX Genesis no longer verifies; issued identities changed." >&2
     exit 1
 fi

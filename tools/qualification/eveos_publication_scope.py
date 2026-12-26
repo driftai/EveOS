@@ -130,12 +130,16 @@ def is_parallel_safe_leaf(argv):
     return True
 
 
+def _default_jobs():
+    return min(8, max(4, (os.cpu_count() or 4) // 2))
+
+
 def _smoke_jobs(pending_count):
-    raw = os.environ.get('EVEOS_SMOKE_JOBS', os.environ.get('EVEOS_GUARDRAIL_JOBS', '4')).strip()
+    raw = os.environ.get('EVEOS_SMOKE_JOBS', os.environ.get('EVEOS_GUARDRAIL_JOBS', str(_default_jobs()))).strip()
     try:
-        limit = max(1, min(8, int(raw)))
+        limit = max(1, min(12, int(raw)))
     except ValueError:
-        limit = 4
+        limit = _default_jobs()
     return max(1, min(limit, pending_count))
 
 
@@ -147,11 +151,11 @@ def _can_reuse(fresh):
 
 
 def _guardrail_jobs(pending_count):
-    raw = os.environ.get('EVEOS_GUARDRAIL_JOBS', '4').strip()
+    raw = os.environ.get('EVEOS_GUARDRAIL_JOBS', str(_default_jobs())).strip()
     try:
-        limit = max(1, min(8, int(raw)))
+        limit = max(1, min(12, int(raw)))
     except ValueError:
-        limit = 4
+        limit = _default_jobs()
     return max(1, min(limit, pending_count))
 
 
@@ -179,7 +183,7 @@ def run_publication(scripts, *, fresh=False):
     use_reuse = _can_reuse(fresh)
     # Always expand direct leaves so both incremental and --full/DEX_FULL slow paths avoid npm.cmd overhead and run in parallel.
     commands = expand_guardrail_commands(scripts)
-    dex_reuse = None
+    dex_reuse = observe_batch = None
     whole_checks = {}
     if use_reuse:
         dex_dir = str(ROOT / 'tools/dex')
@@ -187,9 +191,10 @@ def run_publication(scripts, *, fresh=False):
             sys.path.insert(0, dex_dir)
         try:
             import check_reuse as dex_reuse
+            import observe_batch
             whole_checks = dex_reuse.load(ROOT, include_cases=False)['checks']
         except Exception:
-            dex_reuse = None
+            dex_reuse = observe_batch = None
     reused, pending, blob_cache = 0, [], {}
     for label, argv in commands:
         if dex_reuse is not None:
@@ -205,15 +210,19 @@ def run_publication(scripts, *, fresh=False):
     # Longest Processing Time first minimizes parallel makespan across workers.
     pending.sort(key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
     child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if dex_reuse is not None else {})}
+    witness = dex_reuse.source_witness(ROOT) if (dex_reuse is not None and pending) else None
 
     def execute_one(item):
         label, argv = item
         safe = re.sub(r'[^A-Za-z0-9._-]+', '-', label).strip('-') or 'check'
         log = evidence / f'{safe}.log'
-        run_argv = ([sys.executable, '-B', str(ROOT / 'tools/dex/dex.py'), 'observe', '--reuse', '--', *argv]
-                    if dex_reuse is not None else argv)
-        with log.open('wb') as stream:
-            result = subprocess.run(run_argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT)
+        run_record = None
+        if observe_batch is not None and dex_reuse is not None:
+            run_record = observe_batch.run_isolated(ROOT, argv, log_path=log, env_extra=child_env)
+            rc = run_record['code']
+        else:
+            with log.open('wb') as stream:
+                rc = subprocess.run(argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT).returncode
         warn = 0
         tail = deque(maxlen=24)
         with log.open(encoding='utf-8', errors='replace') as stream:
@@ -221,15 +230,16 @@ def run_publication(scripts, *, fresh=False):
                 if '_WARNING' in line:
                     warn += 1
                 tail.append(line.rstrip()[:700])
-        return label, log, result.returncode, warn, list(tail)
+        return label, log, rc, warn, list(tail), run_record
 
-    warnings, ran, failure = 0, len(pending), None
+    warnings, ran, failure, completed_runs = 0, len(pending), None, []
     if pending:
         jobs = _guardrail_jobs(len(pending))
         if jobs == 1:
             for item in pending:
-                label, log, rc, warn, tail = execute_one(item)
+                label, log, rc, warn, tail, run_record = execute_one(item)
                 warnings += warn
+                if run_record is not None: completed_runs.append(run_record)
                 if rc:
                     failure = (label, log, rc, tail)
                     break
@@ -239,8 +249,9 @@ def run_publication(scripts, *, fresh=False):
                 for future in as_completed(futures):
                     if future.cancelled():
                         continue
-                    label, log, rc, warn, tail = future.result()
+                    label, log, rc, warn, tail, run_record = future.result()
                     warnings += warn
+                    if run_record is not None: completed_runs.append(run_record)
                     if rc and failure is None:
                         failure = (label, log, rc, tail)
                         for pending_future in futures:
@@ -251,6 +262,12 @@ def run_publication(scripts, *, fresh=False):
         for line in tail:
             print(line, file=sys.stderr)
         return rc
+    if observe_batch is not None and dex_reuse is not None and completed_runs:
+        source_ok = witness is not None and dex_reuse.source_witness(ROOT) == witness
+        try:
+            observe_batch.persist_batch(ROOT, completed_runs, source_ok=source_ok, blob_cache=blob_cache)
+        except Exception as error:
+            print(f'DEX_OBSERVE_BATCH_WARNING {type(error).__name__}: {error}', file=sys.stderr)
     reuse_note = f' reused {reused}/{reused + ran}' if dex_reuse is not None else ''
     print(f"EVEOS_PUBLICATION_CHECKS PASS {', '.join(scripts)} warnings {warnings}{reuse_note} logs {evidence.relative_to(ROOT)}")
     if dex_reuse is not None and ran == 0:
@@ -266,16 +283,17 @@ def run_profile_leaves(scripts, *, fresh=False):
     observe = os.environ.get('DEX_OBSERVE') != '0' and (ROOT / 'tools/dex/check_reuse.py').is_file()
     use_reuse = observe and not fresh and os.environ.get('DEX_FULL') != '1' and os.environ.get('EVEOS_REQUIRE_FRESH_SMOKES') != '1'
     commands = expand_guardrail_commands(scripts)
-    dex_reuse, whole_checks = None, {}
+    dex_reuse, observe_batch, whole_checks = None, None, {}
     if observe:
         dex_dir = str(ROOT / 'tools/dex')
         if dex_dir not in sys.path:
             sys.path.insert(0, dex_dir)
         try:
             import check_reuse as dex_reuse
+            import observe_batch
             whole_checks = dex_reuse.load(ROOT, include_cases=False)['checks']
         except Exception:
-            dex_reuse = None
+            dex_reuse = observe_batch = None
     reused, pending, blob_cache = 0, [], {}
     for label, argv in commands:
         if use_reuse and dex_reuse is not None:
@@ -292,30 +310,32 @@ def run_profile_leaves(scripts, *, fresh=False):
                             key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
     serial_items = [it for it in pending if not is_parallel_safe_leaf(it[1])]
     child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if use_reuse else {})}
+    witness = dex_reuse.source_witness(ROOT) if (observe and dex_reuse is not None and pending) else None
 
     def execute_one(item):
         label, argv = item
         safe = re.sub(r'[^A-Za-z0-9._-]+', '-', label).strip('-') or 'check'
         log = evidence / f'{safe}.log'
-        if observe and dex_reuse is not None:
-            flags = ['--reuse'] if use_reuse else []
-            run_argv = [sys.executable, '-B', str(ROOT / 'tools/dex/dex.py'), 'observe', *flags, '--', *argv]
+        run_record = None
+        if observe and observe_batch is not None and dex_reuse is not None:
+            run_record = observe_batch.run_isolated(ROOT, argv, log_path=log, env_extra=child_env)
+            rc = run_record['code']
         else:
-            run_argv = argv
-        with log.open('wb') as stream:
-            result = subprocess.run(run_argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT)
+            with log.open('wb') as stream:
+                rc = subprocess.run(argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT).returncode
         tail = deque(maxlen=24)
         with log.open(encoding='utf-8', errors='replace') as stream:
             for line in stream:
                 tail.append(line.rstrip()[:700])
-        return label, log, result.returncode, list(tail)
+        return label, log, rc, list(tail), run_record
 
-    failure = None
+    failure, completed_runs = None, []
     if parallel_items:
         jobs = _smoke_jobs(len(parallel_items))
         if jobs == 1:
             for item in parallel_items:
-                label, log, rc, tail = execute_one(item)
+                label, log, rc, tail, run_record = execute_one(item)
+                if run_record is not None: completed_runs.append(run_record)
                 if rc:
                     failure = (label, log, rc, tail)
                     break
@@ -325,14 +345,16 @@ def run_profile_leaves(scripts, *, fresh=False):
                 for future in as_completed(futures):
                     if future.cancelled():
                         continue
-                    label, log, rc, tail = future.result()
+                    label, log, rc, tail, run_record = future.result()
+                    if run_record is not None: completed_runs.append(run_record)
                     if rc and failure is None:
                         failure = (label, log, rc, tail)
                         for pending_future in futures:
                             pending_future.cancel()
     if failure is None:
         for item in serial_items:
-            label, log, rc, tail = execute_one(item)
+            label, log, rc, tail, run_record = execute_one(item)
+            if run_record is not None: completed_runs.append(run_record)
             if rc:
                 failure = (label, log, rc, tail)
                 break
@@ -342,6 +364,12 @@ def run_profile_leaves(scripts, *, fresh=False):
         for line in tail:
             print(line, file=sys.stderr)
         return rc
+    if observe and observe_batch is not None and dex_reuse is not None and completed_runs:
+        source_ok = witness is not None and dex_reuse.source_witness(ROOT) == witness
+        try:
+            observe_batch.persist_batch(ROOT, completed_runs, source_ok=source_ok, blob_cache=blob_cache)
+        except Exception as error:
+            print(f'DEX_OBSERVE_BATCH_WARNING {type(error).__name__}: {error}', file=sys.stderr)
     print(f'EVEOS_PROFILE_LEAVES reused={reused} ran={len(pending)} parallel={len(parallel_items)} serial={len(serial_items)} total={len(commands)}')
     return 0
 
