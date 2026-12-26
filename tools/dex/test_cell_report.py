@@ -38,6 +38,21 @@ class CellReport(unittest.TestCase):
             self.assertAlmostEqual(rate('tools/audit/q.mjs'), (1 + 5 * overall) / (1 + 5))
             self.assertLess(rate('tools/audit/q.mjs'), 1)  # One caught probe is not certainty.
 
+    def test_catch_rates_prefers_newer_probe_verdict_for_reprobed_statement(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            folder = repo / cell_report.PROBES
+            folder.mkdir(parents=True, exist_ok=True)
+            older = folder / 'a-old.jsonl'
+            newer = folder / 'z-new.jsonl'
+            older.write_text(json.dumps(dict(path='js/a.js', ordinal=7, area='js/watchfusion', verdict='SURVIVED')) + '\n', encoding='utf-8')
+            newer.write_text(json.dumps(dict(path='js/a.js', ordinal=7, area='js/watchfusion', verdict='KILLED')) + '\n', encoding='utf-8')
+            os.utime(older, (1_700_000_000, 1_700_000_000))
+            os.utime(newer, (1_700_000_100, 1_700_000_100))
+            _, sample = cell_report.catch_rates(repo)
+            self.assertEqual((sample['measured'], sample['killed'], sample['survived']), (1, 1, 0))
+
     def test_overlap_summary_uses_existing_rows_and_separates_reviewed_contracts(self):
         paths = ('a.py', 'b.py', 'c.py')
         snap = SimpleNamespace(repo=None, commit='a'*40, text={}, by_path=dict.fromkeys(paths),

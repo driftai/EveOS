@@ -41,3 +41,8 @@ protected operation requiring confirmation.
 When a new Orogen run returns, evaluate whether it improves the requested dimensions of quality:
 coastline safety, character, relief, ridge/valley detail, anomaly reduction, visual plausibility,
 or climate evidence. Improvement in one domain does not imply improvement in all domains.
+
+## Implementation References
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-controller.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-guided-controller.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-command-dispatcher.js`

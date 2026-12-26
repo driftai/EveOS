@@ -82,4 +82,9 @@ When developing new features, always test with CORS in mind:
 
 1. Test in both local file and web server environments
 2. Use the CORSProxyManager for all external API requests
-3. Add fallback mechanisms for when CORS proxies fail 
+3. Add fallback mechanisms for when CORS proxies fail
+
+## Implementation References
+- `js/modules/features/scraper/utils/connectivity/connectivity-core.js`
+- `js/modules/features/scraper/utils/connectivity/connectivity-diagnostics.js`
+- `js/modules/features/scraper/utils/browser-emulator/be-proxy-manager.js`

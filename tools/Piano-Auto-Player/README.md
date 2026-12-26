@@ -95,3 +95,9 @@ Run `setup-hifi-piano.bat` once to create the separate `.piano-hifi-venv`. This 
 New diagnostics include the selected transcription engine, specialist/basic note counts, cross-model matches, model-agreement F1, count ratio, cross-model gap rescue, and fallback reason.
 
 All approved live YouTube session behavior, exact-source routing, sheet providers, Spotify metadata routing, v0.6.0 dense reattack protection, v0.6.2 precision-consensus fallback, sustain lifecycle, Internal Play, and 61/88-key mappings remain intact.
+
+## Implementation References
+- `tools/Piano-Auto-Player/run.py`
+- `tools/Piano-Auto-Player/app/audio_engine.py`
+- `tools/Piano-Auto-Player/app/audio_transcriber.py`
+- `tools/Piano-Auto-Player/app/focus_guard.py`

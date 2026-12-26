@@ -141,3 +141,8 @@ The Eve Injection dialog includes **Injection guide** and **Copy context guide**
 ## Knowledge-boundary doctrine
 
 `knownAsOf` records when an entry is safe to include in chapter-limited context. A shortcut appearing inside a chapter collection does not make every later fact in its full canonical profile part of that chapter. Mark chapter-scoped events and stable facts; do not mark mixed future-revealing profiles as chapter-safe. Preserve genuine mysteries, but do not fill canon with low-value lists of unspecified details.
+
+## Implementation References
+- `tools/World-Book/app/assets/js/integration/core.js`
+- `tools/World-Book/app/assets/js/integration/planner.js`
+- `tools/World-Book/worldbook_runtime/layers/15_integration_state.py`

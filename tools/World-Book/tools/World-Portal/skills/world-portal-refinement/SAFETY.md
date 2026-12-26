@@ -54,3 +54,8 @@ If a selected candidate exists but a different pair resolves, stop rather than f
 Physical raster evidence is not lore. Do not invent countries, borders, biome labels, climate class
 names, political meaning, narrative importance, or cosmology unless those facts are explicitly
 stored in the world data supplied to the agent.
+
+## Implementation References
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-capabilities.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-command-dispatcher.js`
+- `tools/World-Book/tools/World-Portal/assets/js/core/settings-store.js`

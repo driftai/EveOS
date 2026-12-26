@@ -45,3 +45,8 @@ Camoufox subprocesses. EveOS's Python launcher does this automatically.
 The official browser is downloaded from daijro/camoufox GitHub releases,
 not from npm or AppData. No old user-cache browser is silently adopted or
 deleted.
+
+## Implementation References
+- `tools/camofox-runtime/fetch_browser.py`
+- `tools/camofox-runtime/scripts/doctor.cjs`
+- `js/modules/features/autotitle/strategies/camofox.js`

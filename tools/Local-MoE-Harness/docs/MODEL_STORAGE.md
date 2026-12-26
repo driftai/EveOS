@@ -73,3 +73,8 @@ The UI intentionally accepts a server-side absolute path as text instead of depe
 ## Security boundary
 
 Location overrides change only where a **known registry model** is loaded from. They do not allow callers to define arbitrary model IDs, launch commands, architectures, runtime flags, or served model identities. Registry validation and platform compatibility rules still apply.
+
+## Implementation References
+- `tools/Local-MoE-Harness/app/config.py`
+- `tools/Local-MoE-Harness/app/services/model_registry.py`
+- `tools/Local-MoE-Harness/app/services/model_registry_base.py`

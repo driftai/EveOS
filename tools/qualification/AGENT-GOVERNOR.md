@@ -76,3 +76,8 @@ Get-Content -Wait -Tail 30 'data/runtime/smoke-results/agent-governor/my-run-001
 - A successful process exit is not evidence that real browser/provider acceptance passed; those lanes remain opt-in.
 - Initial default models are a conservative policy. Actual supported model IDs and availability must be verified on the workstation.
 - Consider a separate visible worker process supervisor / multi-provider scheduler only after this lane's production qualification and crash recovery tests.
+
+## Implementation References
+- `tools/qualification/agent_governor.py`
+- `tools/qualification/agent_governor_policy.py`
+- `tools/qualification/agent_governor_test.py`

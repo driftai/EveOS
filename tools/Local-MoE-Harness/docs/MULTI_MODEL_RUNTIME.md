@@ -145,3 +145,8 @@ The later storage migration replaced that dynamic disk with a fixed, non-sparse 
 - [Microsoft WSL export and import commands](https://learn.microsoft.com/en-us/windows/wsl/basic-commands)
 - [Microsoft Hyper-V `Convert-VHD`](https://learn.microsoft.com/en-us/powershell/module/hyper-v/convert-vhd)
 - [Hugging Face local-directory download behavior](https://huggingface.co/docs/huggingface_hub/package_reference/file_download)
+
+## Implementation References
+- `tools/Local-MoE-Harness/app/services/model_switching.py`
+- `tools/Local-MoE-Harness/app/services/gpu_coexistence.py`
+- `tools/Local-MoE-Harness/app/services/runtime_lifecycle.py`

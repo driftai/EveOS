@@ -27,3 +27,8 @@ scores or permanent identities are issued. Do not change hooks, publish or
 retire files based on this sensor. The analyzer is additive and read-only.
 
 Usage: `python -B tools/dex/js_measurement.py --repo . --measurements <4B measurements.jsonl> --summary <4B summary.json> --parser <candidate parser/acorn.js> --out <new external directory>`.
+
+## Implementation References
+- `tools/dex/js_measurement.py`
+- `tools/dex/js_ast_sensor.cjs`
+- `tools/dex/test_js_measurement.py`

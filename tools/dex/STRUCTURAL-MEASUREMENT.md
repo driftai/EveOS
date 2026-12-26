@@ -9,3 +9,8 @@ The structural overlap percentage is matched eligible definitions / eligible def
 Privacy: read only pinned regular Git blobs previously admitted by the awareness sensor and its sensitive-name, size and category policy. Never run target code, export source snippets, or read the worktree. Output contains identity/path/revision, ranges, hashes and counts; keep receipts private in diagnostics. Python interpreter identity and analyzer hashes bind evidence. Aggregate read and AST size budgets bound the sensor. AST fingerprints may differ between interpreter versions; do not reuse across versions.
 
 Next: broader language coverage, candidate review with independently justified unit dispositions, calibrated life/duplication/supersession assessments, and affected-clause evidence invalidation. The original 50/55 percent constitutional thresholds apply to calibrated health/risk assessments, not raw structural overlap. No publication hooks changed.
+
+## Implementation References
+- `tools/dex/structural_measurement.py`
+- `tools/dex/test_structural_measurement.py`
+- `tools/dex/cell_clauses.py`

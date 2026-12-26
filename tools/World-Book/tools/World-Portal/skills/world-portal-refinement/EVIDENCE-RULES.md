@@ -62,3 +62,8 @@ while still enforcing Orogen safety constraints.
 
 Do not assign biome or climate names from colors unless a known legend is supplied. Palette and
 zone statistics may be retained as physical/evidence metadata without semantic labels.
+
+## Implementation References
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-controller.js`
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-runtime.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-bridge-summary.js`

@@ -144,3 +144,8 @@ If the remote moved or a push is rejected, stop and reconcile. Do not force-push
 For ordinary Local MoE Harness development, release, maintenance, or documentation work:
 
 > Work directly against `Side-Builds/Local-MoE-Harness`, keep Git scope sparse, preserve local runtime state, retire old staging sync helpers, avoid turning shared local workspace containers into monorepo roots, and verify the noreply identity in the actual commit object before every public push.
+
+## Implementation References
+- `tools/Local-MoE-Harness/app/main.py`
+- `tools/Local-MoE-Harness/app/config.py`
+- `tools/Local-MoE-Harness/app/services/runtime_status.py`

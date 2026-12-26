@@ -51,3 +51,8 @@ The default local root is `%LOCALAPPDATA%\EveOS`. Inspect file sizes, owning sou
 | `Private\WatchFusion-RoomContinuity-v1` | WatchFusion's durable room checkpoints. The disk owner limits retained generations and retires the selected checkpoint through its recovery lifecycle. |
 
 Keep disposable development checkouts, extraction folders and shareable evidence in visible, task-owned locations. Cite a private path in durable documentation by its app-relative name and owner. Exclude credentials, cookies, session payloads and recovery contents from repository documentation and shared reports.
+
+## Implementation References
+- `server_modules/lightpanda.py`
+- `server_modules/lightpanda_runtime.py`
+- `server_modules/lightpanda_local_extractors.example.py`

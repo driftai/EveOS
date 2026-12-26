@@ -36,3 +36,8 @@ The first release is deliberately advisory. It provides Open, Ignore, Restore, a
 intentional scaffolding actions. Canon-changing actions such as merging, converting to a
 shortcut, generating typed relationships, and moving facts remain manual or future controlled
 Eve Injection operations after review.
+
+## Implementation References
+- `tools/World-Book/app/assets/js/integrity/core.js`
+- `tools/World-Book/app/assets/js/integrity/rules.js`
+- `tools/World-Book/worldbook_runtime/layers/16_integrity_state.py`

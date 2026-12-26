@@ -187,3 +187,9 @@ Core URL extraction remains independent from workspace/product features, while s
 ## Public-only boundary
 
 Bookmark Intel is for public pages. It does not attempt to defeat authentication, paywalls, or private access controls. URL validation rejects loopback, private, link-local, reserved, multicast, unspecified and CGNAT destinations. Browser routing also blocks non-public network destinations.
+
+## Implementation References
+- `tools/Bookmark-Intel/intel.py`
+- `tools/Bookmark-Intel/acquisition.py`
+- `tools/Bookmark-Intel/analysis_pipeline.py`
+- `tools/Bookmark-Intel/enrichment.py`

@@ -60,3 +60,8 @@ gesture is meaningful for normal local operation, but malicious code already abl
 connect inside the accepted loopback/Origin boundary is outside this phase's identity
 assurance. Do not describe these leases as user authentication or cryptographic human
 attestation.
+
+## Implementation References
+- `tools/Nexus-Browser/dex/human-input-leases.js`
+- `tools/Nexus-Browser/dex/server-human-input-route.js`
+- `tools/Nexus-Browser/public/dex-human-control.js`

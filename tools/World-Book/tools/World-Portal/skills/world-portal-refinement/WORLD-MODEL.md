@@ -61,3 +61,8 @@ worlds can target a continent, island, region, or custom map scope. Optional sco
 processing while preserving the remainder of the world.
 
 The skill must never assume that one world equals one continent.
+
+## Implementation References
+- `tools/World-Book/tools/World-Portal/assets/js/core/config.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-briefing.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-guided-view.js`

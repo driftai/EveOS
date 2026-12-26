@@ -89,3 +89,8 @@ canonical repair, rollback, destructive changes, and source replacement require 
 A good plan is short enough to audit, explicit about why each command exists, deterministic, and
 structured around the current pending decision. Avoid long command sequences that speculate about
 future results that should instead be reviewed after generation.
+
+## Implementation References
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-exporter.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-context-exporter.js`
+- `tools/World-Book/tools/World-Portal/assets/js/eve/eve-briefing.js`

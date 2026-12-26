@@ -71,3 +71,8 @@ External-model qualification must verify that:
 - resetting the link restores the registry's default project-local path.
 
 For the Windows GGUF release path, qualification also verifies the tracked `.pyd` SHA-256, exact FreeToken/Torch/Python compatibility, ordinary-shell inference without `cl.exe`/`nvcc.exe`, and relocation of the complete tool folder.
+
+## Implementation References
+- `tools/Local-MoE-Harness/app/main.py`
+- `tools/Local-MoE-Harness/app/services/runtime_lifecycle_windows.py`
+- `tools/Local-MoE-Harness/app/services/runtime_lifecycle_linux.py`

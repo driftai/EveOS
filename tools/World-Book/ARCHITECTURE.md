@@ -44,3 +44,8 @@ view and persists only ignored findings and intentional scaffolding marks. The s
 `16_integrity_state.py` preserves this small reconciliation state through save, restore, and backup.
 
 See CANON_INTEGRITY_SPEC.md for v0.13 behavior.
+
+## Implementation References
+- `tools/World-Book/server.py`
+- `tools/World-Book/worldbook_runtime/bootstrap.py`
+- `tools/World-Book/app/assets/js/bootstrap.js`

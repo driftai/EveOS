@@ -50,3 +50,8 @@ Use LAN or Cloudflare sharing only with people you trust, stop the tunnel when t
 ## 6. What this policy does not claim
 
 No static review can prove a networked application is vulnerability-free. In particular, dependency vulnerabilities, browser changes, DNS-rebinding/validation-to-connect timing edge cases, newly introduced routes, and local machine configuration still need regression testing. Run WatchFusion's security smoke profile and the EveOS verification suite after security-sensitive changes.
+
+## Implementation References
+- `tools/WatchFusion/server.js`
+- `tools/WatchFusion/src/server/local-request.js`
+- `tools/WatchFusion/src/server/extension-identity.js`

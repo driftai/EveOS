@@ -30,3 +30,8 @@ Keep the authoritative receipt ZIP in diagnostics; retain the held patch and
 prior evidence until the renewal is admitted or explicitly rejected. Temporary
 source copies are disposable. Reuse the receipt rather than repeating a passing
 focused check when its exact inputs still match.
+
+## Implementation References
+- `tools/dex/renewal.py`
+- `tools/dex/cell_review.py`
+- `tools/dex/test_cache_renewal.cjs`

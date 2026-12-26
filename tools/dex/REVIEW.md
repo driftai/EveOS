@@ -11,3 +11,8 @@ Review claims are bound to the entire packet and all member revisions. A claim i
 Run: `python -B tools/dex/review_workbench.py --prior <4D receipt> --python-receipt <4B receipt> --js-receipt <4C receipt> --reviews <optional JSON claims> --out <new external folder>`.
 
 Next: establish verified consumer, runtime/boot-order, contract and regression evidence; qualify a minimal remediation pilot and implement clause-specific score bounds with explicit unknown units. Do not infer dead code from a missing graph edge. No application runtime or publication hooks are changed by this lane.
+
+## Implementation References
+- `tools/dex/review_pack.py`
+- `tools/dex/review_workbench.py`
+- `tools/dex/test_review_pack.py`

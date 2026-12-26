@@ -60,3 +60,8 @@ Live qualification classifies these as `BLOCKED`, not as qualification-engine fa
 A new provider receives health monitoring automatically when its provider registry entry is added and its origin is included in the extension manifest.
 
 Do not add provider-specific quota scraping unless a provider cannot expose its limit state through the shared status-surface detector. If a provider-specific detector becomes necessary, extend the shared sensor with declarative evidence rules rather than adding orchestration logic to that provider's send adapter.
+
+## Implementation References
+- `tools/Nexus-Browser/extension/content/provider-health.js`
+- `tools/Nexus-Browser/extension/provider-health-state.js`
+- `tools/Nexus-Browser/public/dex-provider-health.js`

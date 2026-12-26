@@ -40,3 +40,8 @@ A chapter Smart Collection identifies relevance or introduction, not the full kn
 ## Recoverable deletion
 
 Virtual deletion moves the full subtree into recoverable history rather than destroying it immediately. Restore returns the same stable entry IDs, allowing existing links and reference shortcuts to reconnect. Permanent purge is a separate deliberate action.
+
+## Implementation References
+- `tools/World-Book/app/assets/js/canon.js`
+- `tools/World-Book/app/assets/js/links.js`
+- `tools/World-Book/worldbook_runtime/layers/10_taxonomy.py`

@@ -17,3 +17,8 @@ Every record binds to its cell ID, object, tree, prior cell evidence and analyze
 Run `python -B tools/dex/flow_evidence.py --repo <repo> --prior <4E receipt> --clause <4D receipt> --parser <hash-pinned Acorn file> --out <new external folder>`. The installer supplies the same parser/license already qualified by 4C. No hooks, runtime services, staged index or pre-existing files are modified.
 
 Next: review actual witnesses for binding/contract implications and qualify focused remediation separately; add positive liveness evidence and clause-specific proof adjudication. Do not promote direct-flow percentages to whole-cell freshness scores.
+
+## Implementation References
+- `tools/dex/flow_evidence.py`
+- `tools/dex/flow_sensor.cjs`
+- `tools/dex/test_flow_evidence.py`

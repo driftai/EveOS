@@ -62,3 +62,8 @@ manifest. Do not return executable JavaScript, shell commands, filesystem instru
 network actions as plan commands.
 
 The recommended filename is `<world-name>.agent-plan.json`.
+
+## Implementation References
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-controller.js`
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-exporter.js`
+- `tools/World-Book/tools/World-Portal/assets/js/agent-skill/agent-skill-runtime.js`

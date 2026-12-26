@@ -31,3 +31,8 @@ now contribute typed candidate edges. The graph aggregates by hashed
 literals and keeps computed keys and over-budget fanout explicit. These
 edges expand candidate invalidation. They do not establish same-origin
 execution, event delivery or shared state ownership on their own.
+
+## Implementation References
+- `tools/dex/awareness.py`
+- `tools/dex/test_awareness.py`
+- `tools/dex/cell_registry.py`

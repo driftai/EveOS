@@ -30,15 +30,15 @@ LINE_CAP = 450
 def catch_rates(repo):
     """Per-area share of probed statements a check caught, shrunk toward the overall rate."""
     from usefulness import area, wilson
-    seen, killed, total = set(), defaultdict(int), defaultdict(int)
-    for path in sorted((repo / PROBES).glob('*.jsonl')):
+    latest, killed, total = {}, defaultdict(int), defaultdict(int)
+    for path in sorted((repo / PROBES).glob('*.jsonl'), key=lambda p: (p.stat().st_mtime_ns, p.name)):
         with path.open() as handle:
             for row in map(json.loads, handle):
-                key = (row['path'], row['ordinal'])
-                if row['verdict'] in ('KILLED', 'SURVIVED') and key not in seen:
-                    seen.add(key)
-                    killed[row['area']] += row['verdict'] == 'KILLED'
-                    total[row['area']] += 1
+                if row['verdict'] in ('KILLED', 'SURVIVED'):
+                    latest[(row['path'], row['ordinal'])] = (row['area'], row['verdict'])
+    for area_name, verdict in latest.values():
+        killed[area_name] += verdict == 'KILLED'
+        total[area_name] += 1
     from cell_clauses import calibration_readiness
     n, k = sum(total.values()), sum(killed.values())
     sample = dict(scope='LOCAL_HISTORICAL_PROBE_PRIOR', measured=n, killed=k, survived=n-k,

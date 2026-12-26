@@ -122,3 +122,9 @@ Recommended live sequence:
 If desktop-created turns do not become visible even after an exact conversation reload,
 capture the mirror tab URL, latest visible user/assistant message IDs, provider-control
 diagnostics, and Nexus diagnostics before changing transport semantics.
+
+## Implementation References
+- `tools/Nexus-Browser/extension/chatgpt-app-mirror.js`
+- `tools/Nexus-Browser/extension/chatgpt-app-mirror-worker.js`
+- `tools/Nexus-Browser/extension/chatgpt-app-mirror-dedupe.js`
+- `tools/Nexus-Browser/public/app-mirror-ui.js`
