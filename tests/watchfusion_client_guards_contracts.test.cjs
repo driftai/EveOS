@@ -139,3 +139,37 @@ test('freeze recorder exports only bounded tokens and numbers, and survives a br
     const broken = freezeRecorder({ get value() { throw new Error('observer gone'); } }).rec;
     assert.deepEqual({ ...broken.capture({}, {}) }, { state: 'observer-unavailable', transition: false });
 });
+
+test('provider registry validates providers, finds the first supporting one, and unloads it', async () => {
+    const calls = [];
+    const ctx = load('provider-registry.js', {
+        mediaPlayback: { ensureSource: (s) => { calls.push(['ensure', s.url]); return 'loaded'; }, clear: () => calls.push(['clear']) }
+    });
+    const reg = ctx.watchPartyProviders;
+    assert.deepEqual([...reg.list()], ['external-media']);
+    assert.throws(() => reg.register({ id: 'x', supports: () => true }), /requires id, supports\(\), and load\(\)/);
+    const media = { kind: 'media', url: 'https://cdn.example/v.mp4' };
+    assert.equal(reg.find(media).id, 'external-media');
+    assert.equal(reg.find({ kind: 'media', url: '' }), null);
+    assert.equal(reg.find(media).load(media), 'loaded');
+    await reg.unload(media);
+    await reg.unload({ kind: 'youtube' });
+    assert.deepEqual(calls, [['ensure', 'https://cdn.example/v.mp4'], ['clear']]);
+    reg.register({ id: 'yt', supports: (s) => s?.kind === 'youtube', load: () => 'yt' });
+    assert.equal(reg.find({ kind: 'youtube' }).id, 'yt');
+    assert.ok(Object.isFrozen(reg.find({ kind: 'youtube' })));
+});
+
+test('youtube playback mode derives a canonical URL and embed or direct mode from the source', () => {
+    const ctx = load('youtube-playback-mode.js', { $: () => null, state: { source: null } });
+    const m = ctx.watchFusionYoutubePlaybackMode;
+    const id = 'dQw4w9WgXcQ';
+    assert.equal(m.sourceUrl({ url: `https://youtu.be/${id}?t=3` }), `https://www.youtube.com/watch?v=${id}`);
+    assert.equal(m.sourceUrl({ originalUrl: `https://www.youtube.com/shorts/${id}` }), `https://www.youtube.com/shorts/${id}`);
+    assert.equal(m.sourceUrl({ referer: 'https://example.com/', videoId: id }), `https://www.youtube.com/watch?v=${id}`);
+    assert.equal(m.sourceUrl({ url: 'https://vimeo.com/123' }), '');
+    assert.equal(m.mode({ url: id }), 'embed');
+    assert.equal(m.mode({ kind: 'media', originalUrl: `https://www.youtube.com/watch?v=${id}` }), 'direct');
+    assert.equal(m.mode({ kind: 'media', url: 'https://cdn.example/v.mp4' }), null);
+    assert.equal(m.mode(), null, 'no source means no mode');
+});
