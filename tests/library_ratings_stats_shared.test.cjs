@@ -208,3 +208,20 @@ test('StatsCalcRatingModules.overview and StatsRendererKpi aggregate discrepanci
     assert.equal(dist.calcLibraryHealth([]).averageConfidence, 0);
     assert.deepEqual(dist.calcBacklogFunnel(distEntries), { planned: 1, inProgress: 1, completed: 1, paused: 0, dropped: 0 });
 });
+
+test('stats-calc.shared.core extracts total units: max candidate, film episodes first, null when nothing is known', () => {
+    const sandbox = { EveLibrary: { UIShared: { parseUniqueCsvList: (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean) } } };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    const full = path.join(ROOT, `${LIB}/stats/stats-calc.shared.core.js`);
+    vm.runInContext(fs.readFileSync(full, 'utf8'), sandbox, { filename: full });
+    const core = sandbox.EveLibrary.StatsCalcSharedModules.createCore();
+    assert.equal(core.extractTotalUnits({}), null);
+    assert.equal(core.extractTotalUnits({ chapters: 0, totalChapters: -3, tags: 'misc' }), null);
+    assert.equal(core.extractTotalUnits({ chapters: 120, lastChapter: '140.5', sources: [{ chapters: 90 }] }), 140);
+    assert.equal(core.extractTotalUnits({ tags: ['Chapters: 77', 'episodes 12'] }), 77);
+    assert.equal(core.extractTotalUnits({ mediaTypes: ['Films'], chapters: 300, sources: [{ episodes: 24 }] }), 24);
+    assert.equal(core.extractTotalUnits({ episode: 3, episodes: 26, chapters: 99 }), 26, 'explicit episode progress means film-like');
+    assert.equal(core.extractTotalUnits({ episodes: 13 }), 13, 'falls back to episodes when no chapters exist');
+    assert.equal(core.isFilmLikeEntry({ episode: 3, chapter: 5 }), false);
+});

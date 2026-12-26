@@ -281,3 +281,28 @@ test('Unidex excludes empty sources and resolves a cache group again at click ti
     await click();
     assert.deepEqual(changes, ['unidex']);
 });
+
+test('api-manager-providers routes every provider key to its own client and rejects unknown keys', async () => {
+    const routes = {
+        mangadex: ['MangaDex', 'searchMangaDex'], jikanManga: ['Jikan', 'searchJikanManga'], jikanAnime: ['Jikan', 'searchJikanAnime'],
+        anilistManga: ['AniList', 'searchAniListManga'], anilistAnime: ['AniList', 'searchAniListAnime'],
+        mangaupdates: ['MangaUpdates', 'searchMangaUpdates'], kitsuAnime: ['Kitsu', 'searchKitsuAnime'], kitsuManga: ['Kitsu', 'searchKitsuManga'],
+        tvmaze: ['TVmaze', 'searchTVmaze'], itunes: ['iTunes', 'searchiTunes'], wlnupdates: ['WlnUpdates', 'searchWlnUpdates'],
+        openlibrary: ['OpenLibrary', 'searchOpenLibrary'], comick: ['ComicK', 'searchComicK']
+    };
+    const api = {};
+    for (const [client, fn] of Object.values(routes)) {
+        api[client] = api[client] || {};
+        api[client][fn] = async (query) => `${client}.${fn}:${query}`;
+    }
+    const sandbox = { EveOS: { API: api } };
+    sandbox.window = sandbox;
+    vm.createContext(sandbox);
+    const full = path.join(__dirname, '..', 'js/modules/features/api-search/components/api-manager-providers.js');
+    vm.runInContext(fs.readFileSync(full, 'utf8'), sandbox, { filename: full });
+    const fetchProviderResults = api.SearchInternals.fetchProviderResults;
+    for (const [key, [client, fn]] of Object.entries(routes)) {
+        assert.equal(await fetchProviderResults('berserk', key), `${client}.${fn}:berserk`, key);
+    }
+    await assert.rejects(fetchProviderResults('berserk', 'nope'), /Unsupported API provider source: nope/);
+});
