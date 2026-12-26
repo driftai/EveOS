@@ -13,7 +13,8 @@
       url: 'http://127.0.0.1:9091/',
       healthPath: '/api/status',
       category: 'activity-monitor',
-      builtIn: true
+      builtIn: true,
+      manageable: true
     })
   ]);
 
@@ -67,11 +68,19 @@
     try { storage?.setItem?.(STORAGE_KEY, JSON.stringify(sanitizeCustomTools(tools))); } catch {}
   }
 
-  function el(doc, tag, className, text) {
+  function el(doc, tag, className, text, props) {
     const node = doc.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
+    if (props) Object.assign(node, props);
     return node;
+  }
+
+  function field(doc, id, labelText, props) {
+    const wrap = el(doc, 'div', 'ext-tools__field');
+    const input = el(doc, 'input', '', undefined, { id, ...props });
+    wrap.append(el(doc, 'label', '', labelText, { htmlFor: id }), input);
+    return { wrap, input };
   }
 
   function createController({ doc = globalThis.document, fetchImpl = globalThis.fetch, storage = globalThis.localStorage } = {}) {
@@ -81,16 +90,10 @@
     const state = {
       builtIn: FALLBACK_TOOLS.map((t) => ({ ...t, online: null, summary: 'Checking local service…' })),
       custom: loadCustomTools(storage).map((t) => ({ ...t, online: null, summary: 'Not checked yet' })),
-      selectedId: 'novawatch',
-      frameSrc: '',
-      frameForced: false,
-      tall: false,
-      loading: false,
-      pollTimer: null
+      selectedId: 'novawatch', frameSrc: '', frameForced: false, tall: false, loading: false, powerBusy: false, pollTimer: null
     };
 
     const root = el(doc, 'div', 'ext-tools');
-
     const headerCard = el(doc, 'section', 'ext-tools__card');
     const head = el(doc, 'div', 'ext-tools__head');
     const headCopy = el(doc, 'div');
@@ -100,109 +103,58 @@
       el(doc, 'p', 'ext-tools__subtitle', 'Host loopback-only companion tools inside Nexus Browser so you can interact with them directly inside EveOS without keeping extra browser tabs open.')
     );
     const headActions = el(doc, 'div', 'ext-tools__actions');
-    const refreshAllBtn = el(doc, 'button', 'secondary', 'Refresh status');
-    refreshAllBtn.type = 'button';
-    refreshAllBtn.id = 'externalToolsRefresh';
-    const addToggleBtn = el(doc, 'button', 'secondary', '+ Add local tool');
-    addToggleBtn.type = 'button';
-    addToggleBtn.id = 'externalToolsAddToggle';
+    const refreshAllBtn = el(doc, 'button', 'secondary', 'Refresh status', { type: 'button', id: 'externalToolsRefresh' });
+    const addToggleBtn = el(doc, 'button', 'secondary', '+ Add local tool', { type: 'button', id: 'externalToolsAddToggle' });
     headActions.append(refreshAllBtn, addToggleBtn);
     head.append(headCopy, headActions);
 
-    const strip = el(doc, 'div', 'ext-tools__strip');
-    strip.id = 'externalToolsList';
+    const strip = el(doc, 'div', 'ext-tools__strip', undefined, { id: 'externalToolsList' });
     strip.setAttribute('role', 'tablist');
     strip.setAttribute('aria-label', 'Registered external tools');
 
-    const addForm = el(doc, 'form', 'ext-tools__add-form');
-    addForm.id = 'externalToolsAddForm';
-    addForm.hidden = true;
-    const nameField = el(doc, 'div', 'ext-tools__field');
-    const nameLabel = el(doc, 'label', '', 'Tool name');
-    const nameInput = el(doc, 'input');
-    nameInput.id = 'externalToolNameInput';
-    nameInput.type = 'text';
-    nameInput.maxLength = 64;
-    nameInput.placeholder = 'Local companion tool';
-    nameInput.required = true;
-    nameLabel.htmlFor = nameInput.id;
-    nameField.append(nameLabel, nameInput);
-
-    const urlField = el(doc, 'div', 'ext-tools__field');
-    const urlLabel = el(doc, 'label', '', 'Loopback URL');
-    const urlInput = el(doc, 'input');
-    urlInput.id = 'externalToolUrlInput';
-    urlInput.type = 'url';
-    urlInput.placeholder = 'http://127.0.0.1:9092/';
-    urlInput.required = true;
-    urlLabel.htmlFor = urlInput.id;
-    urlField.append(urlLabel, urlInput);
-
-    const descField = el(doc, 'div', 'ext-tools__field');
-    const descLabel = el(doc, 'label', '', 'Description (optional)');
-    const descInput = el(doc, 'input');
-    descInput.id = 'externalToolDescInput';
-    descInput.type = 'text';
-    descInput.maxLength = 200;
-    descInput.placeholder = 'Short note about what this local tool does';
-    descLabel.htmlFor = descInput.id;
-    descField.append(descLabel, descInput);
-
-    const saveToolBtn = el(doc, 'button', '', 'Save local tool');
-    saveToolBtn.type = 'submit';
+    const addForm = el(doc, 'form', 'ext-tools__add-form', undefined, { id: 'externalToolsAddForm', hidden: true });
+    const nameF = field(doc, 'externalToolNameInput', 'Tool name', { type: 'text', maxLength: 64, placeholder: 'Local companion tool', required: true });
+    const urlF = field(doc, 'externalToolUrlInput', 'Loopback URL', { type: 'url', placeholder: 'http://127.0.0.1:9092/', required: true });
+    const descF = field(doc, 'externalToolDescInput', 'Description (optional)', { type: 'text', maxLength: 200, placeholder: 'Short note about what this local tool does' });
+    const nameInput = nameF.input, urlInput = urlF.input, descInput = descF.input;
+    const saveToolBtn = el(doc, 'button', '', 'Save local tool', { type: 'submit' });
     const formError = el(doc, 'p', 'ext-tools__form-msg', '');
-    addForm.append(nameField, urlField, descField, saveToolBtn, formError);
+    addForm.append(nameF.wrap, urlF.wrap, descF.wrap, saveToolBtn, formError);
     headerCard.append(head, strip, addForm);
 
     const workspace = el(doc, 'section', 'ext-tools__card ext-tools__workspace');
     const bar = el(doc, 'div', 'ext-tools__bar');
     const meta = el(doc, 'div', 'ext-tools__meta');
     const toolEyebrow = el(doc, 'p', 'ext-tools__eyebrow', '');
-    const toolName = el(doc, 'h2', 'ext-tools__title', '');
-    toolName.id = 'externalToolActiveName';
+    const toolName = el(doc, 'h2', 'ext-tools__title', '', { id: 'externalToolActiveName' });
     const toolDesc = el(doc, 'p', 'ext-tools__subtitle', '');
     const toolUrlText = el(doc, 'p', 'ext-tools__meta-url', '');
     meta.append(toolEyebrow, toolName, toolDesc, toolUrlText);
 
     const barActions = el(doc, 'div', 'ext-tools__actions');
-    const statusBadge = el(doc, 'span', 'ext-tools__badge', 'Checking…');
-    statusBadge.id = 'externalToolStatusBadge';
+    const statusBadge = el(doc, 'span', 'ext-tools__badge', 'Checking…', { id: 'externalToolStatusBadge' });
     statusBadge.setAttribute('role', 'status');
-    const reloadBtn = el(doc, 'button', 'secondary', 'Reload view');
-    reloadBtn.type = 'button';
-    reloadBtn.id = 'externalToolReload';
-    const tallBtn = el(doc, 'button', 'secondary', 'Tall view');
-    tallBtn.type = 'button';
-    tallBtn.id = 'externalToolTallToggle';
-    const openLink = el(doc, 'a', 'ext-tools__link-btn', 'Open in tab');
-    openLink.id = 'externalToolOpenTab';
-    openLink.target = '_blank';
-    openLink.rel = 'noopener noreferrer';
-    const removeBtn = el(doc, 'button', 'secondary', 'Remove');
-    removeBtn.type = 'button';
-    removeBtn.id = 'externalToolRemove';
-    removeBtn.hidden = true;
-    barActions.append(statusBadge, reloadBtn, tallBtn, openLink, removeBtn);
+    const powerBtn = el(doc, 'button', '', 'Start', { type: 'button', id: 'externalToolPower', hidden: true });
+    const reloadBtn = el(doc, 'button', 'secondary', 'Reload view', { type: 'button', id: 'externalToolReload' });
+    const tallBtn = el(doc, 'button', 'secondary', 'Tall view', { type: 'button', id: 'externalToolTallToggle' });
+    const openLink = el(doc, 'a', 'ext-tools__link-btn', 'Open in tab', { id: 'externalToolOpenTab', target: '_blank', rel: 'noopener noreferrer' });
+    const removeBtn = el(doc, 'button', 'secondary', 'Remove', { type: 'button', id: 'externalToolRemove', hidden: true });
+    barActions.append(statusBadge, powerBtn, reloadBtn, tallBtn, openLink, removeBtn);
     bar.append(meta, barActions);
 
     const stage = el(doc, 'div', 'ext-tools__stage');
-    const frame = el(doc, 'iframe', 'ext-tools__frame');
-    frame.id = 'externalToolFrame';
-    frame.title = 'External Tool workspace';
+    const frame = el(doc, 'iframe', 'ext-tools__frame', undefined, { id: 'externalToolFrame', title: 'External Tool workspace', hidden: true });
     frame.setAttribute('allow', 'clipboard-read; clipboard-write');
     frame.setAttribute('referrerpolicy', 'no-referrer');
-    frame.hidden = true;
 
-    const empty = el(doc, 'div', 'ext-tools__empty');
-    empty.id = 'externalToolOfflineNotice';
+    const empty = el(doc, 'div', 'ext-tools__empty', undefined, { id: 'externalToolOfflineNotice' });
     const emptyTitle = el(doc, 'h3', '', '');
     const emptyBody = el(doc, 'p', '', '');
     const emptyActions = el(doc, 'div', 'ext-tools__empty-actions');
-    const retryBtn = el(doc, 'button', '', 'Retry connection');
-    retryBtn.type = 'button';
-    const loadAnywayBtn = el(doc, 'button', 'secondary', 'Load frame anyway');
-    loadAnywayBtn.type = 'button';
-    emptyActions.append(retryBtn, loadAnywayBtn);
+    const startOfflineBtn = el(doc, 'button', '', 'Start service', { type: 'button', id: 'externalToolStartOffline', hidden: true });
+    const retryBtn = el(doc, 'button', 'secondary', 'Retry connection', { type: 'button' });
+    const loadAnywayBtn = el(doc, 'button', 'secondary', 'Load frame anyway', { type: 'button' });
+    emptyActions.append(startOfflineBtn, retryBtn, loadAnywayBtn);
     empty.append(emptyTitle, emptyBody, emptyActions);
 
     stage.append(frame, empty);
@@ -256,6 +208,13 @@
       toolUrlText.textContent = current.url;
       openLink.href = current.url;
       removeBtn.hidden = current.builtIn === true;
+      powerBtn.hidden = current.manageable !== true || current.online === null;
+      powerBtn.disabled = state.powerBusy;
+      powerBtn.className = current.online === true ? 'secondary' : '';
+      powerBtn.textContent = state.powerBusy ? 'Working…' : (current.online === true ? 'Stop' : 'Start');
+      startOfflineBtn.hidden = current.manageable !== true || current.online !== false;
+      startOfflineBtn.disabled = state.powerBusy;
+      startOfflineBtn.textContent = state.powerBusy ? `Starting ${current.name}…` : `Start ${current.name}`;
       stage.classList.toggle('is-tall', state.tall);
       tallBtn.textContent = state.tall ? 'Standard height' : 'Tall view';
 
@@ -269,7 +228,9 @@
         frame.hidden = true;
         empty.hidden = false;
         emptyTitle.textContent = `${current.name} is currently offline`;
-        emptyBody.textContent = `Start the local ${current.name} service at ${current.url}, then click Retry connection to load it directly inside Nexus Browser.`;
+        emptyBody.textContent = current.manageable
+          ? `Click Start ${current.name} to launch its EveOS-managed loopback runtime at ${current.url} directly inside Nexus Browser.`
+          : `Start the local ${current.name} service at ${current.url}, then click Retry connection to load it directly inside Nexus Browser.`;
       } else {
         frame.hidden = true;
         empty.hidden = false;
@@ -326,6 +287,43 @@
       }
     }
 
+    async function runPowerAction(action) {
+      const current = activeTool();
+      if (!current || !current.manageable || state.powerBusy || typeof fetchImpl !== 'function') return;
+      state.powerBusy = true;
+      render();
+      try {
+        const res = await fetchImpl('/external-tools/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: current.id, action })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.tool) {
+          const idx = state.builtIn.findIndex((t) => t.id === current.id);
+          if (idx >= 0) state.builtIn[idx] = data.tool;
+          if (action === 'stop') {
+            state.frameForced = false;
+            if (state.frameSrc === current.url) { state.frameSrc = ''; frame.src = 'about:blank'; }
+          } else if (action === 'start' && data.tool.online) {
+            state.frameForced = true;
+          }
+        } else if (data?.error) {
+          current.summary = data.error;
+        }
+      } catch {
+        current.summary = `Failed to ${action} ${current.name}`;
+      } finally {
+        state.powerBusy = false;
+        render();
+      }
+    }
+
+    powerBtn.addEventListener('click', () => {
+      const current = activeTool();
+      if (current?.manageable) void runPowerAction(current.online === true ? 'stop' : 'start');
+    });
+    startOfflineBtn.addEventListener('click', () => { void runPowerAction('start'); });
     refreshAllBtn.addEventListener('click', () => { void refreshStatuses(); });
     retryBtn.addEventListener('click', () => { void refreshStatuses(); });
     loadAnywayBtn.addEventListener('click', () => { state.frameForced = true; render(); });

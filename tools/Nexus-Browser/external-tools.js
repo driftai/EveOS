@@ -1,5 +1,13 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const EVEOS_ROOT = path.resolve(__dirname, '..', '..');
+const NOVAWATCH_SERVER = path.join(EVEOS_ROOT, 'tools', 'NovaWatch', 'server.cjs');
+const NOVAWATCH_DATA_DIR = path.join(EVEOS_ROOT, 'data', 'runtime', 'novawatch');
 const DEFAULT_NOVAWATCH_PORT = 9091;
 const DEFAULT_PROBE_TIMEOUT_MS = 1200;
 const MAX_PROBE_BODY_BYTES = 4096;
@@ -57,7 +65,8 @@ function defaultExternalTools(env = process.env) {
       url: `http://127.0.0.1:${novaWatchPort}/`,
       healthPath: '/api/status',
       category: 'activity-monitor',
-      builtIn: true
+      builtIn: true,
+      manageable: true
     })
   ]);
 }
@@ -101,7 +110,8 @@ async function probeExternalTool(tool, { fetchImpl = globalThis.fetch, timeoutMs
     port: validated.ok ? validated.port : null,
     healthPath: safeHealthPath(tool?.healthPath),
     category: String(tool?.category || 'external-tool'),
-    builtIn: tool?.builtIn === true
+    builtIn: tool?.builtIn === true,
+    manageable: tool?.manageable === true
   };
   if (!validated.ok) {
     return { ...descriptor, online: false, statusCode: null, monitoring: null, targetLocked: null, summary: validated.error };
@@ -171,8 +181,66 @@ function readJsonBody(req) {
   });
 }
 
-function createExternalToolsHandler({ tools, env = process.env, probe = probeExternalTool } = {}) {
+async function controlNovaWatch(tool, action, { fetchImpl = globalThis.fetch, spawnImpl = spawn, env = process.env } = {}) {
+  const current = await probeExternalTool(tool, { fetchImpl });
+  if (action === 'start') {
+    if (current.online) return { ok: true, statusCode: 200, tool: current, message: 'NovaWatch is already running.' };
+    if (!fs.existsSync(NOVAWATCH_SERVER)) {
+      return { ok: false, statusCode: 503, error: 'NovaWatch runtime is missing from tools/NovaWatch/server.cjs.' };
+    }
+    const dataDir = env?.NOVAWATCH_DATA_DIR ? path.resolve(env.NOVAWATCH_DATA_DIR) : NOVAWATCH_DATA_DIR;
+    fs.mkdirSync(dataDir, { recursive: true });
+    const child = spawnImpl(process.execPath, [NOVAWATCH_SERVER], {
+      cwd: path.dirname(NOVAWATCH_SERVER),
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: { ...process.env, ...(env || {}), NOVAWATCH_DATA_DIR: dataDir }
+    });
+    child?.unref?.();
+    for (let i = 0; i < 16; i += 1) {
+      await delay(250);
+      const next = await probeExternalTool(tool, { fetchImpl });
+      if (next.online) return { ok: true, statusCode: 200, tool: next, message: 'NovaWatch started.' };
+    }
+    return { ok: false, statusCode: 504, error: 'NovaWatch did not come online on loopback in time.' };
+  }
+  if (action === 'stop') {
+    if (!current.online) return { ok: true, statusCode: 200, tool: current, message: 'NovaWatch is already stopped.' };
+    const validated = validateLoopbackToolUrl(tool?.url);
+    if (!validated.ok) return { ok: false, statusCode: 400, error: validated.error };
+    try {
+      const statusRes = await fetchImpl(new URL('/api/status', validated.origin).href, {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(1500)
+      });
+      const instance = statusRes.headers?.get?.('x-novawatch-instance') || '';
+      if (!/^[0-9a-f-]{36}$/i.test(instance)) {
+        return { ok: false, statusCode: 409, error: 'Running NovaWatch instance does not expose a graceful stop token.' };
+      }
+      const stopRes = await fetchImpl(new URL('/internal/restart', validated.origin).href, {
+        method: 'POST', redirect: 'error', headers: { 'X-NovaWatch-Restart': instance }, signal: AbortSignal.timeout(2000)
+      });
+      if (!stopRes.ok) {
+        let msg = `NovaWatch refused stop (HTTP ${stopRes.status}).`;
+        try { const body = await stopRes.json(); if (body?.error) msg = body.error; } catch {}
+        return { ok: false, statusCode: stopRes.status, error: msg };
+      }
+      for (let i = 0; i < 16; i += 1) {
+        await delay(200);
+        const next = await probeExternalTool(tool, { fetchImpl });
+        if (!next.online && next.statusCode === null) return { ok: true, statusCode: 200, tool: next, message: 'NovaWatch stopped.' };
+      }
+      return { ok: false, statusCode: 504, error: 'NovaWatch did not finish shutting down in time.' };
+    } catch {
+      return { ok: false, statusCode: 503, error: 'Could not reach NovaWatch to stop it cleanly.' };
+    }
+  }
+  return { ok: false, statusCode: 400, error: 'Unsupported action. Use start or stop.' };
+}
+
+function createExternalToolsHandler({ tools, env = process.env, probe = probeExternalTool, control } = {}) {
   const registered = () => (Array.isArray(tools) ? tools : defaultExternalTools(env));
+  const runControl = control || ((tool, action) => controlNovaWatch(tool, action, { env }));
 
   return function handleExternalToolsHttp(req, res, url) {
     if (url.pathname === '/external-tools/status' && req.method === 'GET') {
@@ -181,6 +249,21 @@ function createExternalToolsHandler({ tools, env = process.env, probe = probeExt
         sendJson(res, 200, { ok: true, checkedAt: new Date().toISOString(), tools: results });
       }, () => {
         sendJson(res, 503, { ok: false, error: 'External tool status unavailable' });
+      });
+      return true;
+    }
+    if (url.pathname === '/external-tools/control' && req.method === 'POST') {
+      if (!isLoopbackRequest(req)) { sendJson(res, 403, { ok: false, error: 'Loopback only' }); return true; }
+      readJsonBody(req).then(async (body) => {
+        const id = String(body.id || '').trim();
+        const action = String(body.action || '').trim();
+        const target = registered().find((t) => t.id === id && t.manageable === true);
+        if (!target) { sendJson(res, 400, { ok: false, error: 'Unknown or non-managed external tool.' }); return; }
+        if (action !== 'start' && action !== 'stop') { sendJson(res, 400, { ok: false, error: 'Action must be start or stop.' }); return; }
+        const outcome = await runControl(target, action);
+        sendJson(res, outcome.statusCode || (outcome.ok ? 200 : 500), outcome);
+      }, (error) => {
+        sendJson(res, 400, { ok: false, error: error.message || 'Invalid request' });
       });
       return true;
     }
@@ -212,5 +295,6 @@ module.exports = {
   defaultExternalTools,
   summarizeToolStatus,
   probeExternalTool,
+  controlNovaWatch,
   createExternalToolsHandler
 };

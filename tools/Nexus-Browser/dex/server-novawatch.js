@@ -1,8 +1,8 @@
 'use strict';
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const runtimeConfig = require('../runtime-config');
 const { createLegacyRoute } = require('./novawatch-legacy-route');
 const { createArchivedRoute } = require('./novawatch-archived-route');
 const { createAutomaticAuthorization } = require('../novawatch-auto-authorization.js');
@@ -23,7 +23,10 @@ function createServerNovaWatch({
   let novaManualConsumed = false, novaManualPreflight = null, novaArchivedExactWitness = null;
   const novaManualEnvironmentToken = /^[a-f0-9]{64}$/.test(process.env.NOVAWATCH_MANUAL_TOKEN || '')
     ? process.env.NOVAWATCH_MANUAL_TOKEN : null;
-  const novaManualGrantPath = path.join(os.homedir(), 'Downloads', 'EveOS-Diagnostics', 'NovaWatch', 'manual-qualification.json');
+  const novaDataDir = process.env.NOVAWATCH_DATA_DIR
+    ? path.resolve(process.env.NOVAWATCH_DATA_DIR)
+    : path.join(runtimeConfig.EVEOS_ROOT, 'data', 'runtime', 'novawatch');
+  const novaManualGrantPath = path.join(novaDataDir, 'manual-qualification.json');
 
   function novaManualGrant(url) {
     if (novaManualEnvironmentToken) return { token: novaManualEnvironmentToken };

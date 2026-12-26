@@ -116,6 +116,48 @@ test('server-http exposes loopback frame-src CSP and external-tools status/probe
   assert.equal(goodData.tool.online, true);
 });
 
+test('POST /external-tools/control manages built-in NovaWatch start/stop and respects 409 holds', async (t) => {
+  let active = false, hold = false;
+  const handler = createHttpHandler({
+    host: '127.0.0.1',
+    port: 0,
+    publicDir: path.join(ROOT, 'public'),
+    diagnostics: () => ({ ok: true }),
+    externalTools: {
+      probe: async (tool) => ({ ...tool, online: active, statusCode: active ? 200 : null, summary: active ? 'Online' : 'Offline' }),
+      control: async (tool, action) => {
+        if (action === 'start') { active = true; return { ok: true, statusCode: 200, tool: { ...tool, online: true, summary: 'Online' } }; }
+        if (hold) return { ok: false, statusCode: 409, error: 'Restart held: active mission.' };
+        active = false;
+        return { ok: true, statusCode: 200, tool: { ...tool, online: false, summary: 'Offline' } };
+      }
+    }
+  });
+  const server = http.createServer(handler);
+  const port = await listen(server);
+  t.after(() => server.close());
+
+  const post = (body) => fetch(`http://127.0.0.1:${port}/external-tools/control`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+
+  assert.equal((await post({ id: 'unknown', action: 'start' })).status, 400);
+  assert.equal((await post({ id: 'novawatch', action: 'restart' })).status, 400);
+  const started = await post({ id: 'novawatch', action: 'start' });
+  assert.equal(started.status, 200);
+  assert.equal((await started.json()).tool.online, true);
+
+  hold = true;
+  const held = await post({ id: 'novawatch', action: 'stop' });
+  assert.equal(held.status, 409);
+  assert.match((await held.json()).error, /active mission/);
+
+  hold = false;
+  const stopped = await post({ id: 'novawatch', action: 'stop' });
+  assert.equal(stopped.status, 200);
+  assert.equal((await stopped.json()).tool.online, false);
+});
+
 test('Nexus Browser HTML, Dex mode, and handoff preserve the External Tools mode tab cleanly', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   assert.match(html, /id="externalToolsTab"[^>]*>External Tools</);

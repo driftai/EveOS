@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NovaWatch</title><link rel="stylesheet" href="/style.css"><script src="/panel.js" defer></script></head>
+<body><main data-dashboard="operational-4">
+<p class="eyebrow">EVEOS / EXTERNAL TOOLS</p>
+<h1>NovaWatch</h1>
+<p>Watch Nova’s visible activity through Nexus Browser. Send Now is manual. Recurring continuation is separately authorized and bounded.</p>
+<section><h2>Target</h2>
+<label>Connection route<select id="route"><option value="web">ChatGPT website · exact Nova conversation</option><option value="app">ChatGPT app · discovery only</option></select></label>
+<div class="actions"><button id="start">Start monitoring</button><button id="stop">Stop monitoring</button></div>
+<p id="connection"></p></section>
+<section><h2>Activity</h2><div class="state" id="state" role="status">Monitoring off</div>
+<p id="reason"></p><p id="timer"></p><p id="quiet-reset"></p><p id="verified-idle"></p><p id="primed"></p>
+<details class="desktop-readout"><summary>Advanced Settings: observation diagnostics</summary>
+  <p id="evidence-summary"></p>
+  <p id="web-browser-cue"></p>
+  <p id="desktop-sensor"></p>
+  <p id="desktop-indicators"></p>
+  <div class="preview-controls">
+    <button type="button" id="preview-toggle" title="Preview the live pen crop for up to 60 seconds" aria-controls="preview-panel" aria-expanded="false">Pen preview</button>
+    <span id="preview-status" aria-live="polite"></span>
+  </div>
+  <div id="preview-panel" hidden><div id="preview-frames"></div></div>
+</details>
+</section>
+<section><h2>Continuation settings</h2><form id="settings">
+<label>Quiet review<select id="continuation-mode"><option value="review">Suggest review after quiet</option><option value="off">Off (manual only)</option></select></label>
+<label>Mission hold<select id="mission-hold"><option value="none">No hold set (mission state unverified)</option><option value="paused">Paused</option><option value="blocked">Blocked</option><option value="complete">Complete</option></select></label>
+<p id="heuristic-eligibility" role="status">Observed quiet does not verify inactivity.</p>
+<fieldset id="recurring-controls"><legend>Recurring continuation</legend>
+<p id="recurring-state" role="status">Off. Live recurring sending is locked pending qualification.</p>
+<p>Observed quiet does not prove inactivity. Manual Send Now remains independent.</p>
+<label>Mission <input id="recurring-mission" maxlength="120" placeholder="Drift selects the mission"></label>
+<label>Automatic continuation quiet timer (seconds) <input id="recurring-threshold" type="number" min="30" max="1800" value="120"></label>
+<label>Authorization duration (minutes) <input id="recurring-duration" type="number" min="3" max="1440" value="30"></label>
+<label>Initial attempt allocation <input id="recurring-budget" type="number" min="1" max="500" value="2"></label>
+<label>Drift-authorized maximum <input id="recurring-ceiling" type="number" min="1" max="500" value="2"></label>
+<label>Automatic continuation message <textarea id="recurring-message" maxlength="15400" rows="2">Continue</textarea></label>
+<label class="risk"><input type="checkbox" id="recurring-risk"> I understand quiet does not prove Nova has stopped working.</label>
+<div class="actions mission-actions">
+<button type="button" data-recurring="request-recovery" hidden>Recover Delivered Attempt</button>
+<button type="button" data-recurring="request-recovery-resume" hidden>Resume Recovered Mission</button>
+<button type="button" data-recurring="start-mission" disabled>Start Mission</button>
+<button type="button" data-recurring="open-owner-dialog" hidden>Approve on this PC</button>
+<button type="button" data-recurring="emergency-stop">Stop Automatic</button>
+</div>
+<output id="recurring-feedback" role="status"></output>
+<output id="recurring-resources" role="status"></output>
+<details><summary>Extend current mission</summary>
+<p>Until the original mission reaches 24 hours; additional attempts stay within the approved ceiling. Windows approval is required.</p>
+<label>Add minutes <input id="recurring-extra-minutes" type="number" min="0" max="1437" value="30"></label>
+<label>Add attempts <input id="recurring-extra-attempts" type="number" min="0" max="499" value="0"></label>
+<button type="button" data-recurring="request-extension" disabled>Request extension</button>
+</details>
+<details><summary>Advanced Settings</summary><p id="allocation-history"></p>
+<label>Additional attempts <input id="recurring-allocate" type="number" min="1" max="499" value="1"></label>
+<p id="recurring-control-note">Recurring controls await authenticated owner setup. Web conversation delegation is not connected.</p><label>Owner or delegated key <input id="recurring-key" type="password" autocomplete="off" spellcheck="false"></label>
+<label>Reason for change <input id="recurring-reason" maxlength="200"></label>
+<div class="actions">
+<button type="button" data-recurring="set">Save recurring settings</button><button type="button" data-recurring="allocate" disabled>Allocate additional attempts</button>
+<button type="button" data-recurring="pause">Pause mission</button>
+<button type="button" data-recurring="blocked">Mark blocked</button>
+<button type="button" data-recurring="complete">Mark complete</button>
+<button type="button" data-recurring="resolve">Resolve hold (Drift)</button>
+</div>
+<details><summary>Drift’s delegation controls</summary>
+<label>Agent <select id="recurring-delegate"><option>Eve</option><option>Nova</option></select></label>
+<label>Delegation duration (minutes) <input id="recurring-delegate-minutes" type="number" min="1" max="180" value="30"></label>
+<button type="button" data-recurring="delegate">Issue scoped key</button>
+<button type="button" data-recurring="revoke">Revoke key</button>
+<p>Delegates may adjust the quiet threshold and message, allocate within Drift's ceiling, pause, stop, or report a hold. Only Drift can arm or resolve an owner hold.</p>
+<output id="recurring-issued-key"></output></details>
+</details>
+</fieldset>
+<p id="auto-setting">Automatic sending: off (locked)</p>
+<label>Inactivity threshold (seconds)<input id="threshold" type="number" min="1" max="86400" required value="120"></label>
+<label>Continuation message<textarea id="message" rows="3" maxlength="16000" required>Continue</textarea></label>
+<div class="actions"><button type="submit">Save for this session</button><button type="button" id="copy">Copy message</button><button type="button" id="send-now" disabled>Send Now</button><button type="button" id="send-reviewed" hidden>I checked the chat</button></div>
+<p id="send"></p><aside id="inspection" hidden><p id="inspection-status" role="status"></p><p>Check your already connected Nova tab. Use Copy message to continue manually without opening another tab or replacing an existing draft.</p></aside><output id="feedback" role="status"></output></form></section>
+</main></body></html>
+
+
+
+
