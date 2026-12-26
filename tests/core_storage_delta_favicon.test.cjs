@@ -172,6 +172,14 @@ test('favicon-utils normalizes domains, caches failures with TTL, handles image 
     httpBox.utils.clearDomainFailure('fresh.org');
     assert.equal(httpBox.utils.hasDomainFailure('fresh.org'), false);
 
+    // A failure that expires during the session is pruned from the persisted cache, not just from memory.
+    const ttlBox = loadFaviconSandbox({ protocol: 'http:' });
+    ttlBox.utils.markDomainFailure('flaky.org');
+    assert.deepEqual(Object.keys(JSON.parse(ttlBox.storage.get('eveFaviconFailureCacheV2'))), ['flaky.org']);
+    ttlBox.nowValue.current += 15 * 24 * 60 * 60 * 1000;
+    assert.equal(ttlBox.utils.hasDomainFailure('flaky.org'), false);
+    assert.deepEqual(JSON.parse(ttlBox.storage.get('eveFaviconFailureCacheV2')), {});
+
     // Corrupted localStorage entry degrades safely.
     const corruptBox = loadFaviconSandbox({ protocol: 'http:', storage: { eveFaviconFailureCacheV2: '{bad' } });
     assert.equal(corruptBox.utils.hasDomainFailure('any.org'), false);

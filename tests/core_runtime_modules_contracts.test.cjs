@@ -143,6 +143,14 @@ test('storage.runtime.shared handles compression, ownerWire canonical JSON, know
         { key: 'anime_fandom', value: { ok: 2 }, before: null },
     ]);
     assert.equal(validBatch.length, 2);
+    // Compared or removing batches must cover one explicit, non-global scope completely.
+    const pair = (a, b) => [{ key: a, value: 1, before: null }, { key: b, value: 2, before: null }];
+    assert.equal(rt.prepareKnowledgeImportBatch([{ key: 'anime_wiki', value: 1, before: null }]), null, 'partial compared bucket');
+    assert.equal(rt.prepareKnowledgeImportBatch(pair('global_wiki', 'global_fandom')), null, 'global scope');
+    assert.equal(rt.prepareKnowledgeImportBatch(pair('anime_wiki', 'manga_fandom')), null, 'mixed scopes');
+    assert.equal(rt.prepareKnowledgeImportBatch([{ key: 'Bad Scope_wiki', remove: true }]), null, 'unsafe scope name');
+    assert.equal(rt.prepareKnowledgeImportBatch([{ key: 'anime_wiki', remove: true }]).length, 1, 'scoped removal is allowed');
+    assert.equal(rt.prepareKnowledgeImportBatch([{ key: 'anime_wiki', value: 1 }, { key: 'anime_wiki', value: 2 }]), null, 'duplicate keys');
     assert.equal(rt.matchesScopedKnowledgeMirrors(validBatch), true);
     localStorage.setItem('anime_wiki', JSON.stringify({ ok: 1 }));
     assert.equal(rt.matchesScopedKnowledgeMirrors(validBatch), false);
@@ -212,6 +220,16 @@ test('workspace-metadata-guard captures valid snapshots, blocks suspicious shrin
     assert.equal(guard.status().workspaceNodes, 4);
     assert.equal(guard.currentSnapshot().workspaceCount, 4);
     assert.equal((await guard.inspectSettlement()).status, 'current');
+
+    // A bookmark pointing at a workspace the config does not define is incomplete coverage, never captured.
+    windowObj.eveState.links.push({ id: '5', workspace: 'ghost' });
+    assert.equal(await guard.capture(windowObj.eveState.config, 'orphan-link'), false);
+    assert.match(guard.status().lastBlocked, /Invalid or incomplete/);
+    windowObj.eveState.links.pop();
+    // A group reference with no defined group is rejected the same way.
+    const badGroup = { ...windowObj.eveState.config, workspaces: [...windowObj.eveState.config.workspaces, { id: 'w4', name: 'Four', groupId: 'missing', subTabs: [] }] };
+    assert.equal(await guard.capture(badGroup, 'orphan-group'), false);
+    assert.equal(guard.currentSnapshot().workspaceCount, 4);
 
     // Suspicious shrink (dropping 3 of 4 workspaces and groups) must be blocked.
     windowObj.eveState.links = [{ id: '1', workspace: 'main' }];

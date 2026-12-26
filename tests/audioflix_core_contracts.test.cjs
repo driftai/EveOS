@@ -191,3 +191,24 @@ test('audioflix.soundlab.midi binds MIDI inputs, maps CC weights, debounces upda
     assert.ok(stateUpdates.length >= 3);
     unsub();
 });
+
+test('audioflix.paths ranks local candidates: folder files, shortcuts and their targets, groups, then localPath', () => {
+    const ctx = vm.createContext({ window: {}, URL, decodeURIComponent });
+    loadFile(ctx, `${AF_DIR}/audioflix.paths.js`);
+    const p = ctx.window.EveAudioflixPaths;
+    const item = {
+        localPath: 'C:/Music/fallback.mp3',
+        localizations: [
+            { source: 'manual', path: 'D:/other/manual.mp3' },
+            { source: 'group:g1', path: 'E:/groups/song.mp3' },
+            { source: 'folder:f1', kind: 'shortcut', path: 'C:/Links/song.lnk', linkOf: 'F:/real/song.mp3' },
+            { source: 'folder:f1', path: '"C:/Music/song.mp3"' },
+            { source: 'folder:f2', path: 'https://cdn.example.com/song.mp3' },
+            { source: 'group:g2', path: 'c:/music/SONG.mp3' }
+        ]
+    };
+    assert.deepEqual([...p.localCandidates(item)], [
+        'C:/Music/song.mp3', 'C:/Links/song.lnk', 'F:/real/song.mp3', 'E:/groups/song.mp3', 'D:/other/manual.mp3', 'C:/Music/fallback.mp3'
+    ]);
+    assert.deepEqual([...p.localCandidates({ localPath: 'C:/a.mp3' })], ['C:/a.mp3']);
+});
