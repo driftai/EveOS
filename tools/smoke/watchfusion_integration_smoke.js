@@ -367,7 +367,7 @@ function embeddedRuntime({ exists = fs.existsSync, invoke = spawnSync, securityO
     const result = invoke(command, args, {
         cwd: TOOL,
         encoding: 'utf8',
-        windowsHide: true,
+        windowsHide: process.env.EVEOS_VISIBLE_TEST_CONSOLE !== '1',
         maxBuffer: 3 * 1024 * 1024
     });
     if (result.status !== 0) {

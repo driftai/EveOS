@@ -1,4 +1,5 @@
 'use strict';
+if (process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1') require('./helpers/nexus_visible_console.cjs');
 
 const fs = require('fs');
 const http = require('http');

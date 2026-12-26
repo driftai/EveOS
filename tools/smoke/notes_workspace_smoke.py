@@ -214,9 +214,11 @@ def assert_independent_lifecycle(root: Path) -> None:
     try:
         notes_control.NOTES_PORT = free_port()
         notes_control._preference_path = lambda: root / "notes-service.json"
-        notes_control.eveos_console_prefs.headless_for = lambda _service=None: True
+        notes_control.eveos_console_prefs.headless_for = lambda _service=None: not native_lifecycle.VISIBLE
         started = notes_control.start_server()
         assert started["running"] and started["service"] == "eveos-notes"
+        if native_lifecycle.VISIBLE:
+            print(f"Notes fixture pid={notes_control._PROCESS.pid} port={notes_control.NOTES_PORT}", flush=True)
         assert json.loads((root / "notes-service.json").read_text(encoding="utf-8"))["desiredRunning"]
         stopped = notes_control.stop_server()
         assert stopped["ok"] and not stopped["running"]

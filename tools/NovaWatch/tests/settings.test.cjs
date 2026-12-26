@@ -1,5 +1,6 @@
 
 'use strict';
+if (process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1') require('../../smoke/helpers/nexus_visible_console.cjs');
 const {test}=require('node:test'), assert=require('node:assert/strict');
 const http=require('node:http'), fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
 const {createRequire}=require('node:module');

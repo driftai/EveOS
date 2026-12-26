@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -114,6 +115,9 @@ class HealthHandler(EveOSPortalMixin, http.server.BaseHTTPRequestHandler):
 def assert_host_contract() -> None:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
+    if os.name == "nt" and os.environ.get("EVEOS_VISIBLE_TEST_CONSOLE") == "1":
+        with open("CONOUT$", "w") as terminal:
+            print(f"World Portal health fixture pid={os.getpid()} port={server.server_port}", file=terminal)
     thread.start()
     try:
         status, payload, cors = request(server.server_port, "GET", "/api/health", "null")
@@ -132,7 +136,7 @@ def assert_lifecycle_contract() -> None:
     with tempfile.TemporaryDirectory(prefix="eveos-world-portal-") as temporary:
         fake = Path(temporary) / "portal.py"
         fake.write_text(textwrap.dedent("""
-            import argparse, json
+            import argparse, json, os
             from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
             parser = argparse.ArgumentParser()
             parser.add_argument('--host', default='127.0.0.1')
@@ -147,10 +151,14 @@ def assert_lifecycle_contract() -> None:
                     self.send_response(200); self.send_header('Content-Length', str(len(body)))
                     self.end_headers(); self.wfile.write(body)
                 def log_message(self, *_args): pass
-            ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
+            server = ThreadingHTTPServer((args.host, args.port), Handler)
+            if os.name == "nt" and os.environ.get("EVEOS_VISIBLE_TEST_CONSOLE") == "1":
+                with open("CONOUT$", "w") as terminal:
+                    print(f"World Portal fixture pid={os.getpid()} port={args.port}", file=terminal)
+            server.serve_forever()
         """).strip() + "\n", encoding="utf-8")
 
-        keys = ("WORLD_PORTAL_PORT", "WORLD_PORTAL_PROCESS", "CONFIG", "world_portal_entry",
+        keys = ("subprocess", "WORLD_PORTAL_PORT", "WORLD_PORTAL_PROCESS", "CONFIG", "world_portal_entry",
                 "save_config", "world_portal_listener_pids")
         original = {key: runtime[key] for key in keys}
         try:
@@ -158,10 +166,22 @@ def assert_lifecycle_contract() -> None:
             runtime["WORLD_PORTAL_PROCESS"] = None
             runtime["CONFIG"] = {"worldPortalDesired": False}
             runtime["world_portal_entry"] = lambda: fake
+            if os.name == "nt" and os.environ.get("EVEOS_VISIBLE_TEST_CONSOLE") == "1":
+                # Keep the real launcher and lifecycle. Only the disposable child inherits our console.
+                from types import SimpleNamespace
+
+                def launch(args, **options):
+                    assert args[1] == str(fake)
+                    options["creationflags"] &= ~subprocess.CREATE_NO_WINDOW
+                    return subprocess.Popen(args, **options)
+
+                runtime["subprocess"] = SimpleNamespace(**{**vars(subprocess), "Popen": launch})
             runtime["save_config"] = lambda: None
             runtime["world_portal_listener_pids"] = lambda: []
             started = runtime["start_world_portal"]()
             assert started["ok"] and wait_until(lambda: runtime["world_portal_status"]()["running"])
+            if os.name == "nt" and os.environ.get("EVEOS_VISIBLE_TEST_CONSOLE") == "1":
+                print(f"Portal fixture pid={runtime['WORLD_PORTAL_PROCESS'].pid} port={runtime['WORLD_PORTAL_PORT']}")
             assert runtime["CONFIG"]["worldPortalDesired"] is True
             stopped = runtime["stop_world_portal"]()
             assert stopped["ok"] and not stopped["running"]

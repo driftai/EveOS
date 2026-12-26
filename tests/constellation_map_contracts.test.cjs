@@ -182,3 +182,164 @@ test('constellation-map.core.rewire.sync preserves node positions, snaps moved t
     rw.showRewireToast('Moved!', 'info');
     assert.deepEqual(toasts, [{ m: 'Moved!', l: 'info' }]);
 });
+
+function mapRuntime(state, modules, overrides = {}) {
+    const ctx = makeContext(overrides);
+    const ns = ctx.window.EveConstellationMap;
+    ns._shared = {
+        state, text: (v, fallback = '') => String(v || fallback).trim(),
+        escapeHtml: v => String(v).replaceAll('<', '&lt;'), ...ns._shared
+    };
+    for (const name of modules) loadInto(ctx, CM_DIR + '/constellation-map.' + name + '.js');
+    return ns;
+}
+
+test('hover respects selection, find cycles through title, metadata and URL, and resets preview time', () => {
+    const nodes = [
+        { id: 'a', label: 'Sun' }, { id: 'b', label: 'B', meta: 'Sunny' },
+        { id: 'c', label: 'C', data: { url: 'https://sun.test' } }
+    ];
+    const state = {
+        nodes, infoEl: {}, searchState: { index: -1 }, findInput: { value: ' SUN ' },
+        transform: { scale: 0.5 }, coverPreviewSession: { startedAt: 50 }
+    };
+    const events = [], centers = [];
+    const { _eventState: control } = mapRuntime(state, ['events.state'], { window: { EveConstellationMap: {
+        _render: { requestDraw: () => events.push('draw'), renderInspector: () => events.push('info') },
+        _view: { centerOnNode: (n, zoom) => centers.push([n.id, zoom]) }
+    } } });
+    control.setHoveredNode(nodes[0]);
+    control.setHoveredNode({ ...nodes[0] });
+    assert.deepEqual(events, ['draw', 'info']);
+    control.runFind();
+    assert.deepEqual([...state.selectionIds], ['a']);
+    assert.equal(state.coverPreviewSession.startedAt, 0);
+    events.length = 0;
+    control.setHoveredNode(nodes[1]);
+    assert.deepEqual(events, ['draw']);
+    state.transform.scale = 2;
+    for (let i = 0; i < 3; i++) control.runFind();
+    assert.deepEqual(centers, [['a', 1.28], ['b', 2], ['c', 2], ['a', 2]]);
+    state.findInput.value = '<none>';
+    control.runFind();
+    assert.match(state.infoEl.innerHTML, /&lt;none>/);
+    control.setSelectedNode(null);
+    state.findInput.value = '';
+    control.runFind();
+    assert.equal(state.selectionIds.size, 0);
+    assert.equal(state.searchState.index, -1);
+    assert.equal(state.searchState.matches.length, 0);
+});
+
+test('rewire resolves live ownership, rejects no-ops and routes folder moves by category', () => {
+    const folder = { id: 'f', kind: 'folder', data: { workspaceId: 'w', categoryName: 'A', folderId: 'child' } };
+    const link = { id: 'l', kind: 'link', data: { linkId: 'x', folderId: 'child', categoryName: 'A' } };
+    const state = { nodes: [folder, link], rewire: { sourceNodeId: 'l', sourceNodeIds: ['l', 'missing', 'f'] } };
+    const calls = [];
+    const ns = mapRuntime(state, ['core.rewire.runtime', 'core.rewire.targets', 'core.rewire.moves',
+        'core.actions.helpers', 'core.actions', 'render.inspector.core'], { window: {
+        links: [{ id: 'x', folderId: 'child' }],
+        EveBookmarkFolders: {
+            getFolderById: () => ({ parentId: 'root' }),
+            moveFolder: (...args) => calls.push(['move', ...args]),
+            transferFolderToCategory: (...args) => calls.push(['transfer', ...args])
+        }
+    } });
+    const rw = ns._coreRewire;
+    assert.equal(rw.canDetachNodeToRoot(null), false);
+    assert.equal(rw.canDetachNodeToRoot(link), true);
+    assert.equal(rw.canDetachNodeToRoot(folder), true);
+    assert.equal(rw.getArmedSourceCount(), 2);
+    assert.match(rw.getDetachHint(link), /explicit detach/);
+    assert.match(rw.getDetachHint({ kind: 'link' }), /rewire this chain/);
+    assert.equal(ns._coreActions.getPrimaryAction(link).action, 'open-link');
+    assert.equal(ns._coreActions.getPrimaryAction({ ...link, data: { audioId: 'a' } }).action, 'play-audio');
+    ns._canConstellationRewireNode = rw.canRewireNode;
+    const actions = ns._renderInspectorCore.getSecondaryActions(link);
+    assert.deepEqual(Array.from(actions, a => a.action),
+        ['open-folder', 'open-category', 'cancel-rewire', 'detach-to-root', 'detach-to-parking']);
+    assert.equal(rw.moveFolderToTarget(folder, { targetParentId: 'root' }), null);
+    assert.match(rw.moveFolderToTarget(folder, { targetParentId: 'peer' }).message, /parent folder/);
+    assert.match(rw.moveFolderToTarget(folder, { categoryName: 'B', targetParentId: '' }).message, /card root/);
+    assert.deepEqual(calls.map(row => row.slice(0, -1)), [
+        ['move', 'w', 'A', 'child', 'peer'], ['transfer', 'child', 'w', 'A', 'w', 'B', '']
+    ]);
+});
+
+test('blob controls clamp numeric input, reject invalid values and restore the configured defaults', () => {
+    const ctx = makeContext();
+    loadInto(ctx, CM_DIR + '/constellation-map.shared.state.config.js');
+    const ns = ctx.window.EveConstellationMap;
+    ns._sharedState = { ...ns._sharedStateConfig, state: { blobControls: { mode: 'invalid' } } };
+    ns._sharedHelpers = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
+    loadInto(ctx, CM_DIR + '/constellation-map.shared.blobs.js');
+    const b = ns._sharedBlobs;
+    assert.equal(b.getBlobMode(), 'edge');
+    assert.equal(b.cycleBlobMode(), 'onion');
+    assert.equal(b.toggleBlobLayers(), true);
+    assert.equal(b.toggleBlobRootShells(), false);
+    assert.equal(b.toggleBlobVisuals(), true);
+    assert.equal(b.setBlobTuningValue('padding', -8), 4);
+    assert.equal(b.setBlobTuningValue('padding', '60'), 48);
+    assert.equal(b.setBlobTuningValue('padding', 'invalid'), 18);
+    b.setBlobTuningValue('bridgeWidth', 1.5);
+    assert.equal(b.getBlobTuningText('bridgeWidth'), '1.50');
+    b.resetBlobControls();
+    assert.equal(b.getBlobTuningValue('bridgeWidth'), 1);
+    assert.equal(b.isBlobVisualsEnabled(), false);
+    assert.match(b.getBlobSummaryText(), /Root shells on.*Layer bands off/);
+});
+
+test('hierarchy pushes deeper nodes away without displacing a locked or dragged endpoint', () => {
+    const source = { id: 'a', kind: 'link', x: 0, y: 0, vx: 0, vy: 0, data: { depth: 2 } };
+    const target = { id: 'b', kind: 'category', x: 300, y: 0, vx: 0, vy: 0 };
+    const state = { pointer: {}, chainHierarchyEnabled: true, edges: [{ source, target, type: 'hierarchy' }] };
+    const { _physicsTickPasses: pass } = mapRuntime(state, ['physics.pass.edges'], { window: {
+        EveConstellationMap: {
+            _shared: { isNodeStatic: n => n.locked },
+            _physicsHelpers: { getHierarchyTargetReactionFactor: () => 0.5 }
+        }
+    } });
+    const tick = () => pass.runEdgePass({ springStrength: 1 });
+    tick();
+    assert.deepEqual([source.vx, source.vy, target.vx], [-0.03, 0, 0]);
+    state.pointer = { mode: 'node', node: source };
+    tick();
+    assert.equal(source.vx, -0.03);
+    source.locked = true;
+    state.pointer = {};
+    tick();
+    assert.equal(source.vx, -0.03);
+    state.edges[0].type = 'tag';
+    tick();
+    assert.equal(source.vx, -0.03);
+    assert.equal(target.vx, -90);
+});
+
+test('inspector switches from overview to selected actions and refreshes the toolbar', () => {
+    const cold = vm.createContext({ window: {} });
+    loadInto(cold, CM_DIR + '/constellation-map.render.inspector.runtime.markup.js');
+    assert.equal(typeof cold.window.EveConstellationMap._renderInspectorRuntimeMarkup.getCompactInspectorMarkup, 'function');
+    const state = { infoEl: { style: {}, querySelector: () => null }, pointer: {}, canvas: { style: {} } };
+    let updates = 0;
+    const ns = mapRuntime(state, ['render.inspector.core', 'render.inspector.runtime.markup',
+        'render.inspector.runtime.view'], { window: { EveConstellationMap: {
+        _shared: {
+            getKindDisplayName: String, getScopeText: () => 'All',
+            getStaticStateForNode: () => ({}), getNodePolarityState: () => ({}),
+            getNodeCoverUrl: () => '', scheduleInspectorCoverRotation() {}
+        },
+        _renderToolbarHelpers: { renderToolbarState: () => ++updates }
+    } } });
+    const view = ns._renderInspectorRuntimeView;
+    view.renderInspector();
+    assert.match(state.infoEl.innerHTML, /Select a node/);
+    state.selected = { id: 'b', kind: 'link', label: '<Sky>', data: { folderId: 'f' } };
+    view.renderInspector();
+    assert.match(state.infoEl.innerHTML, /&lt;Sky>/);
+    assert.match(state.infoEl.innerHTML, /data-map-action="open-folder"/);
+    assert.equal(updates, 2);
+    state.pointer.mode = 'rewire';
+    view.updateCursor();
+    assert.equal(state.canvas.style.cursor, 'grabbing');
+});

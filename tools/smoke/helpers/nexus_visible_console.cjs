@@ -5,7 +5,11 @@ const { tracingChannel } = require('node:diagnostics_channel');
 const visible = process.platform === 'win32' && process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1';
 const preload = visible ? ['--require', __filename] : [];
 const path = require('node:path');
-const record = path.resolve(__dirname, '../../../data/runtime/smoke-results/nexus-browser-listeners.jsonl');
+const entry = path.basename(process.argv[1] || '');
+const owner = ['recurring-http.test.cjs', 'settings.test.cjs'].includes(entry) ? 'NovaWatch'
+  : entry.startsWith('world_book_') ? 'World Book' : 'Nexus';
+const logName = owner === 'Nexus' ? 'nexus-browser-listeners.jsonl' : 'fixture-listeners.jsonl';
+const record = path.resolve(__dirname, '../../../data/runtime/smoke-results', logName);
 const fd = visible ? fs.openSync('\\\\.\\CONOUT$', 'w') : null;
 
 function write(message) {
@@ -19,8 +23,8 @@ if (visible) {
     const address = server.address();
     if (!address || typeof address === 'string') return;
     const log = (state) => {
-      write('[Nexus test] pid=' + process.pid + ' port=' + address.port + ' ' + state + '\n');
-      const row = { pid: process.pid, port: address.port, state, time: new Date().toISOString() };
+      write('[' + owner + ' test] pid=' + process.pid + ' port=' + address.port + ' ' + state + '\n');
+      const row = { owner, pid: process.pid, port: address.port, state, time: new Date().toISOString() };
       fs.appendFileSync(record, JSON.stringify(row) + '\n');
     };
     log('listening');

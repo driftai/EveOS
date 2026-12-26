@@ -14,6 +14,7 @@ from threading import Event, Thread
 
 KIND = "eveos-notes-native-smoke"
 NONCE_ENV = "EVEOS_NOTES_FIXTURE_NONCE"
+VISIBLE = os.name == "nt" and os.environ.get("EVEOS_VISIBLE_TEST_CONSOLE") == "1"
 
 
 def wait_for(predicate, label, timeout=10):
@@ -87,6 +88,9 @@ def worker_owner(root, project, nonce):
 def serving(server, root, owner, handler_source):
     ready = {**owner, "pid": os.getpid(), "parentPid": os.getppid(), "port": server.server_port,
              "root": str(root), "handlerSource": str(handler_source), "python": sys.executable}
+    if VISIBLE:
+        with open("CONOUT$", "w") as terminal:
+            print(f"Notes native fixture pid={os.getpid()} port={server.server_port}", file=terminal)
     done = Event()
 
     def observe_stop():
@@ -152,7 +156,7 @@ def start(root, log, project, script, evidence):
     process = subprocess.Popen([sys.executable, str(script), "--native-worker", str(root), owner["nonce"]],
         cwd=project, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
         env={**os.environ, "PYTHONUNBUFFERED": "1", NONCE_ENV: owner["nonce"]},
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE" if VISIBLE else "CREATE_NO_WINDOW", 0))
     owner["launcherPid"] = process.pid
     write_json(root, "owner.json", owner)
     fixture = NativeFixture(root, owner, process, evidence)

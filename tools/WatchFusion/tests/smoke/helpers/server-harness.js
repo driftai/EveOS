@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +22,12 @@ export async function startServer({ port = 19085, host = '127.0.0.1', lan = fals
     stdio: ['ignore', 'pipe', 'pipe']
   });
 
+  if (process.platform === 'win32' && process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1') {
+    const terminal = fs.openSync('\\\\.\\CONOUT$', 'w');
+    const log = state => fs.writeSync(terminal, '[WatchFusion test] pid=' + child.pid + ' port=' + port + ' ' + state + '\n');
+    log('starting');
+    child.once('close', () => { log('closed'); fs.closeSync(terminal); });
+  }
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', d => { stdout += d.toString(); });
