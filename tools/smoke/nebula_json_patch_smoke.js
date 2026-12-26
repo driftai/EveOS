@@ -119,6 +119,11 @@ function main() {
     const mismatchedBookmarkPatch = patchApi.buildPatch('rename-bookmark', mismatchedBookmarkLink, { title: 'Should Not Apply' }, { source: 'smoke' });
     assert(!patchApi.validatePatch(mismatchedBookmarkPatch).valid, 'Bookmark patch should reject path mismatches');
 
+    const malformed = (patch) => Array.from(patchApi.validatePatch(patch).errors || []);
+    assert(malformed({ op: 'rename-card', target: renameCard.target }).includes('missing_patch_changes'), 'Patch without changes should be rejected');
+    assert(malformed({ op: 'drop-everything', target: renameCard.target, changes: {} }).includes('unsupported_patch_op'), 'Unknown patch op should be rejected');
+    assert(malformed({ op: 'rename-card', changes: { name: 'X' } }).includes('missing_patch_target'), 'Patch without target should be rejected');
+
     const descriptionPatch = patchApi.buildPatch('set-card-description', duplicateLink, { description: 'New description' }, { source: 'smoke' });
     assert(patchApi.applyPatch(descriptionPatch, { persist: false, skipRender: true }).ok, 'Description patch should apply');
     assert(context.window.config.cardDescriptions['main::Currently Reading'] === 'New description', 'Description should update');

@@ -78,3 +78,11 @@ test('authored manifest reducer and actual boot bucket functions put owner befor
         assert.equal(critical.filter(x=>x===owner).length,1);const i=critical.indexOf(owner);for(const c of consumers)assert.ok(critical.indexOf(c)>i,`${href}: ${c} must follow ${owner}`);
     }
 });
+test('derived ratings render only real scores, trimmed, and nothing without one',()=>{
+    const {render}=fixture();
+    assert.equal(render.renderDerivedRatings({apiAverage10:7.5,apiWeighted10:8,hybrid10:'7.25',confidence:0.8}),'<p><strong>Derived:</strong> API Avg: 7.5 | API Weighted: 8 | Unified: 7.25 | Confidence: 0.8</p>');
+    assert.equal(render.renderDerivedRatings({hybrid10:6.333}),'<p><strong>Derived:</strong> Unified: 6.33</p>');
+    assert.equal(render.renderDerivedRatings({confidence:0.9}),'','confidence alone is not a rating');
+    assert.equal(render.renderDerivedRatings({apiAverage10:'n/a'}),'');
+    assert.equal(render.renderDerivedRatings(null),'');
+});
