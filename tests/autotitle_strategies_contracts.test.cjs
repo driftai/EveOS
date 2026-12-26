@@ -180,6 +180,34 @@ test('Autotitle MangaFireHtml and GalleryPageHtml reject placeholder covers and 
     assert.equal(gal.coverUrl, 'https://cdn.examplegallery.org/w/12/34/cover.webp');
 });
 
+test('Autotitle cover scoring never prefers a site logo or icon over a real image', async () => {
+    const mfDoc = makeHtmlDoc({
+        selectors: {
+            'meta[property="og:title"]': [el({ content: 'Logo Trap' })],
+            img: [el({ src: 'https://static.mfcdn.cc/images/site-logo.webp' }), el({ src: 'https://example.org/a.jpg' })]
+        }
+    });
+    const galDoc = makeHtmlDoc({
+        selectors: {
+            '#gn': [el({}, 'Logo Trap - ExampleGallery')],
+            '#gd1 div': [el({ style: 'background: url("https://cdn.examplegallery.org/img/site-logo.webp")' })],
+            'meta[property="og:image"]': [el({ content: 'https://cdn.examplegallery.org/galleries/12345/1t.jpg' })]
+        }
+    });
+    const sb = makeSandbox({
+        DOMParser: class { parseFromString(html) { return html.includes('MF_DOC') ? mfDoc : galDoc; } }
+    });
+    sb.EveOS = { Autotitle: { HtmlParse: {
+        fetchJsonViaXhr: async (proxyUrl) => ({ contents: proxyUrl.includes('mangafire') ? '<!-- MF_DOC -->' : '<!-- GAL_DOC -->' })
+    } } };
+    loadAt(sb, 'strategies/mangafire-html.js');
+    loadAt(sb, 'strategies/gallery-page-html.js');
+    const mf = await sb.EveOS.Autotitle.Strategies.MangaFireHtml('https://mangafire.to/manga/logo-trap.1');
+    assert.equal(mf.coverUrl, 'https://example.org/a.jpg');
+    const gal = await sb.EveOS.Autotitle.Strategies.GalleryPageHtml('https://examplegallery.org/g/12345/abcdef1234/');
+    assert.equal(gal.coverUrl, 'https://cdn.examplegallery.org/galleries/12345/1t.jpg');
+});
+
 test('Autotitle RuntimeCore helpers and shared fallbacks handle fastTitleOnly, upgrades, and Cloudflare blocks', async () => {
     const sb = makeSandbox();
     sb.EveOS = {

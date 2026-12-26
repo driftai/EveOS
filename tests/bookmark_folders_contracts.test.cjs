@@ -177,3 +177,46 @@ test('smart-view-registry.records resolves link IDs, reveals matches, and saves 
     assert.equal(savedViews[0].payload.label, 'Reading');
     assert.equal(dashboardRenders, 1);
 });
+
+test('bookmark-folders.shared.derived.buckets puts every boundary in the right bucket', () => {
+    const ctx = makeBaseContext();
+    loadInto(ctx, `${BF_DIR}/bookmark-folders.shared.derived.buckets.js`);
+    const s = ctx.window.EveBookmarkFolders._shared;
+    const coarse = Object.fromEntries('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((c) => [c, s.getCoarseTitleBucket(c)]));
+    assert.deepEqual(coarse, {
+        A: 'A-C', B: 'A-C', C: 'A-C', D: 'D-F', E: 'D-F', F: 'D-F', G: 'G-I', H: 'G-I', I: 'G-I',
+        J: 'J-L', K: 'J-L', L: 'J-L', M: 'M-O', N: 'M-O', O: 'M-O', P: 'P-R', Q: 'P-R', R: 'P-R',
+        S: 'S-U', T: 'S-U', U: 'S-U', V: 'V-Z', W: 'V-Z', X: 'V-Z', Y: 'V-Z', Z: 'V-Z'
+    });
+    assert.equal(s.getCoarseTitleBucket('0-9'), '0-9');
+    assert.equal(s.getCoarseTitleBucket('#'), '#');
+    assert.deepEqual(['dune', '  ', '9 lives', '¿Qué?'].map(s.getTitleInitial), ['D', '#', '0-9', '#']);
+    assert.deepEqual([9, 8.99, 8, 7, 6.9, 5, 4.9, NaN].map(s.getRatingBucketLabel),
+        ['9+', '8-8.9', '8-8.9', '7-7.9', '5-6.9', '5-6.9', 'Under 5', '']);
+    assert.deepEqual([0.9, 0.75, 0.74, 0.5, 0.01, 0].map(s.getConfidenceBucketLabel),
+        ['0.90+', '0.75-0.89', '0.50-0.74', '0.50-0.74', 'Below 0.50', '']);
+    assert.deepEqual([500, 499, 200, 100, 50, 10, 9].map(s.getProgressBucketLabel),
+        ['500+ Units', '200-499 Units', '200-499 Units', '100-199 Units', '50-99 Units', '10-49 Units', 'Under 10 Units']);
+    assert.equal(s.getPublicationBucketLabel(1999), '1990s');
+    const day = 24 * 60 * 60 * 1000;
+    const ago = (ms) => ({ lastVisited: Date.now() - ms });
+    assert.deepEqual([ago(1000), ago(2 * day), ago(10 * day), ago(100 * day), ago(400 * day)].map(s.getDerivedTimelineBucket),
+        ['Today', 'This Week', 'This Month', 'This Year', 'Older']);
+    assert.equal(s.getDerivedTimelineBucket({}), null);
+});
+
+test('smart-view-registry.shared flags duplicate URLs and merge modes', () => {
+    const ctx = makeBaseContext({ window: { location: { origin: 'https://eve.local' } } });
+    ctx.URL = URL;
+    loadInto(ctx, `${BF_DIR}/smart-view-registry.shared.js`);
+    const s = ctx.window.EveSmartViewRegistry._shared;
+    const counts = s.buildDuplicateUrlCounts([
+        { url: 'https://www.Example.com/a#top' }, { url: 'https://example.com/a/' }, { url: 'https://example.com/b' }, { url: '' }
+    ]);
+    assert.equal(counts.get('https://example.com/a'), 2);
+    assert.equal(counts.get('https://example.com/b'), 1);
+    assert.deepEqual([...s.getMergeStateValues({ url: 'https://example.com/a' }, null, counts)], ['Duplicate Suspect']);
+    assert.deepEqual([...s.getMergeStateValues({ url: 'https://example.com/b' }, null, counts)], ['No Merge History']);
+    const merged = { url: 'https://example.com/b', notes: '=== Bookmark Merge ===\nMode: injected, notes-only' };
+    assert.deepEqual([...s.getMergeStateValues(merged, null, counts)], ['Merge History', 'Injected Library Merge', 'Notes-Only Merge']);
+});
