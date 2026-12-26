@@ -292,6 +292,9 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
     from usefulness_fast import run_probe_groups, spread_sample, stage_validated_probes
     sample = spread_sample(pool, args.per_area, args.seed, CRITICALITY_ORDER)
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
+    if configured and not env.get('DEX_TEST_PARSER'):
+        p = Path(parser)
+        env['DEX_TEST_PARSER'] = str((Path(root) / p).resolve() if not p.is_absolute() else p.resolve())
     out.parent.mkdir(parents=True, exist_ok=True)
     started, ready, staged = time.time(), {}, []
     for row in sample:

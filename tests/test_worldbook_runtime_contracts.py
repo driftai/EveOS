@@ -155,6 +155,38 @@ class WorldBookRuntimeContractTests(unittest.TestCase):
         self.assertIsNotNone(split)
         self.assertTrue(140 < split < 260)
 
+    def test_taxonomy_and_integrity_state_normalization(self):
+        rt = self.rt
+        self.assertEqual(rt["title_from_identifier"]("uncertain_canon-v2"), "Uncertain canon v2")
+        self.assertEqual(rt["title_from_identifier"](""), "Draft")
+
+        state = {
+            "tagDefinitions": ["Magic", {"id": "t1", "name": "magic"}, {"name": "  "}, "Lore"],
+            "statusDefinitions": [{"id": "canon", "name": "Canon"}, {"id": "canon", "name": "Dup"}],
+            "fileMeta": {"a.md": {"tags": ["City"], "status": "custom_arc"}},
+            "virtualRoot": {"id": "root", "type": "folder", "name": "W", "tags": ["Realm"], "status": "draft", "children": []},
+        }
+        changed = rt["ensure_taxonomy_state"](state)
+        self.assertTrue(changed)
+        tag_names = [t["name"] for t in state["tagDefinitions"]]
+        self.assertEqual(tag_names, ["Magic", "Lore", "City", "Realm"])
+        status_ids = {s["id"] for s in state["statusDefinitions"]}
+        self.assertIn("custom_arc", status_ids)
+        self.assertIn("draft", status_ids)
+        self.assertIsNone(rt["ensure_tag_definition"](state, "   "))
+        existing = rt["ensure_tag_definition"](state, "lore")
+        self.assertEqual(existing["name"], "Lore")
+        created = rt["ensure_tag_definition"](state, "Faction")
+        self.assertEqual(created["name"], "Faction")
+
+        int_state = {"integrity": {"ignored": "bad", "intentionalScaffoldingIds": ["a", "", "a", " b "], "preferences": "bad"}}
+        self.assertTrue(rt["ensure_integrity_state"](int_state))
+        self.assertEqual(int_state["integrity"]["schemaVersion"], 1)
+        self.assertEqual(int_state["integrity"]["ignored"], {})
+        self.assertEqual(int_state["integrity"]["intentionalScaffoldingIds"], ["a", "b"])
+        self.assertEqual(int_state["integrity"]["preferences"], {})
+        self.assertFalse(rt["ensure_integrity_state"](int_state))
+
 
 if __name__ == "__main__":
     unittest.main()

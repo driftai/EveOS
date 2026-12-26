@@ -219,6 +219,36 @@ class DexSpeedupsTests(unittest.TestCase):
             'python -B -m unittest discover -s tools/dex -p test_dex.py',
         ])
 
+    def test_observe_batch_propagates_configured_dex_test_parser_env(self):
+        import io
+        import os
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'fake_parser.js').write_text('module.exports = {};\n', encoding='utf-8')
+            (root / 'check_env.py').write_text(
+                "import os, pathlib, sys\n"
+                "p = os.environ.get('DEX_TEST_PARSER', '')\n"
+                "sys.exit(0 if p and pathlib.Path(p).is_absolute() and p.endswith('fake_parser.js') else 3)\n",
+                encoding='utf-8',
+            )
+            def git(*a):
+                return subprocess.check_output(['git', '-C', str(root), *a], stderr=subprocess.PIPE).decode().strip()
+            git('init', '-q')
+            git('config', '--local', 'eveos.dexFlowParser', 'fake_parser.js')
+            git('add', 'fake_parser.js', 'check_env.py')
+            git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-qm', 'base')
+            args = argparse.Namespace(
+                repo=str(root), flow_parser='', jobs=1, batch_file='', verbose=False,
+                cmd=[f'{sys.executable} -B check_env.py'],
+            )
+            env_clean = {k: v for k, v in os.environ.items() if k != 'DEX_TEST_PARSER'}
+            with patch.dict(os.environ, env_clean, clear=True), \
+                    patch('js_measurement.verified_flow_parser', return_value=None), \
+                    redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                observe_batch.cli_batch(args)
+            self.assertEqual(ctx.exception.code, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

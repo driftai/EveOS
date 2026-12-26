@@ -300,8 +300,14 @@ def cli_batch(args):
     witness = check_reuse.source_witness(root)
     req_jobs = getattr(args, 'jobs', 0)
     jobs = min(8, len(commands)) if req_jobs <= 0 else min(req_jobs, len(commands))
+    flow = getattr(args, 'flow_parser', '') or os.environ.get('DEX_TEST_PARSER') or subprocess.run(
+        ['git', 'config', '--local', '--default', '', '--get', 'eveos.dexFlowParser'],
+        cwd=root, capture_output=True, text=True).stdout.strip()
+    if flow and not Path(flow).is_absolute():
+        flow = str((Path(root) / flow).resolve())
+    env_extra = {'DEX_TEST_PARSER': flow} if flow and not os.environ.get('DEX_TEST_PARSER') else None
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        runs = list(pool.map(lambda argv: run_isolated(root, argv), commands))
+        runs = list(pool.map(lambda argv: run_isolated(root, argv, env_extra=env_extra), commands))
     source_ok = witness is not None and check_reuse.source_witness(root) == witness
     result = persist_batch(root, runs, source_ok=source_ok, flow_parser=getattr(args, 'flow_parser', '') or '')
 
