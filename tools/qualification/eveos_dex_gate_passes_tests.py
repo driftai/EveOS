@@ -12,7 +12,9 @@ def _git(root, *args):
 
 class DexGatePassesTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ))
+        # On Windows, clearing and repopulating the process environment drops empty Git config values.
+        # Keep nested patch.dict scopes on a private mapping so later Git fixtures inherit the original.
+        self.enterContext(patch.object(os, 'environ', os.environ.copy()))
         os.environ.pop('DEX_FULL', None)  # Explicit full-mode checks set it below.
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         _git(self.root, 'init', '-q')
