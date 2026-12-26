@@ -60,7 +60,7 @@ async function qualifyHubRouting() {
     chrome:{ runtime:{ id:'hub', onMessage:{ addListener:fn => { listener = fn; } } },
       storage:{ local:{ get:async () => ({ saved:[] }) } } }
   });
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../extension/service-worker.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../extension/service-worker.js'), 'utf8'), context, { filename: path.resolve(__dirname, '../../extension/service-worker.js') });
   const send = details => new Promise(resolve => listener({ channel:protocol.UI_CHANNEL, ...details }, { id:'hub' }, resolve));
   for (const id of ['nexus-browser', 'watchfusion']) {
     const result = await send({ type:'open-connector', id, extensionId:'hub' });

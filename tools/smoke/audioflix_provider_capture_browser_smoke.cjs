@@ -46,7 +46,7 @@ const window = {
 };
 const context = { window, navigator: { mediaDevices: {} }, MediaStream: Stream, AudioWorkletNode: Node, CustomEvent: class {}, console, setTimeout, clearTimeout, queueMicrotask };
 vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.provider.capture.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.provider.capture.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.provider.capture.js') });
 
 (async () => {
   const track = new Track({ suppressLocalAudioPlayback: true });

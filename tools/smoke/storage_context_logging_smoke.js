@@ -99,7 +99,7 @@ async function verifyKnowledgeOwnership() {
 async function verifyLegacyWikiCallers() {
     const {sandbox}=loadManager(), notices=[];
     const root='js/modules/features/scraper/';
-    const load=source=>vm.runInContext(fs.readFileSync(path.join(ROOT,root,source),'utf8'),sandbox);
+    const load=source=>vm.runInContext(fs.readFileSync(path.join(ROOT,root,source), 'utf8'), sandbox, { filename: path.join(ROOT,root,source) });
     const save=(key,update)=>{
         const prior=sandbox.localStorage.getItem(key);
         const next=update(JSON.parse(prior));
@@ -154,7 +154,7 @@ async function verifyImportAcknowledgement() {
         pending.push(resolve);
     })};
     const source='js/modules/features/scraper/data/data-manager-components/dm-import.js';
-    vm.runInContext(fs.readFileSync(path.join(ROOT,source),'utf8'),sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT,source), 'utf8'), sandbox, { filename: path.join(ROOT,source) });
     const wire=JSON.stringify({wikiEntries:[],wikiCategories:['fixture']});
     for (const expected of ['error','success']) {
         sandbox.DMImport.importData({name:'fixture.json'});
@@ -180,7 +180,7 @@ async function verifyCategoryResetScope() {
     let reloads = 0, confirm;
     sandbox.location = { reload: () => { reloads++; } };
     const src = 'js/modules/features/scraper/data/data-manager-components/dm-reset.js';
-    vm.runInContext(fs.readFileSync(path.join(ROOT,src),'utf8'),sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT,src), 'utf8'), sandbox, { filename: path.join(ROOT,src) });
     sandbox.DMReset._showConfirmDialog = (_title,_question,fn) => { confirm = fn; };
     manager.setCategoryContext('foo');
     sandbox.DMReset.clearData();

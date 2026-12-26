@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix', name), 'utf8');
+const readPath = (name) => path.join(ROOT, 'js/modules/features/audioflix', name);
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
 const id = '4cOdK2wGLETKBW3PvgPWqT';
 const packet = (cursor, extra = {}) => ({ ok: true, isOwner: true, ownerEpoch: 1, engineEpoch: 1,
@@ -26,8 +27,8 @@ async function relayOrdering(protocol) {
         setInterval: () => 1, clearInterval() {}, MessageChannel: class {
             constructor() { channel = this; this.port1 = { start() {}, close() {}, postMessage: value => commands.push(value) }; this.port2 = {}; }
         } });
-    vm.runInContext(read('audioflix.spotify.status-watch.js'), context);
-    vm.runInContext(read('audioflix.spotify.remote.js'), context);
+    vm.runInContext(read('audioflix.spotify.status-watch.js'), context, { filename: readPath('audioflix.spotify.status-watch.js') });
+    vm.runInContext(read('audioflix.spotify.remote.js'), context, { filename: readPath('audioflix.spotify.remote.js') });
     const remote = window.EveAudioflixSpotifyRemote;
     const ready = remote.connect();
     listeners.get('message')({ source: iframe.contentWindow, origin: 'http://127.0.0.1:8765',
@@ -98,14 +99,14 @@ async function playbackOrdering() {
     const context = vm.createContext({ window, console, document: { visibilityState: 'hidden', addEventListener() {},
         removeEventListener() {} }, setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
         CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } } });
-    vm.runInContext(read('audioflix.spotify.media.js'), context);
-    vm.runInContext(read('audioflix.spotify.volume.js'), context);
-    vm.runInContext(read('audioflix.spotify.status-watch.js'), context);
+    vm.runInContext(read('audioflix.spotify.media.js'), context, { filename: readPath('audioflix.spotify.media.js') });
+    vm.runInContext(read('audioflix.spotify.volume.js'), context, { filename: readPath('audioflix.spotify.volume.js') });
+    vm.runInContext(read('audioflix.spotify.status-watch.js'), context, { filename: readPath('audioflix.spotify.status-watch.js') });
     const create = window.EveAudioflixSpotifyStatusWatch.create;
     window.EveAudioflixSpotifyStatusWatch.create = options => { observer = create(options); return observer; };
-    vm.runInContext(read('audioflix.spotify.playback-lifecycle.js'), context);
-    vm.runInContext(read('audioflix.spotify.native-capture.js'), context);
-    vm.runInContext(read('audioflix.spotify.any-browser.js'), context);
+    vm.runInContext(read('audioflix.spotify.playback-lifecycle.js'), context, { filename: readPath('audioflix.spotify.playback-lifecycle.js') });
+    vm.runInContext(read('audioflix.spotify.native-capture.js'), context, { filename: readPath('audioflix.spotify.native-capture.js') });
+    vm.runInContext(read('audioflix.spotify.any-browser.js'), context, { filename: readPath('audioflix.spotify.any-browser.js') });
     try {
         await audio.playItem({ id: 'fixture-song', url: `https://open.spotify.com/track/${id}`, title: 'Fixture', volume: 1 });
         await flush();

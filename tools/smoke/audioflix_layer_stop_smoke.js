@@ -61,7 +61,7 @@ async function main() {
     };
     const sandbox = { window, Audio: FakeAudio, Map, Promise, console };
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js'), 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js'), 'utf8'), sandbox, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js') });
     vm.runInContext(fs.readFileSync(LAYERS, 'utf8'), sandbox, { filename: LAYERS });
 
     const decoded = deferred();

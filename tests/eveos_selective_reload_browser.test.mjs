@@ -13,8 +13,9 @@ const updateUi = fs.readFileSync(path.join(ROOT, 'js/modules/gemini/search_monit
 const spotifySurface = fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.engine-surface.js'), 'utf8');
 const watchFusionReload = fs.readFileSync(path.join(ROOT, 'js/modules/features/watchfusion/watchfusion.reload.js'), 'utf8');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const readPath = (file) => path.join(ROOT, file);
 const manifest = { window: {} };
-vm.runInNewContext(read('js/config/manifest/styles.js'), manifest);
+vm.runInNewContext(read('js/config/manifest/styles.js'), manifest, { filename: readPath('js/config/manifest/styles.js') });
 const entry = read('EveOS.html');
 const monitor = entry.slice(entry.indexOf('    <div id="loadingIndicator"'), entry.indexOf('    <!-- SCRIPTS -->'));
 const styles = ['css/main.css', 'css/modules/gemini/gemini_link_surfaces.eveos-fixes.css', ...manifest.window.EveModuleManifestParts.styles];

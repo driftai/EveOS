@@ -51,7 +51,7 @@ async function qualifyMediaWorker() {
       return [{ frameId: 0 }, { frameId: 1 }];
     } }
   };
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../tools/WatchFusion/browser-extension/worker.js'), 'utf8'), context);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../tools/WatchFusion/browser-extension/worker.js'), 'utf8'), context, { filename: path.resolve(__dirname, '../../tools/WatchFusion/browser-extension/worker.js') });
   const link = 'http://localhost:19193/#live=12345678-1234-1234-1234-123456789abc.' + 'a'.repeat(48);
   await context.WatchFusionMediaLink.startCurrentTab(link);
   assert.equal((await context.WatchFusionMediaLink.status()).linked, true);
@@ -137,7 +137,7 @@ async function qualifyMediaPopup() {
           } }
       }
     });
-    vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../WatchFusion/browser-extension/popup.js'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../WatchFusion/browser-extension/popup.js'), 'utf8'), context, { filename: path.resolve(__dirname, '../WatchFusion/browser-extension/popup.js') });
     await context.refreshSharing(); assert.equal(element('stop').hidden, true);
     await context.previewPairing('fixture'); assert.equal(element('stop').hidden, true, 'preview is not sharing');
     denied = true; await element('connect').onclick(); assert.equal(element('stop').hidden, true);
@@ -176,7 +176,7 @@ async function qualifyLiveActions() {
   sandbox.applySoloSource = source => { sandbox.state = { source }; window.watchFusionLive.load(source); };
   let unloaded = 0;
   window.unloadWatchFusionMedia = async () => { unloaded++; await window.watchFusionLive.unload(); sandbox.state = { source: null }; };
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../WatchFusion/public/client/live-source.js'), 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../WatchFusion/public/client/live-source.js'), 'utf8'), sandbox, { filename: path.resolve(__dirname, '../WatchFusion/public/client/live-source.js') });
   sandbox.state = { source: { kind: 'live', mode: 'audioflix', streamId: 'audio' } };
   window.watchFusionLive.load(sandbox.state.source);
   assert.equal(element('linkAudioflixBtn').textContent, 'Disconnect Audioflix');
@@ -205,7 +205,7 @@ async function qualifyAudioflixFailure() {
   };
   const sandbox = vm.createContext({ window, document: { querySelector: () => ({ contentWindow: source }) },
     Map, URL, Date, setTimeout() {}, clearInterval() {}, setInterval() {} });
-  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../js/modules/features/watchfusion/watchfusion.audioflix-link.js'), 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../js/modules/features/watchfusion/watchfusion.audioflix-link.js'), 'utf8'), sandbox, { filename: path.resolve(__dirname, '../../js/modules/features/watchfusion/watchfusion.audioflix-link.js') });
   const event = { source, origin: 'http://localhost:19193' };
   await listeners.message({ ...event, data: { type: 'watchfusion:audioflix-probe', requestId: 'fixture' } });
   await listeners.message({ ...event, data: { type: 'watchfusion:audioflix-start', requestId: 'fixture',

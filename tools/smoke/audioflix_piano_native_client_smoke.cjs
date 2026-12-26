@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const readPath = (name) => path.join(root, name);
 const html = read('EveOS.html');
 assert(html.includes('audioflix.piano.native.js?v='));
 assert(html.indexOf('audioflix.piano.native.js?v=') < html.indexOf('audioflix.piano.ui.js?v='));
@@ -19,7 +20,7 @@ const context = { console, Map, Promise, Uint8Array, crypto: require('node:crypt
     return {ok:true,state:'playing'};
   } }, EveAudioflixPianoPcm: { revoke:async()=>true } }
 };
-vm.runInNewContext(read('js/modules/features/audioflix/audioflix.piano.native.js'),context);
+vm.runInNewContext(read('js/modules/features/audioflix/audioflix.piano.native.js'), context, { filename: readPath('js/modules/features/audioflix/audioflix.piano.native.js') });
 (async()=>{
   const c=context.window.EveAudioflixPianoNative;
   await c.start({timeline:{events:[{at_ms:0,midi_notes:[60]}]},soundId:'acoustic_grand',volumePercent:0});

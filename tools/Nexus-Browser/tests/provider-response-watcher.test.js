@@ -34,8 +34,8 @@ function fixture(name) {
     require: createRequire(adapterPath)
   };
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(watcherPath, 'utf8'), sandbox);
-  vm.runInContext(fs.readFileSync(adapterPath, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(watcherPath, 'utf8'), sandbox, { filename: watcherPath });
+  vm.runInContext(fs.readFileSync(adapterPath, 'utf8'), sandbox, { filename: adapterPath });
   return {
     adapter: sandbox.module.exports, sent, observers, timers,
     sample(clock, active, answerText) {

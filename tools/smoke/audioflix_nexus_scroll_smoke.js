@@ -36,7 +36,7 @@ function loadNexusUi() {
     const sandbox = { console: { log() {}, warn() {}, error() {} }, document: { createElement: () => ({}) } };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(A, 'audioflix.nexus.ui.js'), 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(A, 'audioflix.nexus.ui.js'), 'utf8'), sandbox, { filename: path.join(A, 'audioflix.nexus.ui.js') });
     return sandbox.window.EveAudioflixNexusUi;
 }
 

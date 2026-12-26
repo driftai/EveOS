@@ -144,8 +144,8 @@ const context = {
         createElement() { return { style: {}, dataset: {}, append() {}, addEventListener() {}, remove() {} }; }
     }
 };
-vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js'), 'utf8'), context);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js'), 'utf8'), context);
+vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js') });
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js') });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.volume.js'), 'utf8'),
     context, { filename: 'audioflix.spotify.volume.js' });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.status-watch.js'), 'utf8'),
@@ -155,7 +155,7 @@ const createObserver = window.EveAudioflixSpotifyStatusWatch.create;
 window.EveAudioflixSpotifyStatusWatch.create = options => { observerOptions = options; return createObserver(options); };
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.playback-lifecycle.js'), 'utf8'),
     context, { filename: 'audioflix.spotify.playback-lifecycle.js' });
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.native-capture.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.native-capture.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.native-capture.js') });
 vm.runInContext(source, context, { filename: 'audioflix.spotify.any-browser.js' });
 let phase = 'legacy-contracts';
 function evidence(error) {

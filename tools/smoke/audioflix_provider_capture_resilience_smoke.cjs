@@ -113,8 +113,8 @@ async function run(){
     EveOSServiceReload:{restart:async()=>({serviceRestarted:true})}
   };
   const nexusContext=vm.createContext({window:nexusWindow,URL,Date,console});
-  vm.runInContext(fs.readFileSync(path.join(root,'js/modules/features/audioflix/audioflix.spotify.management.js'),'utf8'),nexusContext);
-  vm.runInContext(fs.readFileSync(path.join(root,'js/modules/features/audioflix/audioflix.nexus.spotify.js'),'utf8'),nexusContext);
+  vm.runInContext(fs.readFileSync(path.join(root,'js/modules/features/audioflix/audioflix.spotify.management.js'), 'utf8'), nexusContext, { filename: path.join(root,'js/modules/features/audioflix/audioflix.spotify.management.js') });
+  vm.runInContext(fs.readFileSync(path.join(root,'js/modules/features/audioflix/audioflix.nexus.spotify.js'), 'utf8'), nexusContext, { filename: path.join(root,'js/modules/features/audioflix/audioflix.nexus.spotify.js') });
   const markup=nexusWindow.EveAudioflixNexusSpotify.render();
   assert(markup.includes('Spotify Engine')&&markup.includes('signed-in')&&markup.includes('CABLE Input')&&markup.includes('Sign in / reauthenticate'),
     'Nexus projects authenticated engine, output and recovery controls');

@@ -61,7 +61,7 @@ function load() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(SOURCE, 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(SOURCE, 'utf8'), sandbox, { filename: SOURCE });
 
     const helpers = sandbox.window.LoadingIndicatorModules.createDisplayHelpers({
         api: { _ensureTopLevel() {} }

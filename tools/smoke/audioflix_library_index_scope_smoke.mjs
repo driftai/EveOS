@@ -14,7 +14,7 @@ const state = { music, soundboard: [], dupDismissedPairs: [], musicGroups: ['Roo
 const window = { EveAudioflixState: { ensure: () => state, getRevision: () => revision } };
 const context = vm.createContext({ window, console });
 for (const file of ['audioflix.state.schema.js', 'audioflix.library.index.js', 'audioflix.duplicates.details.js', 'audioflix.state.duplicates.js', 'audioflix.groups.tree.js', 'audioflix.nexus.js']) {
-    vm.runInContext(fs.readFileSync(path.join(root, 'js/modules/features/audioflix', file), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(root, 'js/modules/features/audioflix', file), 'utf8'), context, { filename: path.join(root, 'js/modules/features/audioflix', file) });
 }
 const library = window.EveAudioflixLibraryIndex, X = window.EveAudioflixNexus, D = window.EveAudioflixDuplicates;
 const view = library.get(state, 'music');
@@ -63,7 +63,7 @@ assert.deepEqual(Array.from(Object.entries(boundedUi)), [['total', 25000], ['sho
 assert.equal(X.filter({ type: 'music', query: 'indexed album' }).length, 25000, 'Live render restores full filter immediately');
 // Card-window paging is a presentation bound only; queues/search retain the full canonical scope.
 context.document = { addEventListener() {} };
-vm.runInContext(fs.readFileSync(path.join(root, 'js/modules/features/audioflix/audioflix.ui.window.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(root, 'js/modules/features/audioflix/audioflix.ui.window.js'), 'utf8'), context, { filename: path.join(root, 'js/modules/features/audioflix/audioflix.ui.window.js') });
 const cardWindow = window.EveAudioflixUiWindow.create({
     esc: value => String(value), renderCard: item => `<i data-window-card="${item.id}"></i>`,
     itemsForKey: () => null, afterMount: () => {}

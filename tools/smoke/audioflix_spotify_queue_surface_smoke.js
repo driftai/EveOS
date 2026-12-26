@@ -142,8 +142,8 @@ const context = {
     setTimeout: () => 0
 };
 vm.createContext(context);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js'), 'utf8'), context);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.volume-target.js') });
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js') });
 vm.runInContext(source, context, { filename: 'audioflix.spotify.engine-surface.js' });
 
 async function browserPhase() {

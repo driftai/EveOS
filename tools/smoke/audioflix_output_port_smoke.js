@@ -7,6 +7,7 @@ const vm = require('vm');
 const ROOT = path.resolve(__dirname, '..', '..');
 const AUDIOFLIX = path.join(ROOT, 'js', 'modules', 'features', 'audioflix');
 const read = (name) => fs.readFileSync(path.join(AUDIOFLIX, name), 'utf8');
+const readPath = (name) => path.join(AUDIOFLIX, name);
 const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT FAILED: ${message}`); };
 const outputCss = read('audioflix.routing.status.css');
 assert(outputCss.includes('linear-gradient(90deg, #ffd166 0 var(--vol)') && outputCss.includes('::-webkit-slider-thumb'), 'output slider must render exact fill endpoints with its own bounded track and thumb');
@@ -135,7 +136,7 @@ async function assertRouteOwnership() {
         navigator: { mediaDevices: { enumerateDevices: () => deviceList } },
         window: { EveAudioflixPlaybackPolicy: { policyOf: item => item.policy } }
     });
-    vm.runInContext(read('audioflix.audio.output.js'), sandbox);
+    vm.runInContext(read('audioflix.audio.output.js'), sandbox, { filename: readPath('audioflix.audio.output.js') });
     const output = sandbox.window.EveAudioflixAudioOutput.createController({
         ensureAudio: () => ({ setSinkId(id) {
             changes.push('player:' + id);

@@ -7,6 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
 const read = file => fs.readFileSync(path.join(root, 'js/modules/features/audioflix', file), 'utf8');
+const readPath = (file) => path.join(root, 'js/modules/features/audioflix', file);
 const slots = new Map();
 const localStorage = {
     getItem: key => slots.has(key) ? slots.get(key) : null,
@@ -87,7 +88,7 @@ async function main() {
             bookmarkId: 'bookmark-1', audioType: 'sound', audioId: item.id
         })) })
     };
-    vm.runInContext(read('audioflix.links.backup.js'), reload.context);
+    vm.runInContext(read('audioflix.links.backup.js'), reload.context, { filename: readPath('audioflix.links.backup.js') });
     const scoped = reload.win.EveAudioflixLinks.captureScopedBackup({
         scopeType: 'workspace', workspaceId: 'workspace-1'
     });
@@ -143,7 +144,7 @@ async function main() {
         }
     };
     const hotContext = vm.createContext({ window: hotWin, console, Date, setInterval, clearInterval, setTimeout });
-    vm.runInContext(read('audioflix.ui.hotkeys.js'), hotContext);
+    vm.runInContext(read('audioflix.ui.hotkeys.js'), hotContext, { filename: readPath('audioflix.ui.hotkeys.js') });
     const ctx = {
         get activeTab() { return tab; },
         hotkeySoundItems: () => sounds, hotkeyCatalogReady: () => true,

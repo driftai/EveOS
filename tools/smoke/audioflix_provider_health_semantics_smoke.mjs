@@ -71,7 +71,7 @@ const context = vm.createContext({
     }
 });
 context.window.window = context.window;
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.health-view.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.health-view.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.health-view.js') });
 vm.runInContext(source, context, { filename: 'audioflix.library.next.js' });
 const lib = context.window.EveAudioflixLibraryNext;
 assert.equal(lib?.ready, true, 'library-next health module should load');

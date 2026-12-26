@@ -34,9 +34,9 @@ function museWatcherFixture() {
     require: createRequire(musePath)
   };
   vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(helpersPath, 'utf8'), sandbox);
-  vm.runInContext(fs.readFileSync(watcherPath, 'utf8'), sandbox);
-  vm.runInContext(fs.readFileSync(musePath, 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(helpersPath, 'utf8'), sandbox, { filename: helpersPath });
+  vm.runInContext(fs.readFileSync(watcherPath, 'utf8'), sandbox, { filename: watcherPath });
+  vm.runInContext(fs.readFileSync(musePath, 'utf8'), sandbox, { filename: musePath });
   return {
     adapter: sandbox.module.exports,
     sent,

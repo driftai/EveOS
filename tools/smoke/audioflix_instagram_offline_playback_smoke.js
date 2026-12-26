@@ -46,7 +46,7 @@ function loadCache(storage) {
     sandbox.window = sandbox;
     sandbox.window.localStorage = store;
     vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(A, 'audioflix.instagram.cache.js'), 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(A, 'audioflix.instagram.cache.js'), 'utf8'), sandbox, { filename: path.join(A, 'audioflix.instagram.cache.js') });
     return { cache: sandbox.window.EveAudioflixInstagramCache, store };
 }
 
