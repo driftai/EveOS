@@ -20,7 +20,15 @@ NODE_BATCH_CHECK = (
     "const out=items.map(([p,s])=>{try{new vm.Script(s,{filename:p});return true;}catch{return false;}});"
     "process.stdout.write(JSON.stringify(out));});"
 )
-NON_BEHAVIORAL_PINNERS = ('tools/audit/sync-runtime-asset-versions.js',)
+NON_BEHAVIORAL_PINNERS = (
+    'tools/audit/sync-runtime-asset-versions.js',
+    'tools/audit/eveos_repo_hygiene_guard.mjs',
+    'tools/smoke/first_party_file_size_smoke.js',
+    'tools/smoke/first_party_file_growth_guard.js',
+    'audit:repo-hygiene',
+    'smoke:file-size',
+    'smoke:file-growth',
+)
 
 
 def is_esm_source(path, text):
@@ -71,15 +79,36 @@ def _node_test_files(probe):
     return tuple(parts) if parts else None
 
 
+def _py_test_module(probe):
+    """Return (kind, module_stem) for whole-file pytest/unittest suites vs single unittest cases."""
+    parts = probe.split()
+    if probe.startswith('unittest ') and len(parts) >= 3:
+        case_mod = parts[2].split('.')
+        stem = next((p for p in case_mod if p.startswith('test_')), case_mod[0])
+        return ('case', stem)
+    if 'pytest' in parts:
+        target = next((p for p in reversed(parts) if p.endswith('.py')), '')
+        return ('suite', Path(target).stem) if target else (None, '')
+    if 'unittest' in parts and '-p' in parts:
+        idx = parts.index('-p')
+        pat = parts[idx + 1] if idx + 1 < len(parts) else ''
+        return ('suite', Path(pat).stem) if pat.endswith('.py') and '*' not in pat else (None, '')
+    return (None, '')
+
+
 def select_routes(routes, budget, max_checks):
-    """Pick fastest non-redundant routes within budget; drop known hash-pin audits and superset bundles."""
+    """Pick highest-signal non-redundant routes within budget; drop static audits and redundant slices."""
     ranked = sorted(routes.values())
-    runs, spent, single_tests = [], 0.0, set()
-    for _, _, seconds, _, probe in ranked:
+    runs, spent, single_tests, py_suites, py_case_mods = [], 0.0, set(), set(), set()
+    for row in ranked:
+        seconds, probe = row[-3], row[-1]
         if any(p in probe for p in NON_BEHAVIORAL_PINNERS):
             continue
         files = _node_test_files(probe)
         if files and len(files) > 1 and any(f in single_tests for f in files):
+            continue
+        py_kind, py_mod = _py_test_module(probe)
+        if py_kind == 'case' and (py_mod in py_suites or py_mod in py_case_mods):
             continue
         if spent + seconds > budget:
             continue
@@ -87,6 +116,10 @@ def select_routes(routes, budget, max_checks):
         spent += seconds
         if files and len(files) == 1:
             single_tests.add(files[0])
+        elif py_kind == 'suite' and py_mod:
+            py_suites.add(py_mod)
+        elif py_kind == 'case' and py_mod:
+            py_case_mods.add(py_mod)
         if len(runs) >= max_checks:
             break
     runs.sort()

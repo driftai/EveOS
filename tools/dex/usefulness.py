@@ -17,11 +17,16 @@ KINDS = {'Expr', 'Assign', 'AugAssign', 'AnnAssign', 'Return', 'If', 'For', 'Whi
          'Delete', 'ExpressionStatement', 'IfStatement', 'ReturnStatement', 'ForStatement', 'ForOfStatement',
          'ForInStatement', 'WhileStatement', 'ThrowStatement', 'TryStatement', 'SwitchStatement'}
 NOT_PRODUCT = ('tests/', 'tools/smoke/', 'tools/fixtures/', 'tools/qualification/', 'tools/hooks/')
+NOT_PRODUCT_SEGMENTS = ('/tests/', '/smoke/', '/fixtures/')
 
 
 def is_test(path):
     name = path.rsplit('/', 1)[-1]
-    return path.startswith(NOT_PRODUCT) or name.startswith('test_') or '.test.' in name or name.endswith('_test.py')
+    return (path.startswith(NOT_PRODUCT)
+            or any(seg in path for seg in NOT_PRODUCT_SEGMENTS)
+            or name.startswith('test_')
+            or any(tag in name for tag in ('.test.', '.spec.', '.smoke.', '-smoke.', '_smoke.'))
+            or name.endswith('_test.py'))
 
 def area(path):
     parts = path.split('/')
@@ -147,10 +152,13 @@ def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, 
         for path, row in entry['files'].items():
             allowed = path_blobs.get(path)
             if not allowed or row.get('blob') not in allowed: continue
+            weight = int(row.get('weight') or 1)
             rel = relevance(path, probe)
-            if not rel and nfiles > 100: continue
+            if not rel and nfiles > 100 and weight <= 1: continue
+            if not rel and nfiles > 300: continue
             tier = 0 if (rel and nfiles <= 150) else (1 if nfiles <= 50 else (2 if rel else 3))
-            candidate = (tier, -rel, round(float(seconds), 2), nfiles, probe)
+            exec_rank = 0 if weight > 1 else 1
+            candidate = (exec_rank, tier, -weight if weight > 1 else 0, -rel, round(float(seconds), 2), nfiles, probe)
             routes = covering.setdefault(path, {})
             routes[probe] = min(routes.get(probe, candidate), candidate)
     selected = {p: select_routes(covering.get(p, {}), budget, max_checks) for p in paths}

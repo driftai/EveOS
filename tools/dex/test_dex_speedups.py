@@ -186,6 +186,27 @@ class DexSpeedupsTests(unittest.TestCase):
         self.assertEqual({r['path'] for r in sample}, {'a.py', 'b.py', 'c.py'})
         self.assertEqual([r['path'] for r in sample[:3]], ['a.py', 'c.py', 'b.py'])
 
+    def test_is_test_excludes_nested_subproject_tests_and_smokes(self):
+        self.assertTrue(usefulness.is_test('tools/WatchFusion/tests/smoke/node/run.js'))
+        self.assertTrue(usefulness.is_test('tools/WatchFusion/voxelvision/scripts/depth-cache-smoke.mjs'))
+        self.assertTrue(usefulness.is_test('tools/World-Book/tools/World-Portal/tests/orogen.test.mjs'))
+        self.assertFalse(usefulness.is_test('tools/WatchFusion/src/room-sync.js'))
+        self.assertFalse(usefulness.is_test('tools/dex/cell_report.py'))
+
+    def test_select_routes_prefers_whole_py_suite_over_same_module_cases_and_skips_static_audits(self):
+        routes = {
+            'audit': (1, 0, 0, -2, 0.5, 4000, 'node tools/audit/eveos_repo_hygiene_guard.mjs'),
+            'suite': (0, 0, -166, -2, 1.0, 50, 'python -B -m unittest discover -s tools/dex -p test_cell_report.py'),
+            'case1': (1, 0, 0, -2, 2.0, 10, 'unittest tools/dex test_cell_report.CellReportTests.test_a'),
+            'case2': (1, 0, 0, -2, 2.0, 10, 'unittest tools/dex test_cell_report.CellReportTests.test_b'),
+            'other': (0, 0, -40, -1, 1.2, 40, 'python -B -m unittest discover -s tools/dex -p test_dex.py'),
+        }
+        picked = usefulness_fast.select_routes(routes, budget=25, max_checks=3)
+        self.assertEqual(picked, [
+            'python -B -m unittest discover -s tools/dex -p test_cell_report.py',
+            'python -B -m unittest discover -s tools/dex -p test_dex.py',
+        ])
+
 
 if __name__ == '__main__':
     unittest.main()
