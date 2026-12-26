@@ -245,3 +245,90 @@ test('SearchCoordinatorFlow routes unidex, bookmark-intel, api, wikipedia/fandom
     assert.equal(sb.SearchManager._lastQueryOptions.options.liveSearch, true);
     assert.equal(errors.length, 0);
 });
+
+test('CORSProxy components construct proxy URLs, manage/sort state, rotate fetch fallbacks, and run proxy tests', async () => {
+    const toggled = {};
+    const mkInd = (name) => ({ classList: { toggle(cls, flag) { toggled[name] = { cls, flag }; } } });
+    const fetchCalls = [];
+    const sb = makeSandbox({
+        URL,
+        location: { hostname: '127.0.0.1', protocol: 'http:', origin: 'http://127.0.0.1:8765' },
+        document: {
+            querySelector: (sel) => (sel === '.local-server-indicator' ? mkInd('local') : sel === '.cors-proxy-status' ? mkInd('proxy') : null),
+        },
+        fetch: async (url, opts) => {
+            fetchCalls.push({ url, opts });
+            if (url.startsWith('http://localhost:8765/ok')) return { ok: true, status: 200, body: 'local' };
+            if (url.includes('origin=*') && url.includes('direct-ok')) return { ok: true, status: 200, body: 'direct' };
+            if (url.includes('fail500.example')) return { ok: false, status: 500 };
+            if (url.includes('throw.example')) throw new Error('conn refused');
+            if (url.includes('good.example')) return { ok: true, status: 200, body: 'proxied' };
+            return { ok: false, status: 502 };
+        },
+        EveOS: {
+            API: {
+                Core: {
+                    isWikimediaUrl: (u) => u.includes('wikipedia.org'),
+                    fetchWikimediaResponse: async (u) => ({ ok: true, status: 200, body: `wiki:${u}` }),
+                },
+            },
+        },
+    });
+    loadScraper(sb, 'utils/cors-proxy/components/cpm-utils.js');
+    loadScraper(sb, 'utils/cors-proxy/components/cpm-state.js');
+    loadScraper(sb, 'utils/cors-proxy/components/cpm-fetch.js');
+    loadScraper(sb, 'utils/cors-proxy/components/cpm-testing.js');
+    loadScraper(sb, 'utils/cors-proxy-tester-components/cpt-common.js');
+
+    sb.CPMUtils.checkLocalDevMode();
+    assert.equal(sb.CPMUtils.isLocalDevMode(), true);
+    assert.equal(sb.CPMUtils.isFileProtocol(), false);
+    sb.CPMUtils.initStatusIndicators([{ url: 'x' }]);
+    assert.equal(toggled.local.flag, true);
+    assert.equal(toggled.proxy.flag, true);
+    assert.equal(sb.CPMUtils.constructProxyUrl('https://a.test/x', 'https://p/?'), 'https://p/?https%3A%2F%2Fa.test%2Fx');
+    assert.equal(sb.CPMUtils.constructProxyUrl('https://a.test/x', 'https://p/get?url=&fmt=1'), 'https://p/get?url=https%3A%2F%2Fa.test%2Fx&fmt=1');
+    assert.equal(sb.CPMUtils.constructProxyUrl('https://a.test/x', 'https://p/${url}/raw'), 'https://p/https%3A%2F%2Fa.test%2Fx/raw');
+    assert.equal(sb.CPTCommon.constructProxyUrl('https://a.test/x', 'https://p/fetch'), 'https://p/fetch/https://a.test/x');
+    assert.equal(sb.CPMUtils.needsProxying('http://127.0.0.1:8765/local'), false);
+    assert.equal(sb.CPMUtils.needsProxying('https://remote.example/page'), true);
+    assert.equal(sb.CPMUtils.needsProxying('not a url'), false);
+
+    // State add, status marking, and sorting (Google-capable > working > failed).
+    assert.equal(sb.CPMState.addProxy('https://fail500.example/?'), true);
+    assert.equal(sb.CPMState.addProxy('https://fail500.example/?'), false);
+    sb.CPMState.addLocalProxy('http://localhost:3999');
+    assert.equal(sb.CPMState.getLocalProxies().includes('http://localhost:3999'), true);
+    sb.CPMState._proxies = [
+        { url: 'https://fail500.example/?', working: true, priority: 1, failures: 0 },
+        { url: 'https://throw.example/?', working: true, priority: 2, failures: 0 },
+        { url: 'https://good.example/?', working: true, priority: 3, failures: 0 },
+    ];
+
+    // Fetch: local dev shortcut, wikimedia shortcut, origin=* shortcut, and proxy rotation fallback.
+    await assert.rejects(() => sb.CPMFetch.fetch(''), /No URL provided/);
+    assert.equal((await sb.CPMFetch.fetch('http://localhost:8765/ok')).body, 'local');
+    assert.match((await sb.CPMFetch.fetch('https://en.wikipedia.org/w/api.php')).body, /^wiki:/);
+    assert.equal((await sb.CPMFetch.fetch('https://fandom.example/api?origin=*&direct-ok=1')).body, 'direct');
+    assert.equal((await sb.CPMFetch.fetch('https://target.example/page')).body, 'proxied');
+    assert.equal(sb.CPMState.getProxies()[0].working, false);
+    assert.equal(sb.CPMState.getProxies()[1].working, false);
+    assert.equal(sb.CPMState.getProxies()[2].working, true);
+
+    // Testing component tests proxies, detects Google access, sorts, and updates manager status.
+    let statusUpdated = 0;
+    sb.CORSProxyTester = {
+        testAllProxies: async () => [
+            { url: 'https://fail500.example/?', working: false, responseTime: 900 },
+            { url: 'https://good.example/?', working: true, responseTime: 40 },
+        ],
+        testGoogleAccess: async (u) => ({ accessible: u.includes('good.example') }),
+    };
+    const mgr = { _updateModuleStatus: () => { statusUpdated++; }, getProxyStatus: () => sb.CPMState.getProxies() };
+    const tested = await sb.CPMTesting.testAllProxies(sb.CPMState, mgr);
+    assert.equal(tested[0].url, 'https://good.example/?');
+    assert.equal(tested[0].canAccessGoogle, true);
+    assert.equal(sb.CPMState.hasGoogleCapableProxies(), true);
+    assert.equal(sb.CPMState.getStatus().allProxiesTested, true);
+    assert.ok(statusUpdated >= 2);
+});
