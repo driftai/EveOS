@@ -1,0 +1,128 @@
+"""Behavioral tests for `dex useful` fast routing/timeouts and `dex observe` batch mode."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import observe_batch
+import usefulness
+import usefulness_fast
+
+
+class DexSpeedupsTests(unittest.TestCase):
+    def test_select_routes_drops_hash_pinners_and_superset_node_test_bundles(self):
+        routes = {
+            'pin': (0, -2, 1.8, 10, 'node tools/audit/sync-runtime-asset-versions.js'),
+            'single': (0, -2, 0.2, 6, 'node --test tests/data_state_scoped_capture.test.cjs'),
+            'bundle1': (0, -2, 0.7, 24, 'node --test tests/data_state_scoped_capture.test.cjs tests/other.test.cjs'),
+            'bundle2': (0, -2, 0.8, 32, 'node --test tests/a.test.cjs tests/data_state_scoped_capture.test.cjs'),
+            'smoke': (0, -1, 1.5, 12, 'node tools/smoke/data_state_smoke.js'),
+            'slow': (0, -1, 46.4, 20, 'node tools/smoke/slow_browser_smoke.js'),
+        }
+        picked = usefulness_fast.select_routes(routes, budget=30, max_checks=3)
+        self.assertEqual(picked, [
+            'node --test tests/data_state_scoped_capture.test.cjs',
+            'node tools/smoke/data_state_smoke.js',
+        ])
+
+    def test_adaptive_timeout_bounds_fast_tests_and_preserves_slow_smokes(self):
+        self.assertEqual(usefulness_fast.adaptive_timeout(240, None), 240)
+        self.assertEqual(usefulness_fast.adaptive_timeout(240, 0.2), 12.0)
+        self.assertEqual(usefulness_fast.adaptive_timeout(240, 5.0), 38.0)
+        self.assertEqual(usefulness_fast.adaptive_timeout(240, 45.0), 240.0)
+        self.assertEqual(usefulness_fast.adaptive_timeout(10, 0.2), 10.0)
+
+    def test_stage_validated_probes_prevalidates_both_mutant_and_neutral_in_one_batch(self):
+        probe_ok = dict(
+            row=dict(path='a.js', unit=dict(start=0, end=12, line=1, kind='VariableDeclaration', ordinal=1)),
+            source='const x = 1;\nconst y = 2;\n',
+            crlfCheckout=False,
+        )
+        probe_bad = dict(
+            row=dict(path='b.js', unit=dict(start=0, end=6, line=1, kind='VariableDeclaration', ordinal=2)),
+            source='const x = 1;\n',
+            crlfCheckout=False,
+        )
+        staged = [(probe_ok, ';\nconst y = 2;\n'), (probe_bad, 'const = (\n')]
+        out = usefulness_fast.stage_validated_probes(staged, usefulness.neutral, usefulness.probe_bytes, usefulness.valid)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]['mutant'], b';\nconst y = 2;\n')
+        self.assertEqual(out[0]['neutral'], b'/*dex*/const x = 1;\nconst y = 2;\n')
+
+    def test_candidates_prefilters_by_area_before_measuring_asts(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = root / usefulness.STORE
+            store.mkdir(parents=True)
+            wf = 'js/modules/features/watchfusion/watchfusion.bootstrap.js'
+            other = 'js/modules/features/audioflix/audioflix.audio.bridge.js'
+            (store / 'footprints.json').write_text(json.dumps({'checks': {
+                'node --test tests/watchfusion_runtime_contracts.test.cjs': dict(
+                    exit=0, seconds=0.2, files={wf: {'blob': 'a'}}),
+                'node --test tests/audioflix_bridge_soundlab_ports.test.cjs': dict(
+                    exit=0, seconds=0.2, files={other: {'blob': 'b'}}),
+            }}), encoding='utf-8')
+            snap = SimpleNamespace(by_path={wf: SimpleNamespace(oid='a'), other: SimpleNamespace(oid='b')})
+            unit = dict(ordinal=1, kind='ReturnStatement', line=2, start=0, end=10)
+            measured_paths = []
+
+            def fake_measure(_snap, paths, _parser, full_paths=None):
+                measured_paths.extend(paths)
+                return [(p, {'units': [unit]}) for p in paths]
+
+            with patch('freshness.Snapshot', return_value=snap), \
+                    patch('execution_observations.hits_for', return_value={wf: {1}, other: {1}}), \
+                    patch('freshness.measurements', side_effect=fake_measure):
+                rows = usefulness.candidates(root, None, 30, areas=['js/watchfusion'])
+            self.assertEqual(measured_paths, [wf])
+            self.assertEqual([r['path'] for r in rows], [wf])
+
+    def test_parse_commands_and_batch_observe_merges_multiple_commands_in_one_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bf = root / 'cmds.txt'
+            bf.write_text('# comment\n\npython -B -c "print(1)"\n', encoding='utf-8')
+            parsed = observe_batch.parse_commands(['node --test a.js'], str(bf))
+            self.assertEqual(len(parsed), 2)
+            self.assertEqual(parsed[0], ['node', '--test', 'a.js'])
+            self.assertEqual(parsed[1][:3], ['python', '-B', '-c'])
+
+            def git(*a):
+                return subprocess.check_output(['git', '-C', str(root), *a], stderr=subprocess.PIPE).decode().strip()
+            git('init', '-q')
+            (root / 'mod_a.py').write_text('def a():\n    return 1\n', encoding='utf-8')
+            (root / 'mod_b.py').write_text('def b():\n    return 2\n', encoding='utf-8')
+            (root / 'run_a.py').write_text('import mod_a\nassert mod_a.a() == 1\n', encoding='utf-8')
+            (root / 'run_b.py').write_text('import mod_b\nassert mod_b.b() == 2\n', encoding='utf-8')
+            git('add', 'mod_a.py', 'mod_b.py', 'run_a.py', 'run_b.py')
+            git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-qm', 'base')
+
+            args = argparse.Namespace(
+                repo=str(root), flow_parser='', jobs=2, batch_file='',
+                cmd=[f'{sys.executable} -B run_a.py', f'{sys.executable} -B run_b.py'],
+            )
+            with self.assertRaises(SystemExit) as ctx:
+                observe_batch.cli_batch(args)
+            self.assertEqual(ctx.exception.code, 0)
+
+            store = json.loads((root / 'data/runtime/dex-observations/store.json').read_text(encoding='utf-8'))
+            observed_paths = {row['path'] for row in store['blobs'].values()}
+            self.assertIn('mod_a.py', observed_paths)
+            self.assertIn('mod_b.py', observed_paths)
+
+            # Second identical run with no new hits skips rewriting store.json (saved=False).
+            runs = [observe_batch.run_isolated(str(root), [sys.executable, '-B', 'run_a.py'])]
+            from execution_observations import _light_snapshot
+            res = observe_batch.merge_batch(str(root), _light_snapshot(str(root), 'HEAD'), None, runs)
+            self.assertEqual(res['newlyObserved'], 0)
+            self.assertFalse(res['saved'])
+
+
+if __name__ == '__main__':
+    unittest.main()

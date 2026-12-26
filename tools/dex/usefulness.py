@@ -118,19 +118,24 @@ STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm ru
 def relevance(path, probe):
     tok = lambda s: {t for t in re.split(r'[^a-z0-9]+', s.lower()) if len(t) >= 3 and t not in STOP}
     return len(tok(path) & tok(probe))
-def candidates(root, parser, budget, timings=None, max_checks=6):
+def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, criticality_filter=None):
     """Observed statements of product files whose covering passing checks fit the time budget."""
     sys.path.insert(0, str(HERE))
     from check_reuse_store import load as load_footprints
     from cell_clauses import criticality
     from freshness import Snapshot, measurements
     from execution_observations import hits_for
+    from usefulness_fast import select_routes
     checks = load_footprints(root)['checks']
     if not checks and (Path(root) / STORE / 'footprints.json').is_file():
         checks = json.loads((Path(root) / STORE / 'footprints.json').read_text()).get('checks', {})
     snap = Snapshot(root, 'HEAD')
     observed = hits_for(root, snap)
-    covering = {}
+    area_set = set(areas) if areas else None
+    paths = sorted(p for p in observed if not is_test(p)
+                   and (area_set is None or area(p) in area_set)
+                   and (criticality_filter is None or criticality(p) == criticality_filter))
+    path_set, covering = set(paths), {}
     for key, entry in checks.items():
         probe = runner(key, entry.get('files', ()))
         if probe is None or entry['exit'] != 0:
@@ -139,34 +144,25 @@ def candidates(root, parser, budget, timings=None, max_checks=6):
         seconds = entry.get('seconds') or (timings or {}).get(name) or (2 if ' :: ' in key else 60)
         nfiles = len(entry['files'])
         for path, row in entry['files'].items():
+            if path not in path_set: continue
             rel = relevance(path, probe)
             if not rel and nfiles > 100: continue
             tier = 0 if (rel and nfiles <= 150) else (1 if nfiles <= 50 else (2 if rel else 3))
-            candidate = (tier, -rel, nfiles, seconds, probe)
+            candidate = (tier, -rel, round(float(seconds), 2), nfiles, probe)
             routes = covering.setdefault((path, row['blob']), {})
             routes[probe] = min(routes.get(probe, candidate), candidate)
+    selected = {p: select_routes(covering.get((p, snap.by_path[p].oid), {}), budget, max_checks) for p in paths}
+    paths = [p for p in paths if selected[p]]
+    if not paths: return []
+    try: measured = list(measurements(snap, paths, parser, full_paths=paths))
+    except TypeError: measured = list(measurements(snap, paths, parser))
     rows = []
-    paths = sorted(path for path in observed if not is_test(path))
-    try:
-        measured = list(measurements(snap, paths, parser, full_paths=paths))
-    except TypeError:
-        measured = list(measurements(snap, paths, parser))
     for path, data in measured:
-        oid = snap.by_path[path].oid
-        runs, spent = [], 0
-        for _, _, _, seconds, probe in sorted(covering.get((path, oid), {}).values())[:max_checks]:
-            if spent + seconds > budget:
-                break
-            runs.append((seconds, probe))
-            spent += seconds
-        if not runs:
-            continue
-        runs.sort()  # Execute fastest selected checks first so kills fail fast without altering the check set.
-        hits, crit = observed[path], criticality(path)
+        oid, runs, hits, crit = snap.by_path[path].oid, selected[path], observed[path], criticality(path)
         for unit in data.get('units', []):
             size = unit.get('end', 0) - unit.get('start', 0) if 'start' in unit else unit['endLine'] - unit['line']
             if unit['ordinal'] in hits and unit['kind'] in KINDS and size < (1500 if 'start' in unit else 25):
-                rows.append(dict(path=path, oid=oid, area=area(path), criticality=crit, unit=unit, checks=[k for _, k in runs]))
+                rows.append(dict(path=path, oid=oid, area=area(path), criticality=crit, unit=unit, checks=runs))
     return rows
 
 
@@ -276,11 +272,13 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
             name, _, seconds = line.split('\t')[:3]
             timings[name] = float(seconds)
     from cell_clauses import CRITICALITY_ORDER
-    pool = candidates(root, parser, args.budget, timings, args.max_checks)
-    if crit_filter := getattr(args, 'criticality', None):
-        pool = [r for r in pool if r.get('criticality') == crit_filter]
-    if area_filter := getattr(args, 'area', None):
-        pool = [r for r in pool if r.get('area') in set(area_filter)]
+    crit_filter, area_filter = getattr(args, 'criticality', None), getattr(args, 'area', None)
+    try:
+        pool = candidates(root, parser, args.budget, timings, args.max_checks, areas=area_filter, criticality_filter=crit_filter)
+    except TypeError:
+        pool = candidates(root, parser, args.budget, timings, args.max_checks)
+    if crit_filter: pool = [r for r in pool if r.get('criticality') == crit_filter]
+    if area_filter: pool = [r for r in pool if r.get('area') in set(area_filter)]
     random.Random(args.seed).shuffle(pool)
     pool.sort(key=lambda r: CRITICALITY_ORDER.get(r.get('criticality', 'STANDARD'), 2))
     by_area = {}
@@ -288,7 +286,7 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
         by_area.setdefault(row['area'], []).append(row)
     sample = [rows[i] for i in range(args.per_area) for rows in by_area.values() if i < len(rows)]
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
-    from usefulness_fast import batch_valid, run_probe_groups
+    from usefulness_fast import run_probe_groups, stage_validated_probes
     out.parent.mkdir(parents=True, exist_ok=True)
     started, ready, staged = time.time(), {}, []
     for row in sample:
@@ -302,10 +300,8 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
         mutant = mutate(probe['source'], row['unit'])
         if mutant is not None:
             staged.append((probe, mutant))
-    for (probe, mutant), ok in zip(staged, batch_valid([(p['row']['path'], m) for p, m in staged], valid)):
-        if ok:
-            probe['mutant'] = probe_bytes(probe, mutant)
-            ready.setdefault(tuple(probe['row']['checks']), []).append(probe)
+    for probe in stage_validated_probes(staged, neutral, probe_bytes, valid):
+        ready.setdefault(tuple(probe['row']['checks']), []).append(probe)
     req_jobs = getattr(args, 'jobs', 1)
     jobs = (min(4, max(1, len(ready))) if req_jobs == 0 else max(1, req_jobs)) if auto_managed else 1
     run_probe_groups(root, worktree, args, env, origin, out, ready, started,
@@ -333,13 +329,14 @@ def probe_group(ctx, checks, batch):
     A failure splits the batch in halves until single statements get the full verdict with controls."""
     if len(batch) == 1:
         return probe_one(ctx, checks, batch[0])
-    args, env = ctx['args'], ctx['env']
+    from usefulness_fast import adaptive_timeout
+    args, env, durs = ctx['args'], ctx['env'], ctx.get('durations', {})
     failed = rebuilt = None
     try:
         for probe in batch:
             probe['target'].write_bytes(probe['mutant'])
         for key in checks:
-            status = run_check(args.worktree, key, env, args.timeout)
+            status = run_check(args.worktree, key, env, adaptive_timeout(args.timeout, durs.get(key)))
             if any(p['target'].read_bytes() != p['mutant'] for p in batch):
                 rebuilt = key
                 break
@@ -361,42 +358,33 @@ def probe_group(ctx, checks, batch):
 
 
 def probe_one(ctx, checks, probe):
-    args, env, pins = ctx['args'], ctx['env'], ctx['pins']
+    from usefulness_fast import adaptive_timeout
+    args, env, pins, durs = ctx['args'], ctx['env'], ctx['pins'], ctx.get('durations', {})
     row, target, original, mutant = probe['row'], probe['target'], probe['original'], probe['mutant']
-    verdict, caught, pinned = 'SURVIVED', None, []
-    passed, inconclusive = False, False
+    verdict, caught, pinned, passed, inconclusive = 'SURVIVED', None, [], False, False
     try:
         target.write_bytes(mutant)
         for key in checks:
-            if key in pins.get(row['path'], ()):
-                continue
-            status = run_check(args.worktree, key, env, args.timeout)
+            if key in pins.get(row['path'], ()): continue
+            limit = adaptive_timeout(args.timeout, durs.get(key))
+            status = run_check(args.worktree, key, env, limit)
             if target.read_bytes() != mutant:  # The check rebuilt the file: not measured.
-                verdict = 'REGENERATED'
-                break
-            if status == 0:
-                passed = True
-                continue
-            if status == 'timeout':
-                inconclusive = True
-                continue
-            control = neutral(probe['source'], row['unit'])
-            if control is None or not valid(row['path'], control):
-                inconclusive = True
-                continue
-            target.write_bytes(probe_bytes(probe, control))
-            still = run_check(args.worktree, key, env, args.timeout)
-            control_unchanged = target.read_bytes() == probe_bytes(probe, control)
+                verdict = 'REGENERATED'; break
+            if status == 0: passed = True; continue
+            if status == 'timeout': inconclusive = True; continue
+            if 'neutral' in probe: ctrl_bytes = probe['neutral']
+            else:
+                control = neutral(probe['source'], row['unit'])
+                ctrl_bytes = probe_bytes(probe, control) if (control is not None and valid(row['path'], control)) else None
+            if ctrl_bytes is None: inconclusive = True; continue
+            target.write_bytes(ctrl_bytes)
+            still = run_check(args.worktree, key, env, limit)
+            control_unchanged = target.read_bytes() == ctrl_bytes
             target.write_bytes(mutant)
-            if still == 'timeout' or not control_unchanged:
-                inconclusive = True
-                continue
+            if still == 'timeout' or not control_unchanged: inconclusive = True; continue
             if still != 0:  # Fails on any byte change: a text pin, not behavior.
-                pins.setdefault(row['path'], set()).add(key)
-                pinned.append(key)
-                continue
-            verdict, caught = 'KILLED', key
-            break
+                pins.setdefault(row['path'], set()).add(key); pinned.append(key); continue
+            verdict, caught = 'KILLED', key; break
         if verdict == 'SURVIVED':
             verdict = 'INCONCLUSIVE' if inconclusive else 'SURVIVED' if passed else 'PINNED_ONLY'
     finally:
@@ -426,7 +414,7 @@ def arguments(sub):
     p.add_argument('--repo', default='.'); p.add_argument('--worktree', help='explicit clean Git worktree (default: auto-managed detached worktree)')
     p.add_argument('--auto-worktree', action='store_true', help='accepted for compatibility (now the default when --worktree is omitted)')
     p.add_argument('--out', default='', help='JSONL output (default data/runtime/dex-useful/probes-<commit>.jsonl)')
-    p.add_argument('--per-area', type=int, default=8); p.add_argument('--budget', type=float, default=90, help='max seconds of covering checks per statement')
+    p.add_argument('--per-area', type=int, default=8); p.add_argument('--budget', type=float, default=30, help='max seconds of covering checks per statement')
     p.add_argument('--timeout', type=float, default=240); p.add_argument('--max-seconds', type=float, default=3000)
     p.add_argument('--seed', type=int, default=20261223); p.add_argument('--flow-parser', default='')
     p.add_argument('--report-only', action='store_true'); p.add_argument('--timings', default='')

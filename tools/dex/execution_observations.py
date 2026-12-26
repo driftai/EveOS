@@ -214,29 +214,29 @@ def merge(root, snap, parser, py, js, command):
     target.parent.mkdir(parents=True, exist_ok=True)
     with shared_root_lock()(target, timeout=60):
         store = load(root)
-        counts = blob_counts(snap)
+        counts, dirty = blob_counts(snap), False
         for oid, row in store['blobs'].items():
-            if counts[oid] > 1:
-                row['ambiguous'] = True
+            if counts[oid] > 1 and not row.get('ambiguous'): row['ambiguous'] = dirty = True
         added = files = 0
         # The same command can exercise new routes through an unchanged blob after its
         # fixture or another dependency changes. Only carried runs can skip collection.
         for path, data in measurements(snap, paths, parser):
             hits = [u['ordinal'] for u in data.get('units', []) if unit_hit(u, py.get(path, set()), js.get(path, []))]
-            if not hits:
-                continue
+            if not hits: continue
             oid = snap.by_path[path].oid
+            existed = oid in store['blobs']
             entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
-            if counts[oid] > 1 or entry['path'] != path:
-                entry['ambiguous'] = True
+            if (counts[oid] > 1 or entry['path'] != path) and not entry.get('ambiguous'): entry['ambiguous'] = dirty = True
             before = set(entry['hits'])
-            entry['hits'] = sorted(before | set(hits))
-            entry['commands'] = sorted(set(entry['commands']) | {command})[-20:]
-            added += len(entry['hits']) - len(before)
+            new_hits, new_cmds = sorted(before | set(hits)), sorted(set(entry['commands']) | {command})[-20:]
+            if not existed or len(new_hits) != len(before) or new_cmds != entry['commands']:
+                entry['hits'], entry['commands'], dirty = new_hits, new_cmds, True
+            added += len(new_hits) - len(before)
             files += 1
         live = {entry.oid for entry in snap.by_path.values()}
-        store['blobs'] = {oid: row for oid, row in store['blobs'].items() if oid in live}
-        save(root, store)
+        pruned = {oid: row for oid, row in store['blobs'].items() if oid in live}
+        if len(pruned) != len(store['blobs']): store['blobs'], dirty = pruned, True
+        if dirty: save(root, store)
     return dict(files=files, newlyObserved=added, retainedBlobs=len(store['blobs']))
 
 
@@ -351,32 +351,31 @@ def arguments(sub):
     cmd = sub.add_parser(COMMAND, help='Run an existing check and keep what it executed as DEX evidence')
     cmd.add_argument('--repo', default='.')
     cmd.add_argument('--flow-parser')
-    cmd.add_argument('--import-store', metavar='PATH',
-                     help='merge exact-blob observations from another store.json without running a check')
-    cmd.add_argument('--reuse', action='store_true',
-                     help='skip the check when its last pass footprint is unchanged (DEX_FULL=1 runs it anyway)')
+    cmd.add_argument('--import-store', metavar='PATH', help='merge exact-blob observations from another store.json without running a check')
+    cmd.add_argument('--reuse', action='store_true', help='skip the check when its last pass footprint is unchanged (DEX_FULL=1 runs it anyway)')
+    cmd.add_argument('--cmd', action='append', help='repeatable command string for parallel batch observation (one store/footprint save)')
+    cmd.add_argument('--batch-file', default='', help='file of check commands (one per line) for parallel batch observation')
+    cmd.add_argument('--jobs', type=int, default=0, help='parallel workers for --cmd/--batch-file (0 = auto up to 4)')
     cmd.add_argument('argv', nargs='*', help='the check to run, after --')
 
 
 def cli(args):
+    if getattr(args, 'cmd', None) or getattr(args, 'batch_file', ''):
+        from observe_batch import cli_batch
+        return cli_batch(args)
     from js_measurement import verified_flow_parser
     import check_reuse
     root = os.path.realpath(args.repo)
     if getattr(args, 'import_store', None):
-        if args.argv:
-            raise ValueError('Use either --import-store PATH or a check command after --, not both')
+        if args.argv: raise ValueError('Use either --import-store PATH or a check command after --, not both')
         result = import_store(root, args.import_store, _light_snapshot(root, 'HEAD'))
-        print(f"DEX_OBSERVE_IMPORT files={result['files']} newlyObserved={result['newlyObserved']} "
-              f"skipped={result['skipped']} retainedBlobs={result['retainedBlobs']}")
+        print(f"DEX_OBSERVE_IMPORT files={result['files']} newlyObserved={result['newlyObserved']} skipped={result['skipped']} retainedBlobs={result['retainedBlobs']}")
         return
-    if not args.argv:
-        raise ValueError('Provide a check command after -- or use --import-store PATH')
+    if not args.argv: raise ValueError('Provide a check command after -- or use --import-store PATH')
     label = ' '.join(args.argv)
     if args.reuse and os.environ.get('DEX_FULL') != '1' and os.environ.get('DEX_SKIP_WHOLE_DECIDE') != '1':
         carry, same, changed = check_reuse.decide(root, args.argv)
-        if carry:
-            print(f'DEX_REUSED {label}: last pass carried, footprint 100% unchanged')
-            sys.exit(0)
+        if carry: print(f'DEX_REUSED {label}: last pass carried, footprint 100% unchanged'); sys.exit(0)
         print(f"DEX_RERUN {label}: {int(same * 100)}% unchanged; changed: {', '.join(changed[:5])}"
               + (f' (+{len(changed) - 5} more)' if len(changed) > 5 else ''))
     reuse = args.reuse and os.environ.get('DEX_FULL') != '1'
