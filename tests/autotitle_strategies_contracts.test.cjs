@@ -234,6 +234,8 @@ test('Autotitle RuntimeCore helpers and shared fallbacks handle fastTitleOnly, u
         AllOrigins: async () => ({ title: 'Alpha Guide', coverUrl: '' }),
         CorsProxy: async () => { corsCalled = true; return { title: 'Longer Unused Title' }; }
     });
+    assert.equal(fastCtx.normalizeCamofoxResult({ title: '' }), null);
+    assert.equal(fastCtx.normalizeLightpandaResult({ blocked: true }).lightpandaBlocked, true);
     const fastRes = await rt.runSharedFallbackStrategies(fastCtx);
     assert.equal(fastRes.title, 'Alpha Guide');
     assert.equal(corsCalled, false);
@@ -288,6 +290,9 @@ test('Autotitle CoreUtils sanitizes URLs, scores covers/icons, trims suffixes, a
     assert.match(mdHints.coverUrl, /og\.mangadex\.org\/og-image\/manga\//);
 
     assert.equal(u.isLikelyIconUrl('https://a.test/favicon.ico'), true);
+    assert.equal(u.isLikelyIconUrl('https://a.test/portrait.jpg'), false);
+    assert.equal(u.pickBetterCoverUrl('https://a.test/image.jpg', 'https://a.test/thumbnail.jpg'),
+        'https://a.test/thumbnail.jpg');
     assert.equal(u.isRejectedIconUrl('file:///C:/a/favicon.ico'), true);
     assert.equal(u.isLikelyCoverUrl('https://uploads.mangadex.org/covers/1/v1.jpg'), true);
     assert.equal(u.isRejectedCoverUrl('https://cdn.test/no-cover.png'), true);
@@ -311,4 +316,93 @@ test('Autotitle CoreUtils sanitizes URLs, scores covers/icons, trims suffixes, a
     assert.equal(adopted.title, 'Much Better Title');
     assert.equal(adopted.icon, 'https://a.test/favicon.ico');
     assert.equal(adopted.coverUrl, 'https://uploads.mangadex.org/covers/1/v1.jpg');
+});
+
+test('MangaFire prefers a dedicated cover path and demotes default artwork on the same CDN', async () => {
+    const images = [];
+    const sb = makeSandbox({
+        DOMParser: class { parseFromString() { return makeHtmlDoc({ selectors: { img: images } }); } }
+    });
+    sb.EveOS = { Autotitle: { HtmlParse: { fetchJsonViaXhr: async () => ({ contents: '<img>' }) } } };
+    loadAt(sb, 'strategies/mangafire-html.js');
+    const url = 'https://mangafire.to/manga/series.123';
+    const preferred = 'https://cdn.test/cover/jpeg/series.jpg';
+    for (const other of ['https://cdn.test/poster.jpg', 'https://cdn.test/cover/jpeg/default.jpg']) {
+        images.splice(0, images.length, el({ src: other }), el({ src: preferred }));
+        const result = await sb.EveOS.Autotitle.Strategies.MangaFireHtml(url);
+        assert.equal(result.coverUrl, preferred, other);
+    }
+});
+
+test('Bulk AutoTitle limits checked rows to the selection, category and active workspace', () => {
+    const list = {
+        rows: [], set innerHTML(value) { this.rows = []; },
+        appendChild(child) { this.rows.push(child.innerHTML); }
+    };
+    const fields = { bulkTitleList: list, bulkTitleModal: { style: {} }, btnRunBulkTitle: {}, bulkTitleModalTitle: {} };
+    const sb = makeSandbox({
+        config: { activeWorkspace: 'main' },
+        links: [1, 2, 3, 4].map(id => ({
+            id, title: 'Item ' + id, url: 'https://site.test/' + id,
+            workspace: id === 3 ? 'other' : 'main', category: id === 4 ? 'News' : 'Books'
+        })),
+        document: { getElementById: id => fields[id], createElement: () => ({ style: {} }) }
+    });
+    loadAt(sb, 'autotitle-bulk.js');
+    sb.openBulkTitleModal({ categoryName: ' Books ', linkIds: [' 2 ', '2', '3', '4'], title: ' Selected ' });
+    assert.equal(fields.bulkTitleModalTitle.textContent, 'Selected');
+    assert.equal(list.rows.length, 1);
+    assert.match(list.rows[0], /data-id="2"[^>]*checked/);
+    assert.equal(fields.btnRunBulkTitle.disabled, false);
+    sb.openBulkTitleModal('Books', { linkIds: [] });
+    assert.equal(list.rows.length, 0);
+    assert.equal(fields.btnRunBulkTitle.disabled, true);
+    sb.openBulkTitleModal('Books');
+    assert.equal(list.rows.length, 2);
+    assert.equal(fields.btnRunBulkTitle.disabled, false);
+});
+
+test('AutoTitle fast form fills title, icon and both covers without invoking slower fallbacks', async () => {
+    const fields = { newUrl: { value: ' https://site.test/page ' }, newTitle: {}, newIcon: {}, newCoverImage: {}, libImageUrl: {} };
+    const calls = [];
+    const sb = makeSandbox({ document: { getElementById: id => fields[id] }, showToast() {} });
+    loadAt(sb, 'autotitle-core.helpers.js');
+    const ns = sb.EveOS.Autotitle;
+    ns.Strategies = {};
+    ns.RuntimeCore.runBrowserHtmlStrategies = async ctx => {
+        calls.push([ctx.url, ctx.options.fastTitleOnly]);
+        return { title: 'Page', icon: 'site.ico', coverUrl: 'poster.jpg' };
+    };
+    ns.RuntimeCore.runSharedFallbackStrategies = async () => calls.push('fallback');
+    loadAt(sb, 'autotitle-core.orchestrator.js');
+    loadAt(sb, 'autotitle-core.js');
+    loadAt(sb, 'autotitle-ui.js');
+    const button = { innerText: 'Fetch' };
+    await sb.fetchTitle(button);
+    assert.deepEqual(calls, [['https://site.test/page', true]]);
+    assert.equal(fields.newTitle.value, 'Page');
+    assert.equal(fields.newIcon.value, 'site.ico');
+    assert.equal(fields.newCoverImage.value, 'poster.jpg');
+    assert.equal(fields.libImageUrl.value, 'poster.jpg');
+    assert.deepEqual(button, { innerText: 'Fetch', disabled: false });
+});
+
+test('Concurrent headless lookups share a Camofox request after Lightpanda misses and release it on completion', async () => {
+    const calls = [];
+    const sb = makeSandbox({ fetch: async url => {
+        calls.push(url);
+        return { ok: true, json: async () => ({ metadata: { title: 'Book Review' } }) };
+    } });
+    loadAt(sb, 'strategies/camofox.js');
+    sb.EveOS.Autotitle.Strategies.Lightpanda = async () => null;
+    loadAt(sb, 'autotitle-core.helpers.js');
+    loadAt(sb, 'autotitle-core.bridges.js');
+    loadAt(sb, 'autotitle-core.js');
+    const url = 'https://site.test/book';
+    const results = await Promise.all([sb.getTitleFromUrlHeadless(url), sb.getTitleFromUrlHeadless(url)]);
+    assert.deepEqual(results.map(result => result.title), ['Book Review', 'Book Review']);
+    assert.equal(calls.length, 1);
+    assert.equal(new URL(calls[0], url).searchParams.get('url'), url);
+    assert.equal((await sb.getTitleFromUrlHeadless(url)).source, 'Camofox');
+    assert.equal(calls.length, 2);
 });
