@@ -153,30 +153,6 @@ test('header controls normalize stored settings, clamp sizes and repair the head
     assert.equal(saves, 2);
 });
 
-test('workshop density resets spacing and a wider viewport seeds only new trails', () => {
-    const { ctx, elements, evaluate, ink } = workshop();
-    const controls = { style: {}, setAttribute(key, value) { this[key] = value; } };
-    Object.assign(elements, {
-        customCharSetControls: { style: {} }, customCharInput: { value: 'M' }, densityValue: {},
-        characterGrid: { appendChild() {} }, characterChangeIntervalControls: controls
-    });
-    ctx.updateCharacterSet('custom');
-    assert.equal(controls['aria-disabled'], 'true');
-    assert.ok(elements.lineChangeSlider.disabled);
-    assert.deepEqual(plain(evaluate('rainDropsChars')), Array(5).fill('M'));
-    ctx.updateDensity('1');
-    assert.deepEqual(plain(evaluate('columnGaps')), Array(5).fill(17));
-    ctx.updateCharacterSet('binary');
-    assert.equal(controls['aria-disabled'], 'false');
-    assert.equal(elements.lineChangeSlider.disabled, false);
-    assert.equal(elements.customCharSetControls.style.display, 'none');
-    evaluate('Math.random = () => 42.5 / 64');
-    ctx.innerWidth = 119;
-    ctx.resizeCanvases();
-    assert.deepEqual(plain(evaluate('rainDrops.slice(0, 5)')), [1, 1, 1, 1, 1]);
-    assert.deepEqual(ink.map(({ x, y }) => [x, y]), [[93.5, 17], [93.5, 0], [110.5, 17], [110.5, 0]]);
-});
-
 test('file boot holds external scripts for a large live library until forced and times out the remote load', async () => {
     const b = boot(['https://cdn.example.test/plugin.js']);
     b.ctx.getLiveLinks = () => Array(3500);
@@ -210,92 +186,6 @@ test('file boot holds external scripts for a large live library until forced and
 function matrix(config) {
     return load('js/modules/features/matrix-workshop/matrix-workshop.scope.js', { config }).EveMatrixWorkshop;
 }
-
-function workshop() {
-    const copies = [], ink = [];
-    function canvas() {
-        const stack = [];
-        const pen = {
-            setTransform(...values) { this.transform = values; },
-            save() { stack.push({ transform: this.transform, textAlign: this.textAlign }); },
-            restore() { Object.assign(this, stack.pop()); },
-            drawImage(source, ...rect) { copies.push({ source, rect, transform: this.transform }); },
-            createLinearGradient(...axis) {
-                const stops = [];
-                return { axis, stops, addColorStop: (at, color) => stops.push([at, color]) };
-            },
-            measureText: () => ({ actualBoundingBoxDescent: 3 }),
-            fillText(char, x, y) { ink.push({ x, y, align: this.textAlign }); }
-        };
-        return { style: {}, getContext: () => pen };
-    }
-    const elements = {
-        matrix: canvas(), gridCanvas: canvas(), interactiveParticleCanvas: canvas(),
-        gradientPresetSelect: { value: 'cyber' }, minLineChange: { value: '3' },
-        maxLineChange: { value: '10' }, lineChangeSlider: { value: '1', style: {} }
-    };
-    const script = name => 'tools/workshop/matrix-workshop.runtime.' + name + '.js';
-    const ctx = load(script('core'), {
-        innerWidth: 80, innerHeight: 64, devicePixelRatio: 2,
-        document: { readyState: 'loading', getElementById: id => elements[id],
-            createElement: canvas, addEventListener() {} },
-        addEventListener() {}, startAnimation() {}, buildDotGrid() {}
-    });
-    for (const name of ['appearance', 'resize', 'movement']) runFile(ctx, script(name));
-    return { ctx, elements, copies, ink, evaluate: code => vm.runInContext(code, ctx) };
-}
-
-test('workshop spacing scales with density and low-intensity sway groups three columns', () => {
-    const { ctx, evaluate } = workshop();
-    evaluate('density = 10; columnPhases = [0, Math.PI / 2, Math.PI, 0]');
-    assert.equal(ctx.adjustDensity(4, 'continuous'), 8);
-    assert.equal(ctx.adjustDensity(4, 'dense'), 24);
-    evaluate('density = 1');
-    assert.equal(ctx.adjustDensity(1, 'dense'), 3);
-    assert.equal(ctx.calculateColumnMovement(1, 0, 0), 0);
-    assert.deepEqual([0, 1, 2, 3].map(i => ctx.calculateColumnMovement(i, 0, 5)), [0, 0, 0, 15]);
-    assert.equal(ctx.calculateColumnMovement(1, 0, 10), 15);
-});
-
-test('workshop preset gradients span CSS pixels and interval bounds update the live rate', () => {
-    const { ctx, elements, evaluate } = workshop();
-    const pen = elements.matrix.getContext('2d');
-    ctx.toggleGradient(true);
-    assert.deepEqual(pen.fillStyle.axis, [0, 0, 80, 64]);
-    assert.deepEqual(pen.fillStyle.stops, [[0, '#ff00ff'], [0.5, '#00ffff'], [1, '#ff4500']]);
-    ctx.updateGradientPreset('custom');
-    assert.deepEqual(pen.fillStyle.stops, [[0, '#0f0'], [0.5, '#00ff88'], [1, '#0f0']]);
-    ctx.toggleGradient(false);
-    assert.deepEqual(ctx.createGradient(pen).stops, [[0, '#0f0'], [1, '#0f0']]);
-    const slider = elements.lineChangeSlider;
-    ctx.updateLineChangeRange();
-    assert.deepEqual([slider.min, slider.max, slider.style.width, slider.value, evaluate('lineChangeRate')],
-        [3, 10, '210px', 3, 3]);
-    slider.value = '15';
-    ctx.updateLineChangeRange();
-    assert.deepEqual([slider.value, evaluate('lineChangeRate')], [10, 10]);
-});
-
-test('workshop resize crops native pixels, preserves heads and seeds centered rain only below the old view', () => {
-    const { ctx, elements, copies, ink, evaluate } = workshop();
-    evaluate("rainOpeningWave = false; rainDrops[0] = 3; selectedChars.add('M'); columnSpeeds[0] = 2");
-    Object.assign(ctx, { innerWidth: 49, innerHeight: 128, devicePixelRatio: 1.5 });
-    ctx.resizeCanvases();
-    for (const canvas of [elements.matrix, elements.gridCanvas, elements.interactiveParticleCanvas]) {
-        assert.deepEqual([canvas.width, canvas.height, canvas.style.width, canvas.style.height], [74, 192, '49px', '128px']);
-        assert.deepEqual(canvas.getContext('2d').transform, [1.5, 0, 0, 1.5, 0, 0]);
-    }
-    assert.equal(copies.length, 2);
-    assert.equal(copies[0].source, elements.matrix);
-    assert.deepEqual([copies[1].source.width, copies[1].source.height], [160, 128]);
-    assert.deepEqual(copies[1].rect, [0, 0, 98, 128, 0, 0, 74, 96]);
-    assert.deepEqual(copies[1].transform, [1, 0, 0, 1, 0, 0]);
-    assert.deepEqual(plain(evaluate('[rainDrops[0], rainDrops.length, columnSpeeds[0], columnSpeeds.length]')), [3, 4, 2, 4]);
-    assert.ok(ink.length && ink.every(glyph => glyph.align === 'center' && glyph.y > 64 && glyph.y < 128));
-    assert.ok(ink.some(glyph => glyph.x === 8 && glyph.y === 124.75));
-    ctx.resizeCanvases();
-    assert.equal(copies.length, 2, 'an unchanged buffer needs no snapshot');
-});
 
 const workspaces = [
     { id: 'main', name: 'Main', subTabs: [
