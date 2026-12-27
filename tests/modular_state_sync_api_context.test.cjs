@@ -294,3 +294,26 @@ test('contextScopeApi normalizes modes/scopes, filters inactive/hidden tabs, des
     assert.equal(grp.source, 'group-overview');
     assert.match(grp.label, /Group tab "Visible"/);
 });
+
+test('context keeps both ends of an unparseable reference and strips tracking from URLs', () => {
+    const sandbox = vm.createContext({ window: {}, URL });
+    const file = path.join(ROOT, MSS, 'modular-state-sync.api.context.local.shared.js');
+    vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
+    const { compactUrl } = sandbox.window.EveDataStore._modularSync.localContextShared;
+    assert.strictEqual(compactUrl('docs/' + 'x'.repeat(60) + '/end.txt', 24), 'docs/xxxxxxxx.../end.txt');
+    assert.strictEqual(compactUrl('https://example.org/a?utm_source=test&id=5'), 'https://example.org/a?id=5');
+    assert.strictEqual(compactUrl('data:text/plain,unused'), '');
+});
+
+test('text brain budget honors its own setting, clamps extremes and tolerates blocked storage', () => {
+    const ns = { contextScopeApi: {} };
+    const sandbox = vm.createContext({ window: { EveDataStore: { _modularSync: ns } } });
+    const file = path.join(ROOT, MSS, 'modular-state-sync.api.context.transport.js');
+    vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
+    for (const [value, expected] of [['72400', 72400], ['10', 20000], ['900000', 600000]]) {
+        sandbox.window.localStorage = { getItem: key => key === 'geminiTextBrainContextCharBudget' ? value : null };
+        assert.strictEqual(ns.contextTransportApi.textBrainContextBudgetChars(), expected);
+    }
+    sandbox.window.localStorage = { getItem() { throw new Error('blocked'); } };
+    assert.strictEqual(ns.contextTransportApi.textBrainContextBudgetChars(), 200000);
+});

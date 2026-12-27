@@ -98,3 +98,91 @@ test('a shrinking remote Audioflix library is held; the explicit restore applies
     const smallLibrary = loadEngine({ localLinks: links(40), localMusic: 24, remoteState: remote });
     assert.strictEqual(await smallLibrary.ns.pullRemoteState(true), true, 'under 25 local tracks is never held');
 });
+
+function syncModules(names, { ns = {}, ...window } = {}) {
+    window.EveDataStore = { _modularSync: ns };
+    const ctx = vm.createContext({ window, console });
+    for (const name of names) {
+        const filename = path.join(path.dirname(ENGINE_SYNC), 'modular-state-sync.' + name + '.js');
+        vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+    }
+    return { ns, window };
+}
+
+test('a clear journal still blocks sync while selection data is held or unreadable', async () => {
+    let held = '', available = true;
+    const IDBStore = {
+        isAvailable: () => available, get: async () => undefined, setIf: assert.fail,
+        hasKey: async key => key === held
+    };
+    const { ns } = syncModules(['api.context.sync'], { IDBStore });
+    assert.strictEqual(await ns.transactionJournalReady(), true);
+    for (const slot of ['terminal', 'admission', 'prepare', 'core', 'knowledge', 'audio']) {
+        held = 'eve.modular.selection.' + slot + '.v1';
+        assert.strictEqual(await ns.transactionJournalReady(), false, slot);
+    }
+    held = '';
+    available = false;
+    assert.strictEqual(await ns.transactionJournalReady(), false);
+    available = true;
+    IDBStore.hasKey = async () => undefined;
+    assert.strictEqual(await ns.transactionJournalReady(), false);
+});
+
+test('reviewed selection lease rejects overlap and expires as soon as ownership ends', async () => {
+    const { ns } = syncModules(['shared'], {
+        EveModularCaptureCache: { create: () => ({}) },
+        navigator: { locks: { request: async (name, options, take) => take({ name }) } }
+    });
+    const lease = ns.createReviewedSelectionLease(() => 'held');
+    let old;
+    const result = await lease.run({ id: 'r', generation: 3 }, async ticket => {
+        old = ticket;
+        assert.strictEqual(lease.current(ticket, 'r', 3), true);
+        assert.strictEqual(lease.current(ticket, 'r', 4), false);
+        assert.strictEqual(await lease.beforeJournal(assert.fail), 'held');
+        return 'done';
+    });
+    assert.strictEqual(result, 'done');
+    assert.strictEqual(lease.current(old, 'r', 3), false);
+    assert.strictEqual(await lease.beforeJournal(held => held()), true);
+    assert.strictEqual(ns.state.transactionBusy, false);
+});
+
+test('full capture refuses an incomplete section set before yielding or assembling a snapshot', async () => {
+    const { window } = syncModules(['capture.full']);
+    const parts = new Map(['metadata', 'bookmarks', 'library', 'audioflix'].map(key => [key, '{}']));
+    let checkpoints = 0;
+    const prepare = () => window.EveModularCaptureFull.prepare({
+        store: { captureStateSections: () => parts }, captureStructure: () => null,
+        checkpoint: async () => { checkpoints++; return true; }, measure: (_, run) => run()
+    });
+    await assert.rejects(prepare(), /Incomplete owned capture sections/);
+    assert.strictEqual(checkpoints, 0);
+    parts.set('knowledge', '{"saved":true}');
+    const snapshot = await prepare();
+    assert.deepStrictEqual(JSON.parse(snapshot.json).knowledge, { saved: true });
+});
+
+test('layer backup checks compatibility before sending a scoped monitored request', async () => {
+    const sent = [];
+    let allowed = false;
+    const { ns } = syncModules(['api.store'], { ns: {
+        sharedReady: true, engineReady: true, state: {}, isHttpContext: () => true,
+        guardLegacyOperation: async () => allowed,
+        withOperationMonitor: (run, options) => { sent.push(options.kind); return run(); },
+        requestJson: async (route, options) => {
+            sent.push([route, options.method, JSON.parse(options.body)]);
+            return { ok: true, payload: { ok: true, layer: 'folder', destinationPath: 'D:/copy' } };
+        }
+    } });
+    const options = { layer: 'FOLDER', workspaceId: 'w', categoryName: 'Docs', folderId: 'f', destinationPath: ' D:/copy ' };
+    assert.strictEqual((await ns.backupLayer(options)).ok, false);
+    assert.deepStrictEqual(sent, []);
+    allowed = true;
+    const receipt = await ns.backupLayer(options);
+    assert.strictEqual(receipt.destinationPath, 'D:/copy');
+    assert.deepStrictEqual(sent, ['backup', ['/api/eve-state/modular/backup-layer', 'POST', {
+        ...options, layer: 'folder', destinationPath: 'D:/copy', bookmarkId: '', overwrite: false
+    }]]);
+});
