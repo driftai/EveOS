@@ -14,6 +14,8 @@ const URDGrid = {
      * @param {HTMLElement} resultsDiv - The container to display results in
      */
     displayGridResults: function (results, groupBy, resultsDiv) {
+        const esc = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         let html = '';
 
         if (groupBy === 'none') {
@@ -32,7 +34,7 @@ const URDGrid = {
             Object.keys(results).sort().forEach(group => {
                 html += `
                     <div class="result-group">
-                        <h3 class="group-title">${group}</h3>
+                        <h3 class="group-title">${esc(group)}</h3>
                         <div class="results-grid">
                 `;
 

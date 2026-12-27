@@ -14,6 +14,8 @@ const URDList = {
      * @param {HTMLElement} resultsDiv - The container to display results in
      */
     displayListResults: function (results, groupBy, resultsDiv) {
+        const esc = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         let html = '';
 
         if (groupBy === 'none') {
@@ -32,7 +34,7 @@ const URDList = {
             Object.keys(results).sort().forEach(group => {
                 html += `
                     <div class="result-group">
-                        <h3 class="group-title">${group}</h3>
+                        <h3 class="group-title">${esc(group)}</h3>
                         <div class="results-list">
                 `;
 
@@ -58,16 +60,18 @@ const URDList = {
      * @returns {string} - The HTML for the list item
      */
     createResultListItem: function (result) {
-        const title = result.title || result.name || 'Untitled';
-        const description = result.description || 'No description available';
-        const url = result.url || '#';
+        const esc = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const title = esc(result.title || result.name || 'Untitled');
+        const description = esc(result.description || 'No description available');
+        const url = esc(/^https?:\/\//i.test(String(result.url || '')) ? result.url : '#');
 
         return `
             <div class="result-list-item">
                 <div class="result-content">
                     <h3 class="result-title">${title}</h3>
                     <p class="result-description">${description}</p>
-                    <a href="${url}" target="_blank" rel="noopener noreferrer" class="result-link" onclick="if(window.PopupManager && window.PopupManager.openPopup) { event.preventDefault(); event.stopPropagation(); PopupManager.openPopup('${url.replace(/'/g, "\\'")}', '${title.replace(/'/g, "\\'")}'); return false; }">
+                    <a href="${url}" data-title="${title}" target="_blank" rel="noopener noreferrer" class="result-link" onclick="if(window.PopupManager && window.PopupManager.openPopup) { event.preventDefault(); event.stopPropagation(); PopupManager.openPopup(this.getAttribute('href'), this.dataset.title); return false; }">
                         ${url}
                         <span class="external-link-icon">↗</span>
                     </a>

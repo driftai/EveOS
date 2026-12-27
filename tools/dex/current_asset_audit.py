@@ -74,7 +74,7 @@ _FAST_ASSET_GRAPH = {**_DERIVED_PRODUCERS,
 _DISCOVERY_GRAPH = {**_FAST_ASSET_GRAPH, 'tools/dex/qualification_log_evidence.py': '1f1453a3b93a9b74097da255ac40a5b8826a61a0'}
 def _fixed(graph):
     return {p: oid for p, oid in graph.items() if p not in DERIVED}
-_URD_GRID_GRAPH = {**_DISCOVERY_GRAPH, 'tools/dex/qualification_log_evidence.py': '51971f46d9b92009fb08955889526630d927eaea'}
+_URD_GRID_GRAPH = {**_DISCOVERY_GRAPH, 'tools/dex/qualification_log_evidence.py': '5791b46e34a283e43633e41f64cd1217c6250749'}
 OWNERS = _fixed(_URD_GRID_GRAPH)
 
 

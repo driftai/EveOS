@@ -162,4 +162,14 @@ test('scraped source and result cards keep hostile URLs and titles out of inline
     assert.match(card, /openPopup\(this\.getAttribute\('href'\), this\.dataset\.title\)/);
     assert.ok(!/alert\([234]\);\/\/'/.test(card), 'no field breaks out of a handler string');
     assert.match(grid.createResultCard({ url: 'https://ok.test/a', title: 'Ok' }), /href="https:\/\/ok\.test\/a"/);
+    const list = load('js/modules/features/scraper/ui/ui-result-display/components/urd-list.js').URDList;
+    const item = list.createResultListItem({ title: "<i>a'); alert(5);//", url: 'javascript:alert(6)' });
+    assert.match(item, /href="#"/);
+    assert.match(item, /&lt;i&gt;/);
+    assert.ok(!/alert\([56]\);\/\/'/.test(item));
+    for (const [api, show] of [[grid, 'displayGridResults'], [list, 'displayListResults']]) {
+        const div = { innerHTML: '' };
+        api[show]({ '<img src=x onerror=alert(7)>': [{ title: 'r', url: 'https://ok.test' }] }, 'source', div);
+        assert.match(div.innerHTML, /&lt;img src=x onerror=alert\(7\)&gt;/, show + ' escapes group titles');
+    }
 });

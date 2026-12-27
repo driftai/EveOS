@@ -295,7 +295,7 @@ _MERGED_EVENT_BUS = {**EVENT_BUS_GENERATIONS[2],
     _DESKTOP_COLLECTOR:'3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518'}
 _DISCOVERY_EVENT_BUS = {**_MERGED_EVENT_BUS, EVENT_BUS_ARGV[1]:'d2b63e9805cb78ff616289de8f80c040ad95a8e0',
     'js/config/manifest/scripts.parts/11-scraper.search.js':'f115dcd685c1b0554a5e7b75df3cfca46397bdc0'}
-EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, {**_DISCOVERY_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.search.js':'74f753177c2233d3ddaa7abda6afe12fdefccd7f'})  # last: urd-grid cache-bust only (Drift OK 2026-12-26)
+EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, {**_DISCOVERY_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.search.js':'e14d18fc1e9e74c6189429d9bced9e638da5ccd7'})  # last: urd-grid cache-bust only (Drift OK 2026-12-26)
 EVENT_BUS_DERIVED = frozenset({EVENT_BUS_ARGV[1], _DESKTOP_EXECUTION, _DESKTOP_COLLECTOR})  # owner-retired pins (2026-12-24): checked against Git at head
 def event_bus_owner_generation(exact):
     return (any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
