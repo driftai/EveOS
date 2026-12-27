@@ -58,7 +58,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/bookmark-folders/bookmark-folders.management.mutations.cross-scope.js?v=8eb4526e8a7a",
     "js/modules/features/bookmark-folders/bookmark-folders.management.mutations.js?v=fb3bbaca05bd",
     "js/modules/features/bookmark-folders/bookmark-folders.management.drop.actions.js?v=6c064dc6afa4",
-    "js/modules/features/bookmark-folders/bookmark-folders.management.drop.js?v=0f8c82ea4c53",
+    "js/modules/features/bookmark-folders/bookmark-folders.management.drop.js?v=e897fffc70b6",
     "js/modules/features/bookmark-folders/bookmark-folders.management.js?v=802b46f0c988",
     "js/modules/features/bookmark-folders/bookmark-folders.behavior.js?v=3e7cb4728f96",
     "js/modules/features/bookmark-folders/bookmark-folders.actions.js?v=a3b744f945b2",

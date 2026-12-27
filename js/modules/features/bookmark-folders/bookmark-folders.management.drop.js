@@ -9,14 +9,11 @@ window.EveBookmarkFolders = window.EveBookmarkFolders || {};
 
     if (!window.__eveBookmarkFolderEditorBinding) {
         window.__eveBookmarkFolderEditorBinding = true;
-        document.addEventListener('input', (event) => {
-            if (event.target?.id !== 'newCategory') return;
-            refreshEditorFolderSelect();
-        });
-        document.addEventListener('change', (event) => {
-            if (event.target?.id !== 'newCategory') return;
-            refreshEditorFolderSelect();
-        });
+        const refreshCategoryFolders = (event) => {
+            if (event.target?.id === 'newCategory') api.refreshEditorFolderSelect();
+        };
+        document.addEventListener('input', refreshCategoryFolders);
+        document.addEventListener('change', refreshCategoryFolders);
     }
 
     api.dropReady = true;

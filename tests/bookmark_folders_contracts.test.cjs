@@ -34,6 +34,80 @@ function makeBaseContext(overrides = {}) {
     return ctx;
 }
 
+function folderContext(config = {}, bookmarkFolders = {}, document) {
+    const ctx = makeBaseContext({
+        window: { eveState: { config, bookmarkFolders } },
+        globals: document ? { document } : {}
+    });
+    const load = (...names) => {
+        for (const name of names) loadInto(ctx, BF_DIR + '/bookmark-folders.' + name + '.js');
+    };
+    load('shared.store', 'shared.library', 'shared');
+    return { api: ctx.window.EveBookmarkFolders, load, ctx };
+}
+
+test('card task changes return the effective state and stay scoped to the workspace', () => {
+    const { api, load } = folderContext();
+    load('behavior');
+    assert.equal(api.setCardTaskEnabled('work', 'Docs', false), false);
+    assert.equal(api.isCardTaskEnabled('work', 'Docs'), false);
+    assert.equal(api.isCardTaskEnabled('home', 'Docs'), true);
+    assert.equal(api.setCardTaskEnabled('work', 'Docs', true), true);
+    assert.equal(api.isCardTaskEnabled('work', 'Docs'), true);
+});
+
+test('folder view keeps assigned links out of the root and falls back for missing folders', () => {
+    const { api, load } = folderContext({}, { 'work::Docs': { nodes: [{ id: 'active', name: 'Current' }] } });
+    load('view');
+    const assigned = { id: 'one', folderId: 'active' };
+    const missing = { id: 'two', folderId: 'removed' };
+    const view = api.buildFolderView('work', 'Docs', [assigned, missing], { skipGhosts: true });
+    assert.deepEqual(Array.from(view.folderLinks.get('active')), [assigned]);
+    assert.deepEqual(Array.from(view.rootLinks), [missing]);
+});
+
+test('locked True Value links stay out of percentage buckets', () => {
+    const { api, ctx, load } = folderContext();
+    ctx.window.EveTrueValue = { computeTrueValues: () => ({
+        locked: { locked: true, percent: 110 }, high: { percent: 101 },
+        near: { percent: 95 }, low: { percent: 94 }
+    }) };
+    load('ghost-sensors.helpers');
+    const activeLinks = ['locked', 'high', 'near', 'low'].map(id => ({ id, url: 'https://example.org/' + id }));
+    const state = api._ghostSensorsHelpers.computeGhostDerivedState({ activeLinks, workspaceId: 'work', categoryName: 'Docs' });
+    assert.deepEqual(Array.from(state.tvLockedLinks), [activeLinks[0]]);
+    assert.deepEqual(Array.from(state.tvAboveTrueLinks), [activeLinks[1]]);
+    assert.deepEqual(Array.from(state.tvNearTrueLinks), [activeLinks[2]]);
+    assert.deepEqual(Array.from(state.tvBelowTrueLinks), [activeLinks[3]]);
+});
+
+test('category input and change refresh the editor folder list after actions load', () => {
+    const listeners = new Map();
+    const newCategory = { id: 'newCategory', value: 'Docs' };
+    const newFolderId = { value: 'drafts' };
+    const document = {
+        getElementById: id => ({ newCategory, newFolderId })[id],
+        addEventListener: (name, callback) => listeners.set(name, callback),
+        createElement: () => ({ get outerHTML() { return '<option>' + this.textContent + '</option>'; } })
+    };
+    const { load } = folderContext({ activeWorkspace: 'work' }, {
+        'work::Docs': { nodes: [{ id: 'drafts', name: 'Drafts' }] },
+        'work::Books': { nodes: [{ id: 'read', name: 'Reading' }] }
+    }, document);
+    load('management.editor', 'management.drop');
+    assert.equal(listeners.size, 0);
+    load('management.mutations.basic', 'management.mutations.cross-scope', 'management.mutations',
+        'management.drop.actions', 'management.drop');
+    listeners.get('input')({ target: newCategory });
+    assert.match(newFolderId.innerHTML, /Drafts/);
+    assert.equal(newFolderId.value, 'drafts');
+    newCategory.value = 'Books';
+    listeners.get('change')({ target: newCategory });
+    assert.match(newFolderId.innerHTML, /Reading/);
+    assert.doesNotMatch(newFolderId.innerHTML, /Drafts/);
+    assert.equal(newFolderId.value, '');
+});
+
 test('bookmark-folders.shared.derived.normalize normalizes lists, languages, and status labels', () => {
     const ctx = makeBaseContext();
     loadInto(ctx, `${BF_DIR}/bookmark-folders.shared.derived.normalize.js`);
