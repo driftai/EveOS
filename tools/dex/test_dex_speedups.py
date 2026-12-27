@@ -231,6 +231,9 @@ class DexSpeedupsTests(unittest.TestCase):
         self.assertTrue(usefulness.is_test('tools/World-Book/tools/World-Portal/tests/orogen.test.mjs'))
         self.assertFalse(usefulness.is_test('tools/WatchFusion/src/room-sync.js'))
         self.assertFalse(usefulness.is_test('tools/dex/cell_report.py'))
+        self.assertTrue(usefulness.is_test('tools/extensions/qualify-browser.cjs'))
+        self.assertFalse(usefulness.is_test('js/modules/features/audioflix/audioflix.spotify.any-browser.js'))
+        self.assertFalse(usefulness.is_test('tools/extensions/assemble.cjs'))
 
     def test_select_routes_prefers_whole_py_suite_over_same_module_cases_and_skips_static_audits(self):
         routes = {

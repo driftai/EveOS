@@ -26,7 +26,7 @@ def is_test(path):
             or any(seg in path for seg in NOT_PRODUCT_SEGMENTS)
             or name.startswith('test_')
             or any(tag in name for tag in ('.test.', '.spec.', '.smoke.', '-smoke.', '_smoke.', '-regression.'))
-            or name.endswith('_test.py'))
+            or name.endswith('_test.py') or (path.startswith('tools/extensions/') and name.endswith('-browser.cjs')))
 
 def area(path):
     parts = path.split('/')
