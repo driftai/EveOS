@@ -90,8 +90,47 @@ test('API search renders only the current provider claim and reports cache hits 
     assert.equal(counter.textContent, '1');
 });
 
+test('provider failures escape the error and still render usable partial results', async () => {
+    const { search } = runtime();
+    const target = { id: 'results', style: {} }, rendered = [];
+    const meta = { error: { message: '<offline>' }, summary: { totalResults: 0 } };
+    const sources = { kitsuAnime: ['Sky'] };
+    search.resolveApiSearchData = async () => ({ meta, allSources: sources });
+    search.renderProviderResultsSubset = data => { rendered.push(data); return data; };
+    assert.equal(await search.runSearch('sky', target), null);
+    assert.match(target.innerHTML, /&lt;offline&gt;/);
+    assert.doesNotMatch(target.innerHTML, /<offline>/);
+    assert.deepEqual(rendered, []);
+    meta.summary.totalResults = 1;
+    assert.equal((await search.runSearch('sky', target)).sources, sources);
+    assert.deepEqual(rendered, [sources]);
+});
+
+test('only the latest Unidex search refreshes saved sources and completes the progress indicator', async () => {
+    const { ctx, search } = runtime();
+    const events = [], progress = [], target = { id: 'results', style: {} };
+    ctx.window.WikiManager = {
+        refreshCacheStores: () => events.push('refresh'),
+        renderWikiEntryList: cached => events.push(['wiki', cached]),
+        renderFandomDomainList: cached => events.push(['fandom', cached])
+    };
+    search.resolveApiSearchData = async () => ({ meta: { summary: { totalResults: 2 } } });
+    search.resolveKnowledgeSearchData = async source => ({ meta: { summary: { totalResults: source === 'fandom' ? 1 : 0 } } });
+    search.renderUnifiedSearchResults = data => events.push(data.query);
+    const options = { loadingCallback: (...args) => progress.push(args) };
+    const stale = search.runUnifiedSearch('old', target, null, options);
+    const current = search.runUnifiedSearch('new', target, null, options);
+    assert.equal(await stale, null);
+    assert.equal((await current).query, 'new');
+    assert.deepEqual(events, ['new', 'refresh', ['wiki', true], ['fandom', true]]);
+    assert.deepEqual(progress.filter(([show]) => !show).map(([show, id, msg, stats]) => [id, msg, { ...stats }]),
+        [['results', 'Search Unidex complete', { totalWikis: 3, wikisSearched: 3, resultsFound: 3 }]]);
+});
+
 test('knowledge cache retains undated populated entries and ranks scoped offline results', async () => {
     const { ctx, search } = runtime();
+    assert.equal(search.stripKnowledgeSourceSuffix(' Sky | Wikipedia ', ''), 'Sky | Wikipedia');
+    assert.equal(search.stripKnowledgeSourceSuffix(' Sky | Wikipedia ', 'Wikipedia'), 'Sky');
     const excerpt = { title: 'Star', isTextMatch: true, matchNumber: 3 };
     assert.equal(search.resolveKnowledgeResultTitle(excerpt, 'wikipedia'), 'Star · Excerpt 3');
     assert.equal(search.resolveKnowledgeResultTitle({ ...excerpt, matchNumber: 0 }, 'wikipedia'), 'Star · Excerpt');
@@ -148,6 +187,9 @@ test('display modules can load first and retain their mappings when helpers arri
             assert.ok(meta.tags.includes('theme label'));
         }
         if (name === 'comick') {
+            assert.equal(display[method]({ ...item, country: 'kr' }).mediaType, 'Manhwa');
+            assert.equal(display[method]({ ...item, country: 'cn' }).mediaType, 'Manhua');
+            assert.equal(display[method](item).mediaType, 'Manga');
             const genres = [{ md_genres: { name: 'Adventure' } }, { label: 'Comedy' }];
             assert.deepEqual([...display[method]({ ...item, genres }).genres], ['Adventure', 'Comedy']);
             for (const [done, label] of [[true, 'Completed'], [false, 'Ongoing']]) {
@@ -155,6 +197,23 @@ test('display modules can load first and retain their mappings when helpers arri
             }
         }
     }
+});
+
+test('AniList manga results reach their own section with cache and selection state intact', () => {
+    const { ctx, api } = runtime();
+    const cards = [], select = () => {};
+    const element = () => ({ children: [], classList: { add() {} }, appendChild(el) { this.children.push(el); } });
+    ctx.document.createElement = element;
+    api.CardUI = { createMangaCard: (data, parent, handler) => cards.push([data.title, data.isCached, parent, handler]) };
+    const adapters = ['utils', 'jikan', 'kitsu', 'anilist', 'comick', 'mangadex', 'mangaupdates',
+        'tvmaze', 'itunes', 'wlnupdates', 'openlibrary'];
+    load(ctx, ...adapters.map(name => 'display-' + name), 'display');
+    const grid = element(), media = [{ title: { english: 'Blue' }, type: 'MANGA' }];
+    api.Display.displayResults({ anilistManga: { data: { Page: { media } } } }, grid, select, { isCached: true });
+    assert.equal(grid.children.length, 1);
+    const [summary, body] = grid.children[0].children;
+    assert.match(summary.innerHTML, /AniList Manga.*1 result/);
+    assert.deepEqual(cards, [['Blue', true, body, select]]);
 });
 
 test('provider adapters encode queries, join known categories and preserve empty results', async () => {
@@ -210,7 +269,9 @@ test('API Core waits for its runtime and rejects HTTP errors even if the status 
     });
     const api = load(ctx, 'api-core');
     assert.equal(api.Core, undefined);
+    ctx.config = { bridges: { corsProxyUrl: ' https://proxy.test/?url= ' } };
     load(ctx, 'api-core.shared', 'api-core.fetch', 'api-core.wikimedia', 'api-core');
+    assert.equal(api.Core.PROXY_URL, 'https://proxy.test/?url=');
     const rt = api.CoreRuntime;
     let reads = 0;
     ctx.fetch = async () => ({ ok: false, json() { reads++; return { status: 'ok' }; } });
@@ -250,6 +311,46 @@ test('live preference sync respects keyboard focus and binds a single change han
     toggle.checked = false;
     await handlers[0][1]();
     assert.deepEqual(events, [['Books', false], 'filter']);
+});
+
+test('search settings save to the current category and update the scraper controls', async () => {
+    const { ctx, api, search } = runtime();
+    load(ctx, 'components/api-manager-prefs', 'components/api-manager-ui-core', 'components/api-manager-ui-panels');
+    const saves = [];
+    api.Cache = {
+        loadPrefs: async () => ({ ttlMs: 3600000, liveResults: false }),
+        savePrefs: (patch, category) => saves.push([category, { ...patch }])
+    };
+    const input = props => ({ ...props, addEventListener(type, handler) { this[type] = handler; } });
+    const live = input({ checked: false }), ttl = input({ value: '3600000' });
+    const form = { '[data-api-live-toggle="search"]': live, '[data-api-ttl-select="search"]': ttl };
+    const mirror = { checked: false }, mirrorTtl = {};
+    const controls = { '[data-api-live-toggle="scraper"]': mirror, '[data-api-ttl-select="scraper"]': mirrorTtl };
+    ctx.document.querySelectorAll = key => controls[key] ? [controls[key]] : [];
+    search.wireUnifiedCacheList = () => {};
+    await search.renderSearchUI({ querySelector: key => form[key], querySelectorAll: () => [] }, {}, ' Books ');
+    assert.equal(mirrorTtl.value, '3600000');
+    live.checked = true;
+    await live.change();
+    ttl.value = '7200000';
+    await ttl.change();
+    assert.deepEqual(saves, [['Books', { liveResults: true }], ['Books', { ttlMs: 7200000 }]]);
+    assert.equal(mirror.checked, true);
+    assert.equal(mirrorTtl.value, '7200000');
+});
+
+test('Unidex result buttons forward trimmed destinations and ignore empty links', () => {
+    const { ctx, search } = runtime();
+    load(ctx, 'components/api-manager-ui-unidex.results');
+    const calls = [], event = {};
+    const attrs = { 'data-unidex-link-url': ' https://site.test/page ', 'data-unidex-link-category': ' Books ' };
+    const button = { getAttribute: key => attrs[key], addEventListener(type, fn) { this[type] = fn; } };
+    search.handleResultLinkClick = (e, href, title, options) => calls.push([e, href, title, options.categoryName]);
+    search.bindUnifiedResultLinks({ querySelectorAll: key => key === '[data-unidex-link-button="1"]' ? [button] : [] });
+    button.click(event);
+    attrs['data-unidex-link-url'] = ' ';
+    button.click(event);
+    assert.deepEqual(calls, [[event, 'https://site.test/page', 'Search Result', 'Books']]);
 });
 
 test('Unidex excludes empty sources and resolves a cache group again at click time', async () => {
