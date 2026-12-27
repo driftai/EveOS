@@ -1,11 +1,58 @@
 'use strict';
 
 const path = require('path');
+const fs = require('node:fs');
 const { launchChromiumOrConnect } = require('./playwright-browser');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const feature = (...parts) => path.join(ROOT, 'js', 'modules', 'features', 'world-book', ...parts);
 const expect = (value, message) => { if (!value) throw new Error(message); };
+
+// Supply named scripts for browser coverage without a live HTTP server.
+async function loadFeature(page, file) {
+    const url = 'http://localhost/js/modules/features/world-book/' + file;
+    await page.route(url, route => route.fulfill({
+        contentType: 'application/javascript', body: fs.readFileSync(feature(file), 'utf8')
+    }));
+    await page.addScriptTag({ url });
+}
+
+async function checkCompanion(page, errors) {
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('popup', popup => popup.on('pageerror', error => errors.push(error.message)));
+    await loadFeature(page, 'world-book.narration.companion.js');
+    await page.evaluate(() => {
+        Object.defineProperty(window, 'documentPictureInPicture', { value: undefined });
+        window.__smoke = { commands: [] };
+        window.EveWorldBookNarrationBridge = {
+            broadcastCommand(action, options) { window.__smoke.commands.push([action, options]); }
+        };
+    });
+    const [popup, mode] = await Promise.all([
+        page.waitForEvent('popup', { timeout: 5000 }),
+        page.evaluate(() => window.EveWorldBookNarrationCompanion.open({
+            source: { title: 'Field notes' }, passageCount: 2, index: 1, status: 'playing',
+            overallRatio: 1.2, passageDuration: 150, passageRatio: 0.5, output: 'audioflix'
+        }))
+    ]);
+    expect(mode === 'popup', 'Companion did not use the popup fallback');
+    const play = popup.locator('[data-reader-action="play"]');
+    expect(await play.textContent() === 'Pause', 'A playing passage should offer Pause');
+    expect(await popup.locator('[data-reader-time]').textContent() === '1:15 / 2:30', 'Wrong passage clock');
+    expect(await popup.locator('[data-reader-progress]').inputValue() === '1000', 'Progress exceeded the slider');
+    expect(await popup.locator('[data-reader-route]').textContent() === 'Audioflix native output', 'Wrong reader output');
+    await play.click();
+    const commands = await page.evaluate(() => window.__smoke.commands);
+    expect(commands.length === 1 && commands[0][0] === 'pause' && commands[0][1].queueIfUnavailable === false,
+        'Playback click must send one immediate pause');
+    await popup.locator('[data-reader-action="collapse"]').click();
+    expect(await popup.locator('[data-reader-time]').isHidden(), 'Collapse did not hide the timeline');
+    await Promise.all([
+        popup.waitForEvent('close', { timeout: 3000 }),
+        popup.locator('[data-reader-action="close"]').click()
+    ]);
+    expect(await page.evaluate(() => window.EveWorldBookNarrationCompanion.getMode() === ''), 'Stale companion surface');
+}
 
 async function main() {
     const launched = await launchChromiumOrConnect({ headless: true });
@@ -13,6 +60,7 @@ async function main() {
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     try {
+        await page.route('http://127.0.0.1:8766/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
         await page.setContent('<!doctype html><html><body><textarea id="notes-area"></textarea><button class="topbar-notes-world-book-btn"></button></body></html>');
         await page.addStyleTag({ path: feature('world-book.css') });
         await page.addStyleTag({ path: feature('world-book.offline.css') });
@@ -118,7 +166,7 @@ async function main() {
             'world-book.notes.lifecycle.js', 'world-book.notes.backup.js', 'world-book.notes.editor-tools.js',
             'world-book.notes.operations.js', 'world-book.notes.workspace.js', 'world-book.overlay.template.js',
             'world-book.overlay.js'
-        ]) await page.addScriptTag({ path: feature(file) });
+        ]) await loadFeature(page, file);
 
         await page.evaluate(() => window.EveWorldBook.open('world'));
         await page.locator('[data-world-book-server-toggle]').click();
@@ -127,6 +175,14 @@ async function main() {
         expect(!await page.evaluate(() => window.__smoke.worldRunning), 'Visible Stop World Book button did not stop World Book');
 
         await page.locator('[data-world-book-view="notes"]').click();
+        const scratchpad = page.locator('[data-world-book-notes]');
+        await scratchpad.fill('unsaved local typing');
+        await page.evaluate(async () => {
+            document.querySelector('#notes-area').value = 'stale copy';
+            await window.EveWorldBook.rehydrate();
+        });
+        expect(await scratchpad.inputValue() === 'unsaved local typing', 'Resume replaced focused scratchpad text');
+        expect(await scratchpad.evaluate(node => node === document.activeElement), 'Resume lost scratchpad focus');
         const handoff = await page.evaluate(() => {
             const writes = [], editor = document.querySelector('[data-world-book-notes]');
             const write = label => ({saveText:(key,text) => { writes.push([label,key,text]); return true; }});
@@ -156,6 +212,11 @@ async function main() {
         await page.locator('button[data-eve-notes-mode="files"]').click();
         await page.waitForFunction(() => window.__smoke.notesRunning && document.querySelector('[data-eve-notes-list] [data-path="test.txt"]'));
         expect(await page.locator('button[data-eve-notes-mode="files"]').getAttribute('aria-selected') === 'true', 'Notepad files tab did not activate');
+        await page.locator('[data-eve-notes-track]').click();
+        expect(await page.locator('[data-eve-notes-track-path]').evaluate(node => node === document.activeElement),
+            'An empty path should focus the path field');
+        expect(await page.locator('[data-eve-notes-status-toast]').textContent() === 'Enter a .txt, .md, or folder path first.',
+            'Track path did not explain the missing input');
 
         await page.locator('button[data-eve-notes-mode="spatial"]').click();
         expect(await page.locator('button[data-eve-notes-mode="spatial"]').getAttribute('aria-selected') === 'true', 'Spatial Notes tab did not activate');
@@ -280,10 +341,17 @@ async function main() {
         await page.waitForFunction(() => window.__smoke.saved === 'saved only after explicit reopen');
         expect(await page.evaluate(() => window.__smoke.writeRequests === 4 && window.__smoke.writePaths.at(-1) === 'Ideas/renamed.md'),
             'Explicitly reopened note did not save through its fresh new-path identity');
+        await page.evaluate(() => window.EveWorldBook.close());
+        expect(await page.locator('#notes-world-book-overlay').getAttribute('aria-hidden') === 'true', 'Notes stayed open');
+        // Finish the Notes context before the popup starts its own renderer coverage.
+        await page.context().close();
+        const companion = await launched.browser.newPage();
+        try { await checkCompanion(companion, pageErrors); }
+        finally { await companion.context().close(); }
         expect(pageErrors.length === 0, `Notes browser emitted page errors: ${pageErrors.join(' | ')}`);
         console.log('NOTES_WORLDBOOK_BROWSER_SMOKE_OK');
     } finally {
-        await page.close();
+        if (!page.isClosed()) await page.context().close();
         await launched.browser.close();
     }
 }

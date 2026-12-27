@@ -1,5 +1,5 @@
 'use strict';
-// Pure state logic behind header controls and the Matrix workshop scope picker.
+// State and rendering contracts for classic scripts in an isolated browser realm.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,11 +9,113 @@ const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
+function runFile(ctx, rel) {
+    const abs = path.join(ROOT, rel);
+    vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
+}
+
+// Start the complete loader through DOMContentLoaded. Advance only timers the
+// loader scheduled, keeping script completion independent of insertion order.
+function boot(scripts, href = 'file:///fixture/EveOS.html') {
+    const appended = [], timers = [], events = {}, idle = [];
+    let now = 100, initializations = 0;
+    const ctx = load('js/script-loader.js', {
+        URL, location: new URL(href), Date: { now: () => now },
+        EveModuleManifest: { scripts }, EveCoreStartupAdmission: () => true,
+        EveScriptLoaderBootstrap: { getReloadAttempts: () => 0, clearReloadAttempts() {} },
+        performance: { mark() {}, measure() {}, now: () => now },
+        loadData: () => true, ScraperInit: { init() { initializations++; } },
+        addEventListener(name, fn) { events[name] = fn; },
+        requestIdleCallback(fn) { idle.push(fn); },
+        setTimeout(fn, ms) { const task = { fn, ms }; timers.push(task); return task; },
+        clearTimeout(task) { timers.splice(timers.indexOf(task), 1); },
+        document: {
+            readyState: 'loading', visibilityState: 'visible',
+            addEventListener(name, fn) { events[name] = fn; },
+            body: { addEventListener() {}, getElementsByTagName: () => [] },
+            head: { appendChild: element => appended.push(element) },
+            createElement: () => ({ async: true })
+        }
+    });
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    return { ctx, appended, events, timers, idle, settle, count: () => initializations,
+        async advance(ms) {
+            const task = timers.shift();
+            assert.equal(task?.ms, ms);
+            now += ms;
+            task.fn();
+            await settle();
+        }
+    };
+}
+
+test('file bootstrap yields between ordered batches and waits for the slowest script before advancing', async () => {
+    const files = Array.from({ length: 80 }, (_, i) => 'js/part-' + i + '.js');
+    const b = boot(files);
+    const ready = b.events.DOMContentLoaded();
+    for (let i = 0; i < files.length; i += 12) {
+        const batch = b.appended.slice(i);
+        assert.deepEqual(batch.map(s => s.src), files.slice(i, i + 12));
+        assert.ok(batch.every(s => s.async === false));
+        for (const script of batch.slice(1).reverse()) script.onload();
+        await b.settle();
+        assert.equal(b.timers.length, 0);
+        assert.equal(b.count(), 0);
+        batch[0].onload();
+        await b.settle();
+        if (i + 12 < files.length) await b.advance(3);
+    }
+    await ready;
+    assert.equal(b.count(), 1);
+    const remote = boot(files, 'https://example.test/');
+    const done = remote.events.DOMContentLoaded();
+    assert.deepEqual(remote.appended.map(s => s.src), files);
+    remote.appended.forEach(s => s.onload());
+    await done;
+});
+
+test('deferred loader pauses when hidden or rendering and resumes once with accurate failure counts', async () => {
+    const files = Array.from({ length: 5 }, (_, i) => 'js/scraper/part-' + i + '.js');
+    const b = boot([files[0], 'js/core.js', ...files.slice(1)]);
+    const ready = b.events.DOMContentLoaded();
+    assert.deepEqual(b.appended.map(s => s.src), ['js/core.js']);
+    b.appended[0].onload();
+    await ready;
+    b.ctx.document.visibilityState = 'hidden';
+    b.idle.shift()();
+    const state = b.ctx.__EVE_DEFERRED_SCRIPT_STATE;
+    assert.equal(state.pausedReason, 'hidden');
+    b.ctx.document.visibilityState = 'visible';
+    b.ctx._eveDashRenderPending = true;
+    await b.advance(1200);
+    assert.equal(state.pausedReason, 'dashboard-render');
+    assert.equal(b.appended.length, 1);
+    b.ctx._eveDashRenderPending = false;
+    await b.advance(800);
+    assert.equal(state.pausedReason, '');
+    b.idle.shift()();
+    await b.settle();
+    assert.deepEqual(b.appended.slice(1).map(s => s.src), files.slice(0, 4));
+    assert.deepEqual([state.batchSize, state.remaining, state.phase], [4, 5, 'normal']);
+    b.appended[1].onerror({});
+    b.appended.slice(2).forEach(s => s.onload());
+    await b.settle();
+    assert.deepEqual([state.loaded, state.failed, state.remaining, state.lastPauseMs], [3, 1, 1, 300]);
+    assert.equal(b.count(), 0);
+    const completion = b.ctx.__loadDeferredScriptsNow();
+    await b.advance(300);
+    assert.deepEqual(b.appended.slice(1).map(s => s.src), files);
+    b.appended.at(-1).onload();
+    await completion;
+    assert.deepEqual([state.loaded, state.failed, state.remaining, b.count()], [4, 1, 0, 1]);
+    assert.equal(b.ctx.__eveAllScriptsLoaded, true);
+    assert.ok(state.completedAt > state.startedAt);
+});
+
 function load(rel, globals = {}) {
     const ctx = vm.createContext({ ...globals });
     ctx.window = ctx;
-    const abs = path.join(ROOT, rel);
-    vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
+    runFile(ctx, rel);
     return ctx;
 }
 
@@ -54,6 +156,92 @@ test('header controls normalize stored settings, clamp sizes and repair the head
 function matrix(config) {
     return load('js/modules/features/matrix-workshop/matrix-workshop.scope.js', { config }).EveMatrixWorkshop;
 }
+
+function workshop() {
+    const copies = [], ink = [];
+    function canvas() {
+        const stack = [];
+        const pen = {
+            setTransform(...values) { this.transform = values; },
+            save() { stack.push({ transform: this.transform, textAlign: this.textAlign }); },
+            restore() { Object.assign(this, stack.pop()); },
+            drawImage(source, ...rect) { copies.push({ source, rect, transform: this.transform }); },
+            createLinearGradient(...axis) {
+                const stops = [];
+                return { axis, stops, addColorStop: (at, color) => stops.push([at, color]) };
+            },
+            measureText: () => ({ actualBoundingBoxDescent: 3 }),
+            fillText(char, x, y) { ink.push({ x, y, align: this.textAlign }); }
+        };
+        return { style: {}, getContext: () => pen };
+    }
+    const elements = {
+        matrix: canvas(), gridCanvas: canvas(), interactiveParticleCanvas: canvas(),
+        gradientPresetSelect: { value: 'cyber' }, minLineChange: { value: '3' },
+        maxLineChange: { value: '10' }, lineChangeSlider: { value: '1', style: {} }
+    };
+    const script = name => 'tools/workshop/matrix-workshop.runtime.' + name + '.js';
+    const ctx = load(script('core'), {
+        innerWidth: 80, innerHeight: 64, devicePixelRatio: 2,
+        document: { readyState: 'loading', getElementById: id => elements[id],
+            createElement: canvas, addEventListener() {} },
+        addEventListener() {}, startAnimation() {}, buildDotGrid() {}
+    });
+    for (const name of ['appearance', 'resize', 'movement']) runFile(ctx, script(name));
+    return { ctx, elements, copies, ink, evaluate: code => vm.runInContext(code, ctx) };
+}
+
+test('workshop spacing scales with density and low-intensity sway groups three columns', () => {
+    const { ctx, evaluate } = workshop();
+    evaluate('density = 10; columnPhases = [0, Math.PI / 2, Math.PI, 0]');
+    assert.equal(ctx.adjustDensity(4, 'continuous'), 8);
+    assert.equal(ctx.adjustDensity(4, 'dense'), 24);
+    evaluate('density = 1');
+    assert.equal(ctx.adjustDensity(1, 'dense'), 3);
+    assert.equal(ctx.calculateColumnMovement(1, 0, 0), 0);
+    assert.deepEqual([0, 1, 2, 3].map(i => ctx.calculateColumnMovement(i, 0, 5)), [0, 0, 0, 15]);
+    assert.equal(ctx.calculateColumnMovement(1, 0, 10), 15);
+});
+
+test('workshop preset gradients span CSS pixels and interval bounds update the live rate', () => {
+    const { ctx, elements, evaluate } = workshop();
+    const pen = elements.matrix.getContext('2d');
+    ctx.toggleGradient(true);
+    assert.deepEqual(pen.fillStyle.axis, [0, 0, 80, 64]);
+    assert.deepEqual(pen.fillStyle.stops, [[0, '#ff00ff'], [0.5, '#00ffff'], [1, '#ff4500']]);
+    ctx.updateGradientPreset('custom');
+    assert.deepEqual(pen.fillStyle.stops, [[0, '#0f0'], [0.5, '#00ff88'], [1, '#0f0']]);
+    ctx.toggleGradient(false);
+    assert.deepEqual(ctx.createGradient(pen).stops, [[0, '#0f0'], [1, '#0f0']]);
+    const slider = elements.lineChangeSlider;
+    ctx.updateLineChangeRange();
+    assert.deepEqual([slider.min, slider.max, slider.style.width, slider.value, evaluate('lineChangeRate')],
+        [3, 10, '210px', 3, 3]);
+    slider.value = '15';
+    ctx.updateLineChangeRange();
+    assert.deepEqual([slider.value, evaluate('lineChangeRate')], [10, 10]);
+});
+
+test('workshop resize crops native pixels, preserves heads and seeds centered rain only below the old view', () => {
+    const { ctx, elements, copies, ink, evaluate } = workshop();
+    evaluate("rainOpeningWave = false; rainDrops[0] = 3; selectedChars.add('M'); columnSpeeds[0] = 2");
+    Object.assign(ctx, { innerWidth: 49, innerHeight: 128, devicePixelRatio: 1.5 });
+    ctx.resizeCanvases();
+    for (const canvas of [elements.matrix, elements.gridCanvas, elements.interactiveParticleCanvas]) {
+        assert.deepEqual([canvas.width, canvas.height, canvas.style.width, canvas.style.height], [74, 192, '49px', '128px']);
+        assert.deepEqual(canvas.getContext('2d').transform, [1.5, 0, 0, 1.5, 0, 0]);
+    }
+    assert.equal(copies.length, 2);
+    assert.equal(copies[0].source, elements.matrix);
+    assert.deepEqual([copies[1].source.width, copies[1].source.height], [160, 128]);
+    assert.deepEqual(copies[1].rect, [0, 0, 98, 128, 0, 0, 74, 96]);
+    assert.deepEqual(copies[1].transform, [1, 0, 0, 1, 0, 0]);
+    assert.deepEqual(plain(evaluate('[rainDrops[0], rainDrops.length, columnSpeeds[0], columnSpeeds.length]')), [3, 4, 2, 4]);
+    assert.ok(ink.length && ink.every(glyph => glyph.align === 'center' && glyph.y > 64 && glyph.y < 128));
+    assert.ok(ink.some(glyph => glyph.x === 8 && glyph.y === 124.75));
+    ctx.resizeCanvases();
+    assert.equal(copies.length, 2, 'an unchanged buffer needs no snapshot');
+});
 
 const workspaces = [
     { id: 'main', name: 'Main', subTabs: [
