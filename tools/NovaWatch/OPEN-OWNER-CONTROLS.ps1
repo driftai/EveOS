@@ -72,8 +72,13 @@ function Confirm-NovaWatchMission($Request){
       $until=([DateTimeOffset]::FromUnixTimeMilliseconds([long]$Request.expires)).ToLocalTime().ToString('f zzz')
       $details.Text=("Resume existing mission: {0}`r`nLocked target: {1}`r`nAttempts remaining: {2}`r`nOriginal expiry: {3}`r`n`r`nNo replay or budget extension. Future attempts require a new execution cue and fresh observed quiet. Observed quiet does not prove Nova stopped." -f $Request.mission,$Request.target,$Request.remaining,$until)
     }
+    if($Request.resolveHold){
+      $form.Text='NovaWatch - Resolve owner hold'
+      $h=$Request.resolveHold
+      $details.Text=("Mission: {0}`r`nLocked target: {1}`r`nCurrent phase: {2}`r`nOwner hold: {3}`r`nReason: {4}`r`n`r`nRelease only this owner hold. Automatic sending stays off. An unresolved delivery or real provider hold cannot be cleared here." -f $Request.mission,$Request.target,$h.phase,$h.missionHold,$h.reason)
+    }
     $approve=New-Object Windows.Forms.Button
-    $approve.Text=if($Request.recoverySettlement){'Approve Recovery'}elseif($Request.recoveryResume){'Approve Resume'}else{'Approve'}
+    $approve.Text=if($Request.recoverySettlement){'Approve Recovery'}elseif($Request.recoveryResume){'Approve Resume'}elseif($Request.resolveHold){'Resolve Hold'}else{'Approve'}
     $approve.SetBounds(348,282,134,30)
     $approve.Enabled=$false
     $approve.DialogResult='Yes'
@@ -135,9 +140,19 @@ try{
     }
     if((Read-Host 'Type START to approve this exact request') -cne 'START'){return}
     }
-    $body=@{action=if($p.recoverySettlement){'approve-recovery'}elseif($p.recoveryResume){'approve-recovery-resume'}else{'approve-start'};requestId=$p.id}
+    $body=@{action=if($p.recoverySettlement){'approve-recovery'}elseif($p.recoveryResume){'approve-recovery-resume'}elseif($p.resolveHold){'approve-resolve'}else{'approve-start'};requestId=$p.id}
   }
-  Invoke-RestMethod "$url/api/recurring/control" -Method Post -TimeoutSec 3 -Headers $headers -ContentType 'application/json' -Body ($body|ConvertTo-Json -Compress)
+  try {
+    $result=Invoke-RestMethod "$url/api/recurring/control" -Method Post -TimeoutSec 5 -Headers $headers -ContentType 'application/json' -Body ($body|ConvertTo-Json -Compress)
+    Write-OwnerWindowTrace 'approval-applied'
+    $result
+  } catch {
+    if(!$Dialog){throw}
+    $message='The owner request could not be confirmed. Check NovaWatch status before retrying.'
+    try{ $errorBody=$_.ErrorDetails.Message|ConvertFrom-Json; if($errorBody.error){$message=[string]$errorBody.error} }catch{}
+    Write-OwnerWindowTrace 'approval-not-applied'
+    [void][Windows.Forms.MessageBox]::Show($message,'NovaWatch owner request','OK','Warning')
+  }
 }finally{
   [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
   $key.Dispose()

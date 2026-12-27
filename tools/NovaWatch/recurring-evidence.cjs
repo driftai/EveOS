@@ -27,7 +27,7 @@ function createRecurringEvidence({readStatus,readBinding,readDelivery=()=>null,r
     const browserState=exact&&fresh(browser)&&['present','not-observed'].includes(browser.state)?browser.state:null;
     const available=Boolean(exact&&browserState==='not-observed'&&fresh(typing)&&typing.state==='not-observed'&&
       s.exactObservation?.busy===false&&Number.isFinite(s.exactObservationAgeMs)&&s.exactObservationAgeMs>=0&&s.exactObservationAgeMs<=15000);
-    return {binding:scoped?binding:null,exactEpoch:s.exactObservationEpoch,monitoring:s.monitoring===true,
+    return {binding:scoped?binding:null,exactEpoch:s.exactObservationEpoch,exactScopeFresh:Boolean(exact),monitoring:s.monitoring===true,
       providerClear:Boolean(scoped&&!providerHold),approvalPending:providerHold,
       usageLimited:s.state==='usage-limit',ownerMissionHold:s.missionHold!=='none',
       pendingDelivery:pending,manualActivity:s.qualificationManualRPC===true,

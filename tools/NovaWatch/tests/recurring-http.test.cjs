@@ -10,21 +10,23 @@ test('Start Mission refreshes an expired dashboard without overwriting the opera
    if(!elements.has(id))elements.set(id,{value:'',addEventListener(){}});
    return elements.get(id);
  };
- const start={dataset:{recurring:'start-mission'}},stop={dataset:{recurring:'emergency-stop'}};
+ const start={dataset:{recurring:'start-mission'}},stop={dataset:{recurring:'emergency-stop'}},resolveHold={dataset:{recurring:'resolve'}};
  const calls=[],form={'recurring-mission':'Cell Continuation Mission','recurring-threshold':'120',
    'recurring-duration':'180','recurring-budget':'20','recurring-ceiling':'20','recurring-message':'Continue cells'};
  for(const [id,value] of Object.entries(form))el(id).value=value;
  el('recurring-risk').checked=true;
  let refresh=null,post;
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','panel.js'),'utf8'),{
-   document:{getElementById:el,querySelectorAll:()=>[start,stop]},AbortController,setTimeout,clearTimeout,
+   document:{getElementById:el,querySelectorAll:()=>[start,stop,resolveHold]},AbortController,setTimeout,clearTimeout,
    setInterval(){},addEventListener(){},fetch(url,opts){
      calls.push([url,opts.cache]);
      if(url==='/api/status'&&opts.cache!=='no-store')return new Promise(()=>{});
      if(url==='/api/status')return new Promise(resolve=>{refresh=()=>resolve({ok:true,json:async()=>({
        recurring:{scopeVersion:42,ownerConfigured:true,liveAvailable:true,phase:'expired',pendingOwner:false,
          settings:{durationMinutes:30,message:'Old server message'}}})});});
-     post=JSON.parse(opts.body);
+     const body=JSON.parse(opts.body);
+     if(body.action==='open-owner-dialog')return Promise.resolve({ok:true,json:async()=>({pendingOwner:true})});
+     post=body;
      return Promise.resolve({ok:true,json:async()=>({pendingOwner:true})});
    }
  });
@@ -34,7 +36,8 @@ test('Start Mission refreshes an expired dashboard without overwriting the opera
  a.deepEqual(post,{action:'request-start',expectedVersion:42,mission:form['recurring-mission'],confirmSilentWorkRisk:true,
    settings:{thresholdSeconds:120,durationMinutes:180,attemptLimit:20,attemptCeiling:20,message:'Continue cells'}});
  a.equal(el('recurring-duration').value,'180');
- a.match(el('recurring-feedback').textContent,/Automatic sending is still off/);
+ a.match(el('recurring-feedback').textContent,/No automatic sending until approved/);
+ a.equal(calls.at(-1)[0],'/api/recurring/control');
  post=null;
  const editing=start.onclick({isTrusted:true});
  el('recurring-message').value='Changed during refresh';
@@ -50,6 +53,9 @@ test('Start Mission refreshes an expired dashboard without overwriting the opera
  await start.onclick({isTrusted:true});
  a.equal(calls.length,n);
  a.match(el('recurring-feedback').textContent,/Check the box/);
+ const resolving=resolveHold.onclick({isTrusted:true});refresh();await resolving;
+ a.equal(post.action,'request-resolve');a.equal(post.expectedVersion,42);
+ a.match(el('recurring-feedback').textContent,/Windows confirmation/);
 });
 
 test('staged dashboard serves recurring controls and authenticates audited owner/delegate requests',async t=>{
@@ -57,7 +63,7 @@ test('staged dashboard serves recurring controls and authenticates audited owner
  t.after(()=>fs.rmSync(fixture,{recursive:true,force:true}));
  const secret=randomBytes(32).toString('hex');
  fs.writeFileSync(path.join(fixture,'recurring-owner-authorization.json'),JSON.stringify({ownerDigest:hash(secret),productionAdmitted:true}));
- let launched=[],dialogCallback,closed=0,clockOffset=0,draft=false;
+ let launched=[],dialogCallback,closed=0,clockOffset=0,draft=false,hidden=false,providerHold=false;
  class FixtureDate extends Date{static now(){return Date.now()+clockOffset;}}
  const childFixture={execFile(exe,args,opts,callback){launched.push({exe,args,opts});dialogCallback=callback;return {kill(){closed++;}};}};
  const binding={url:'https://chatgpt.com/dots/test~room',tabId:9,documentId:'doc',sessionId:'bridge'};
@@ -65,8 +71,9 @@ test('staged dashboard serves recurring controls and authenticates audited owner
    stop(){}
    automaticBinding(){return binding;} recurringReady(){return true;} automaticRequestId(){return null;}
    automaticDelivery(){return null;}
-   status(){return {target:{origin:'web',identity:binding.url},monitoring:true,manualPreflight:draft?'draft-present':'preflight-ready',exactObservation:{hasText:draft},
-     exactObservationEpoch:2,exactTargetSelected:true,sendEnabled:true,automaticSend:false,
+   status(){return {target:{origin:'web',identity:binding.url},monitoring:true,bridgeConnected:true,targetLocked:true,state:providerHold?'approval':'unknown',
+     manualPreflight:providerHold?'provider-action-hold':hidden?'context-unavailable':draft?'draft-present':'preflight-ready',exactObservation:{hasText:draft,busy:false},
+     exactObservationAt:performance.now(),exactObservationAgeMs:0,exactObservationEpoch:2,exactTargetSelected:true,sendEnabled:!hidden&&!draft&&!providerHold,automaticSend:false,
      inactivitySeconds:150,continuationMessage:'independent manual message',manualDeliveryPending:false,
      webBrowserCue:{state:'unavailable'},webTypingCue:{state:'unavailable'}};}
  }
@@ -200,5 +207,28 @@ test('staged dashboard serves recurring controls and authenticates audited owner
  a.equal(JSON.stringify(audit).includes(eve),false);a.equal(JSON.stringify(audit).includes(secret),false);
  a.equal(JSON.stringify(await get()).includes(eve),false);
  a.equal((await restart()).status,409);
+ a.equal((await cmd('select-mission',{mission:'Fresh background mission'})).code,200);
+ hidden=true;
+ const start2={...requested,mission:'Fresh background mission',expectedVersion:(await get()).recurring.scopeVersion};
+ a.equal((await request(url,start2,null)).code,202);
+ const p2=(await request('/api/recurring/pending',null)).value;
+ a.equal((await request(url,{action:'approve-start',requestId:p2.id},eve)).code,403);
+ const approved=await request(url,{action:'approve-start',requestId:p2.id});
+ a.equal(approved.code,200);a.match(approved.value.reason,/waiting for a fresh, clear composer/);
+ a.equal(approved.value.attemptsUsed,0);a.equal((await get()).manualPreflight,'context-unavailable');
+ a.equal((await cmd('pause')).value.phase,'owner-paused');
+ const resolve=async()=>request(url,{action:'request-resolve',expectedVersion:(await get()).recurring.scopeVersion},null);
+ providerHold=true;a.equal((await resolve()).code,409);providerHold=false;
+ a.equal((await resolve()).code,202);
+ const ownerHold=(await request('/api/recurring/pending',null)).value;
+ a.equal(ownerHold.resolveHold.phase,'owner-paused');
+ a.equal((await request(url,{action:'approve-start',requestId:ownerHold.id})).code,409);
+ a.equal((await request(url,{action:'approve-resolve',requestId:ownerHold.id},eve)).code,403);
+ a.equal((await request(url,{action:'open-owner-dialog'},null)).code,202);
+ const resolved=await request(url,{action:'approve-resolve',requestId:ownerHold.id});dialogCallback();
+ a.equal(resolved.code,200);a.equal(resolved.value.phase,'off');a.equal(resolved.value.ownerPaused,false);
+ a.equal(resolved.value.productionSending,false);a.equal(resolved.value.attemptsUsed,0);
+ a.equal((await resolve()).value.noHold,true);
+ a.equal((await request(url,{action:'approve-resolve',requestId:ownerHold.id})).code,409);
 });
 

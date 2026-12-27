@@ -61,7 +61,8 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
       'Continuation attempts remaining after this send: '+r.remainingAttempts+' / '+r.allocatedAttempts+'. Mission elapsed: '+formatDuration(r.elapsedSeconds)+'. '+
       'Exhaustion does not mean completion.'+status;
   };
-  const snapshot=()=>{closeExpired();return ({phase,reason,resources:resources(),approachingLimit:near(resources()),settings:cfg,mission,expires,attemptsUsed:used,allocatedAttempts:allocated,remainingAttempts:Math.max(0,allocated-used),authorizedMaxAttempts:ceiling||cfg.attemptCeiling,allocationOpen:allocationOpen(),recentBudgetChanges:allocationHistory.slice(-8).map(x=>({...x})),quietRemainingSeconds:phase==='counting'?Math.max(0,cfg.thresholdSeconds-Math.floor((clock()-timerStartedAt)/1000)):null,ownerPaused,missionState,
+  const hasOwnerHold=()=>ownerPaused||missionState==='blocked'||['owner-paused','paused','blocked','provider-hold','binding-lost'].includes(phase);
+  const snapshot=()=>{closeExpired();return ({phase,reason,ownerHold:hasOwnerHold(),resources:resources(),approachingLimit:near(resources()),settings:cfg,mission,expires,attemptsUsed:used,allocatedAttempts:allocated,remainingAttempts:Math.max(0,allocated-used),authorizedMaxAttempts:ceiling||cfg.attemptCeiling,allocationOpen:allocationOpen(),recentBudgetChanges:allocationHistory.slice(-8).map(x=>({...x})),quietRemainingSeconds:phase==='counting'?Math.max(0,cfg.thresholdSeconds-Math.floor((clock()-timerStartedAt)/1000)):null,ownerPaused,missionState,
     deliveryDisposition,deliveryInFlight:!!pending,productionSending:canLive&&['counting','attempting'].includes(phase),liveAvailable:canLive,fixtureAvailable:canTest,verifiedInactivity:false,scopeVersion,
     delegates:['Eve','Nova'].map(label=>{
       const g=grants.get(label);return {label,active:!!g&&g.expires>clock()&&g.mission===mission,expires:g?.expires??null};
@@ -171,8 +172,11 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
       if(pending||context.pendingDelivery!==false||context.manualActivity===true||
         ['counting','attempting'].includes(phase)||allocationOpen())
         throw Error('Stop the current arm or settle the pending delivery before starting.');
-      // A verified draft permits authorization only; the send gate still requires an empty composer and a fresh safe chat check.
-      if(context.usageLimited!==false||(context.draftWait!==true&&
+      // Authorization can precede a transiently unavailable composer. Keep the
+      // bounded arm waiting; assess() and the browser still require fresh send evidence.
+      const composerWait=context.composerWait===true&&context.exactScopeFresh===true&&
+        context.providerClear===true&&context.approvalPending===false&&context.draftClear===false;
+      if(context.usageLimited!==false||(!composerWait&&context.draftWait!==true&&
         (context.providerClear!==true||context.approvalPending!==false||context.draftClear!==true)))
         throw Error('Wait for a fresh check or resolve the provider hold before starting.');
       if(!validBinding(context.binding)||!Number.isSafeInteger(context.exactEpoch)||context.monitoring!==true)
@@ -187,7 +191,7 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
       cfg=next;mission=body.mission.trim();bind=Object.freeze({...context.binding});missionState='unfinished';
       bump();armId=nextArmId;armedAt=start;initialExpires=expires=until;firstExtensionAt=null;epoch=context.exactEpoch;
       used=0;allocated=cfg.attemptLimit;ceiling=cfg.attemptCeiling;receipt=null;timerStartedAt=start;
-      deliveryDisposition=null;retryAt=null;draftDelayed=context.draftWait===true;lastWait=draftDelayed?'draft':'none';phase='counting';reason=context.draftWait===true?'Draft protected; waiting for an empty composer':'Counting down to next continuation';return snapshot();
+      deliveryDisposition=null;retryAt=null;draftDelayed=context.draftWait===true;lastWait=draftDelayed?'draft':composerWait?'composer check':'none';phase='counting';reason=draftDelayed?'Draft protected; waiting for an empty composer':composerWait?'Authorized; waiting for a fresh, clear composer check':'Counting down to next continuation';return snapshot();
     }
     if(action==='select-mission'){
       check('mission');requireOwner();
@@ -269,9 +273,13 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
     }
     if(action==='resolve'){
       check();requireOwner();
-      if(pending||deliveryDisposition==='unresolved'||phase==='uncertain'||missionState==='complete'||!same(bind,context.binding)||
-        context.providerClear!==true||context.approvalPending!==false||context.usageLimited!==false)throw Error('Resolve the real hold first');
-      note(role,action,why);ownerPaused=false;missionState='unfinished';return stop('off','Hold resolved by Drift; not armed');
+      if(pending||deliveryDisposition==='unresolved'||phase==='uncertain'||missionState==='complete'||context.pendingDelivery!==false||
+        context.manualActivity===true||context.monitoring!==true||context.exactScopeFresh!==true||!validBinding(context.binding)||
+        (bind&&!same(bind,context.binding))||context.providerClear!==true||context.approvalPending!==false||context.usageLimited!==false)
+        throw Error('Resolve the real hold first');
+      if(!hasOwnerHold()&&context.ownerMissionHold!==true)return snapshot();
+      note(role,action,why);ownerPaused=false;if(missionState!=='unselected')missionState='unfinished';
+      return stop('off','Hold resolved by Drift; not armed');
     }
     if(action==='enable'){
       check('confirmSilentWorkRisk');requireOwner();

@@ -156,7 +156,7 @@ const server = http.createServer(async (req,res) => {
     if(!key||!digest||!/^[a-f0-9]{64}$/.test(digest)||!timingSafeEqual(Buffer.from(require('./recurring-mode.cjs').hash(key)),Buffer.from(digest)))
       return json(403,{error:'Use the Windows owner helper to review the pending start.'});
     if(!ownerProposal||ownerProposal.until<=Date.now())return json(404,{error:'Click Start Mission in NovaWatch to create a fresh request.'});
-    return json(200,{id:ownerProposal.id,until:ownerProposal.until,mission:ownerProposal.body.mission,target:ownerProposal.binding.url,settings:ownerProposal.body.settings,extension:ownerProposal.extension,recoverySettlement:ownerProposal.recoverySettlement,recoveryResume:ownerProposal.recoveryResume,remaining:recurring.snapshot().remainingAttempts,expires:recurring.snapshot().expires});
+    return json(200,{id:ownerProposal.id,until:ownerProposal.until,mission:ownerProposal.body.mission,target:ownerProposal.binding.url,settings:ownerProposal.body.settings,extension:ownerProposal.extension,recoverySettlement:ownerProposal.recoverySettlement,recoveryResume:ownerProposal.recoveryResume,resolveHold:ownerProposal.resolveHold,remaining:recurring.snapshot().remainingAttempts,expires:recurring.snapshot().expires});
   }
   if (req.method === 'GET' && req.url === '/api/settings') return json(200,settingsNow(monitor.status()));
   if(req.method==='GET'&&req.url==='/api/recurring-recovery-authority'){
@@ -235,6 +235,23 @@ const server = http.createServer(async (req,res) => {
           body:{action:'resume-recovered',mission:s.mission},requestId:recover.requestId,scopeVersion:s.scopeVersion};
         return json(202,{pendingOwner:true});
       }
+      if(body.action==='request-resolve'&&!token){
+        const s=statusNow(),r=s.recurring,binding=monitor.automaticBinding(),e=recurringEvidence();
+        if(r.deliveryDisposition==='unresolved'||r.phase==='uncertain'||r.deliveryInFlight||s.manualDeliveryPending)
+          return json(409,{error:'Technical delivery hold. Reconcile the original send; owner resolution cannot clear it.'});
+        if(r.missionState==='complete'||s.missionHold==='complete')return json(409,{error:'Completed mission cannot be resumed by resolving a hold.'});
+        if(Object.keys(body).some(k=>!['action','reason','expectedVersion'].includes(k))||body.expectedVersion!==r.scopeVersion)
+          return json(409,{error:'Refresh the mission settings before resolving a hold.'});
+        if(!r.ownerHold&&s.missionHold==='none')return json(200,{noHold:true});
+        if(!r.ownerConfigured||!binding||!e.exactScopeFresh||!e.providerClear||e.approvalPending||e.usageLimited||e.manualActivity||ownerProposal?.until>Date.now())
+          return json(409,{error:'Wait for the exact locked chat, clear any actual provider hold, or finish the pending owner request.'});
+        const reason=typeof body.reason==='string'&&body.reason.trim()?body.reason.trim():'Drift requested owner hold resolution';
+        if(reason.length>200||/[\r\n]/.test(reason))return json(400,{error:'Enter a short reason for resolving the hold.'});
+        ownerProposal={id:randomUUID(),until:Date.now()+120000,binding,scopeVersion:r.scopeVersion,settingsRevision,
+          resolveHold:{phase:r.phase,reason:r.reason,missionHold:s.missionHold},
+          body:{action:'resolve',reason,expectedVersion:r.scopeVersion,mission:r.mission}};
+        return json(202,{pendingOwner:true});
+      }
       if(body.action==='request-start'&&!token){
         const state=statusNow(),binding=monitor.automaticBinding();
         if(state.recurring.phase==='uncertain'||state.recurring.deliveryDisposition==='unresolved')
@@ -310,28 +327,34 @@ const server = http.createServer(async (req,res) => {
         return json(200,result);
       }
       let control=body;
-      if(body.action==='approve-start'){
+      if(['approve-start','approve-resolve'].includes(body.action)){
         const digest=readOwnerDigest();
         if(!digest||!/^[0-9a-f]{64}$/.test(digest)||!timingSafeEqual(Buffer.from(require('./recurring-mode.cjs').hash(token)),Buffer.from(digest)))
           return json(403,{error:'Only the Windows owner can approve this start.'});
         const binding=monitor.automaticBinding();
-        if(!ownerProposal||ownerProposal.recoverySettlement||ownerProposal.recoveryResume||ownerProposal.until<=Date.now()||ownerProposal.id!==body.requestId||
+        if(!ownerProposal||ownerProposal.recoverySettlement||ownerProposal.recoveryResume||!!ownerProposal.resolveHold!==(body.action==='approve-resolve')||ownerProposal.until<=Date.now()||ownerProposal.id!==body.requestId||
           !binding||!['url','tabId','documentId','sessionId'].every(k=>binding[k]===ownerProposal.binding[k]))
           return json(409,{error:'The request expired or the exact chat changed. Click Start Mission again.'});
         if(ownerProposal.extension&&ownerProposal.extension.consumed!==statusNow().recurring.attemptsUsed){
           ownerProposal=null;return json(409,{error:'Attempt allocation changed while approval was pending. Request the extension again.'});
         }
-        control={...ownerProposal.body};if(control.action==='extend-mission')delete control.mission;ownerProposal=null;
+        if(ownerProposal.resolveHold&&(ownerProposal.scopeVersion!==statusNow().recurring.scopeVersion||ownerProposal.settingsRevision!==settingsRevision))
+          return json(409,{error:'The owner hold changed. Request a fresh resolution.'});
+        control={...ownerProposal.body};if(['extend-mission','resolve'].includes(control.action))delete control.mission;ownerProposal=null;
       }
-      const s=statusNow(),clear=s.manualPreflight==='preflight-ready'&&s.missionHold==='none'&&
+      const s=statusNow(),e=recurringEvidence(),resolving=control.action==='resolve',clear=s.manualPreflight==='preflight-ready'&&s.missionHold==='none'&&
         (body.action!=='enable'||monitor.recurringReady?.()===true);
-      const draftWait=control.action==='start-mission'&&s.manualPreflight==='draft-present'&&s.exactObservation?.hasText===true&&
-        !['approval','usage-limit','paused','complete','disconnected','error'].includes(s.state);
+      const startWaiting=control.action==='start-mission'&&e.exactScopeFresh&&e.providerClear&&!e.approvalPending&&!e.usageLimited&&!e.pendingDelivery&&!e.manualActivity;
+      const draftWait=startWaiting&&s.manualPreflight==='draft-present'&&s.exactObservation?.hasText===true;
+      const composerWait=startWaiting&&s.manualPreflight==='context-unavailable';
+      if(resolving&&(s.missionHold==='complete'||s.recurring.missionState==='complete'))return json(409,{error:'Completed mission cannot be resolved.'});
       try {
         const result=recurring.command(token,control,{transportReady:s.recurring.liveAvailable,binding:monitor.automaticBinding(),exactEpoch:s.exactObservationEpoch,
-          providerClear:clear,draftClear:clear&&s.exactObservation?.hasText===false,approvalPending:!clear,draftWait,
+          providerClear:resolving||composerWait?e.providerClear:clear,draftClear:clear&&s.exactObservation?.hasText===false,
+          approvalPending:resolving||composerWait?e.approvalPending:!clear,draftWait,composerWait,exactScopeFresh:e.exactScopeFresh,
           monitoring:s.monitoring===true,ownerMissionHold:s.missionHold!=='none',manualActivity:s.qualificationManualRPC===true,
           usageLimited:s.state==='usage-limit',pendingDelivery:s.manualDeliveryPending});
+        if(resolving&&['paused','blocked'].includes(missionHold)){missionHold='none';settingsRevision++;quietReview.reset('owner-hold-resolved');}
         if(control.action==='start-mission')ownerProposal=null; if(['disable','pause','hold','revoke'].includes(body.action))recurringBridge.cancel(); return json(200,{...result,...statusNow().recurring});
       }catch(e){return json(e.message.startsWith('Authorized')?403:409,{error:e.message});}
     }

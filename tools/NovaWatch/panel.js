@@ -119,12 +119,22 @@ el('send-now').onclick=async event=>{
   }catch{el('feedback').textContent='Delivery unknown. Check the locked chat; do not retry.';}
   finally{busy=false;}
 };
-let recurringDirty=new Set(),rBusy=false,rVersion,startRefresh;
+let recurringDirty=new Set(),rBusy=false,rVersion,startRefresh,awaitingOwner=null;
 const rInputs={thresholdSeconds:'recurring-threshold',durationMinutes:'recurring-duration',attemptLimit:'recurring-budget',attemptCeiling:'recurring-ceiling',message:'recurring-message'};
 const hasTechnicalDeliveryHold=r=>r?.deliveryDisposition==='unresolved'||r?.phase==='uncertain';
 const technicalDeliveryNotice='Technical delivery hold: reconcile the previous send without retrying it. Windows approval cannot clear this hold.';
 function showRecurring(r){
   if(!r)return;
+  if(awaitingOwner){
+    if(r.pendingOwner)awaitingOwner.seenPending=true;
+    else if(awaitingOwner.seenPending||r.scopeVersion!==awaitingOwner.version){
+      const start=awaitingOwner.action==='start-mission';
+      const approved=start?r.productionSending===true:r.phase==='off'&&r.ownerHold===false;
+      if(approved&&start&&JSON.stringify(missionDraft())===awaitingOwner.draft)recurringDirty.clear();
+      el('recurring-feedback').textContent=approved?(start?'Mission authorized. Sending waits for a fresh, clear composer check.':'Owner hold resolved. Automatic sending remains off.'):'Owner request closed. Check the current mission state before retrying.';
+      awaitingOwner=null;
+    }
+  }
   if(!recurringDirty.size)rVersion=r.scopeVersion;
   el('recurring-state').textContent=r.phase+': '+r.reason+' · '+r.allocatedAttempts+' allocated · '+r.attemptsUsed+' consumed · '+r.remainingAttempts+' remaining · '+r.authorizedMaxAttempts+' authorized maximum'
     +(r.deliveryDisposition==='unresolved'&&r.phase!=='uncertain'?' | Technical delivery hold; no retry':'')+(r.mission?' · '+r.mission:'')+(r.expires?' · expires '+new Date(r.expires).toLocaleTimeString():'');
@@ -195,6 +205,13 @@ for(const button of document.querySelectorAll('[data-recurring]'))button.onclick
   }
   rBusy=true;
   if(action==='open-owner-dialog'){delete body.expectedVersion;delete body.reason;}
+  if(action==='resolve'){
+    try{const response=await fetch('/api/status',{cache:'no-store'});const fresh=(await response.json()).recurring;
+      if(!response.ok||!Number.isSafeInteger(fresh?.scopeVersion))throw Error('Could not refresh owner hold. No request was sent.');
+      body.expectedVersion=fresh.scopeVersion;
+      if(!key)body.action='request-resolve';
+    }catch(error){el('recurring-feedback').textContent=error.message;rBusy=false;return;}
+  }
   if(action==='request-recovery'||action==='request-recovery-resume'){delete body.reason;}
   if(action==='allocate')body.attempts=Number(el('recurring-allocate').value);
   if(action==='request-extension'){
@@ -211,13 +228,20 @@ for(const button of document.querySelectorAll('[data-recurring]'))button.onclick
   try{
     const response=await fetch('/api/recurring/control',{method:'POST',headers:{'Content-Type':'application/json',...(key&&body.action!=='request-start'?{Authorization:'Bearer '+key}:{})},body:JSON.stringify(body)});
     const r=await response.json();if(!response.ok)throw Error(r.error);
+    if(r.noHold){el('recurring-feedback').textContent='No owner hold to resolve. Start Mission can wait safely for the locked composer.';return;}
     if(r.pendingOwner&&!r.settings){
+      if(action==='start-mission'||body.action==='request-resolve'){
+        const open=await fetch('/api/recurring/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open-owner-dialog'})});
+        if(!open.ok){const detail=await open.json();throw Error((detail.error||'Windows confirmation unavailable')+'. Use Approve on this PC or the owner helper.');}
+        awaitingOwner={action:action==='start-mission'?'start-mission':'resolve',version:body.expectedVersion,draft:JSON.stringify(missionDraft()),seenPending:false};
+        el('recurring-feedback').textContent='Review the Windows confirmation and click Approve. No automatic sending until approved.';return;
+      }
       el('recurring-feedback').textContent=action==='open-owner-dialog'
         ?'Review the Windows confirmation and click Approve. If no window opens, check the taskbar.'
         :action==='request-extension'?'Extension requested. Click Approve on this PC before the request or mission expires. The current limits are unchanged.':'Request saved. Click Approve on this PC within two minutes. Automatic sending is still off.';
       return;
     }
-    if(action==='set'||action==='start-mission')recurringDirty.clear();
+    if(action==='set')recurringDirty.clear();
     showRecurring(r); el('recurring-feedback').textContent=action==='start-mission'?'Mission started.':'Applied to recurring settings.';
     if(r.delegationToken)el('recurring-issued-key').textContent='Give this key only to '+body.delegate+': '+r.delegationToken;
   }catch(error){el('recurring-feedback').textContent=error.message;}finally{rBusy=false;}

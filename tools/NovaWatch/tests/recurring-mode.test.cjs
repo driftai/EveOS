@@ -8,7 +8,7 @@ const key='1'.repeat(64);
 const binding={url:'https://chatgpt.com/dots/nova~fixture',tabId:1,documentId:'doc',sessionId:'nexus'};
 function fixture({reserve,defaults,maintain=true,readWork}={}){
  let now=1000,invent=0; const audit=[],calls=[];
- const s={binding,exactEpoch:7,monitoring:true,positive:false,ownerMissionHold:false,providerClear:true,
+ const s={binding,exactEpoch:7,exactScopeFresh:true,monitoring:true,positive:false,ownerMissionHold:false,providerClear:true,
    approvalPending:false,usageLimited:false,draftClear:true,pendingDelivery:false};
  const owner={isolatedFixture:maintain,reserveExact:reserve??(async(ticket,gate)=>{
   calls.push(ticket);
@@ -61,6 +61,22 @@ test('elapsed timer waits for an empty composer and preserves the draft',async()
  a.match(sent[0],/Last wait: draft\. Prior delivery: none/);
  a.ok(sent[0].length<=15900,'leave room for the transport receipt reference');
 });
+test('owner can authorize a fresh hidden composer, but no reservation until actual safe observation',async()=>{
+ const f=fixture(),body={mission:'background wait',settings:{thresholdSeconds:30},confirmSilentWorkRisk:true};
+ const waiting={...f.s,transportReady:true,composerWait:true,draftClear:false};
+ for(const patch of [{exactScopeFresh:false},{approvalPending:true},{providerClear:false},{usageLimited:true},{pendingDelivery:true}])
+   a.throws(()=>f.cmd('start-mission',body,key,{...waiting,...patch}));
+ a.match(f.cmd('start-mission',body,key,waiting).reason,/Authorized; waiting/);
+ a.equal((await f.sample(60000,{draftClear:false,quietSample:{available:false}})).attemptsUsed,0);
+ a.equal(f.calls.length,0);
+ a.equal((await f.sample(1000,{draftClear:true,quietSample:{available:true}})).attemptsUsed,1);
+ f.cmd('pause');
+ a.throws(()=>f.cmd('resolve',{},key,{...f.s,exactScopeFresh:false}));
+ a.throws(()=>f.cmd('resolve',{},key,{...f.s,pendingDelivery:true}));
+ a.equal(f.cmd('resolve',{},key,{...f.s,draftClear:false}).phase,'off');
+ a.equal(f.mode.snapshot().attemptsUsed,1);
+});
+
 test('delegation has separate scoped credentials, expiry, audit, and no owner override',async()=>{
  const f=fixture();f.select();
  const e=f.cmd('delegate',{delegate:'Eve',minutes:10,permissions:['adjust','pause','disable','report']}).delegationToken;
