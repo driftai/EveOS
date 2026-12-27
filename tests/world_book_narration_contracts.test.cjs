@@ -1,5 +1,5 @@
 'use strict';
-// Behavior of World Book narration's audio cache and output routing (the string smoke only reads source).
+// World Book narration behavior with browser, device and service boundaries replaced.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -113,4 +113,111 @@ test('audioflix narration starts on a whole 16-bit sample and fails loudly when 
     assert.equal(sent[0][0], '040506070809', 'start offset rounds down to an even byte');
     assert.deepEqual(sent[0][1], { sampleRate: 8000, channels: 1, volume: 0.3, voiceId: 'world-book-narration', replace: true });
     await assert.rejects(out.audioflix(record, {}), /Audioflix native routing is not active/);
+});
+
+test('closing narration releases the shared audio context once and allows a fresh session', async () => {
+    const contexts = [];
+    class AudioContext {
+        state = 'running';
+        currentTime = 0;
+        closes = 0;
+        constructor() { contexts.push(this); }
+        createGain() { return { gain: {}, connect() {} }; }
+        async close() { this.closes++; this.state = 'closed'; }
+    }
+    const audio = load('world-book.narration.audio.js', { AudioContext }).EveWorldBookNarrationAudio;
+    assert.equal((await audio.prime()).ok, true);
+    await audio.prime();
+    assert.equal(contexts.length, 1);
+    await audio.close();
+    await audio.close();
+    assert.equal(contexts[0].closes, 1);
+    assert.equal(audio.getState(), 'uninitialized');
+    assert.equal((await audio.prime()).ok, true);
+    assert.equal(contexts.length, 2);
+    await audio.close();
+    assert.equal(contexts[1].closes, 1);
+});
+
+test('native narration skips offline playback, then plays and clears only the narration voice', async () => {
+    let online = false;
+    const posts = [];
+    const native = load('world-book.narration.native.js', {
+        AbortController,
+        EveWorldBookNarrationAudio: { bytesBase64: bytes => Buffer.from(bytes).toString('base64') },
+        async fetch(url, options) {
+            if (options.method === 'POST') posts.push([url, JSON.parse(options.body)]);
+            return { ok: true, json: async () => ({ ok: true, playbackAvailable: online }) };
+        }
+    }).EveWorldBookNarrationNative;
+    const record = { pcm: Uint8Array.of(1, 2, 3, 4).buffer, sampleRate: 16000 };
+    assert.equal(await native.play(record), false);
+    assert.equal(posts.length, 0);
+    online = true;
+    assert.equal(await native.available(true), true);
+    const starts = [];
+    await native.play(record, { startRatio: 0.5, volume: 0.4,
+        onStart: event => starts.push(event.output), isCancelled: () => starts.length > 0 });
+    assert.deepEqual(starts, ['native-default']);
+    assert.equal(await native.stop(), true);
+    assert.deepEqual(posts, [
+        ['/api/audioflix/play-voice', { audio: 'AwQ=', deviceId: 'default', sampleRate: 16000,
+            channels: 1, volume: 0.4, voiceId: 'world-book-narration', replace: true }],
+        ['/api/audioflix/clear-voices', { deviceId: 'default', sampleRate: 24000,
+            voiceId: 'world-book-narration', allDevices: true }]
+    ]);
+});
+
+test('closing Gemini narration rejects the pending passage and releases its socket exactly once', async () => {
+    const sent = [];
+    let socket;
+    class WebSocket {
+        static OPEN = 1;
+        static CLOSED = 3;
+        readyState = WebSocket.OPEN;
+        closes = 0;
+        constructor() { socket = this; }
+        send(message) { sent.push(JSON.parse(message)); }
+        close() { this.closes++; this.readyState = WebSocket.CLOSED; this.onclose(); }
+    }
+    const gemini = load('world-book.narration.gemini.js', {
+        WebSocket, setTimeout: () => 1, clearTimeout() {}
+    }).EveWorldBookNarrationGemini;
+    const passage = gemini.synthesize('Chapter one', { geminiVoice: 'Puck' });
+    socket.onopen();
+    await new Promise(setImmediate);
+    assert.equal(sent[0].setup.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Puck');
+    assert.equal(sent[1].realtime_input.media_chunks[0].data, 'Chapter one');
+    gemini.close('Reader closed');
+    await assert.rejects(passage, /Reader closed/);
+    gemini.close();
+    assert.equal(socket.closes, 1);
+    assert.equal(gemini.getConnectionState(), WebSocket.CLOSED);
+});
+
+test('an open narration dialog restores the saved voice at startup and refreshes late voices', () => {
+    const voices = [{ name: 'Alto', lang: 'en', voiceURI: 'alto' }];
+    const select = {
+        options: [],
+        replaceChildren(first) { this.options = [first]; },
+        append(option) { this.options.push(option); }
+    };
+    const dialog = { dataset: { browserTtsVoiceBound: '1' },
+        querySelector: selector => selector === '[data-narration-browser-voice]' ? select : null };
+    const synth = new EventTarget();
+    synth.getVoices = () => voices;
+    load('world-book.narration.agentic.js', {
+        document: { readyState: 'complete',
+            getElementById: id => id === 'world-book-narration-settings-dialog' ? dialog : null },
+        addEventListener() {},
+        Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+        speechSynthesis: synth,
+        EveWorldBookNarrationBridge: { settings: () => ({ browserVoice: 'alto' }) }
+    });
+    assert.deepEqual(select.options.map(o => o.value), ['', 'alto']);
+    assert.equal(select.value, 'alto');
+    voices.push({ name: 'Bass', lang: 'en', voiceURI: 'bass' });
+    synth.dispatchEvent(new Event('voiceschanged'));
+    assert.deepEqual(select.options.map(o => o.value), ['', 'alto', 'bass']);
+    assert.equal(select.value, 'alto');
 });

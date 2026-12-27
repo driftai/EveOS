@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
@@ -11,6 +12,54 @@ const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const client = read('js/modules/features/world-book/world-book.notes.client.js');
 const workspace = read('js/modules/features/world-book/world-book.notes.workspace.js');
 const css = read('js/modules/features/world-book/world-book.notes.workspace.css');
+
+function loadWorldBook(file, globals = {}) {
+    const filename = path.join(ROOT, 'js/modules/features/world-book', file);
+    const window = { setTimeout, clearTimeout, ...globals };
+    window.window = window;
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), window, { filename });
+    return window.EveWorldBook;
+}
+
+test('Notes ignores a conflicting stop during startup and accepts it after startup finishes', async () => {
+    const requests = [];
+    const { notesClient } = loadWorldBook('world-book.notes.client.js', {
+        AbortController, CustomEvent, dispatchEvent() {},
+        EveOSLocalControl: { ensure: async () => ({ baseUrl: 'https://controller.invalid' }) },
+        async fetch(url, options) {
+            const route = new URL(url).pathname;
+            requests.push([options.method, route]);
+            return { ok: true, json: async () => ({ ok: true, running: route.endsWith('/start') }) };
+        }
+    });
+    const [started, blocked] = await Promise.all([notesClient.start(), notesClient.stop()]);
+    assert.equal(blocked.busy, true);
+    assert.equal(blocked.serverState, 'starting');
+    assert.equal(started.running, true);
+    assert.equal(notesClient.state.busy, false);
+    assert.deepEqual(requests, [['POST', '/api/notes-service/start']]);
+    assert.equal((await notesClient.stop()).running, false);
+    assert.deepEqual(requests[1], ['POST', '/api/notes-service/stop']);
+    assert.equal(notesClient.state.busy, false);
+});
+
+test('offline mode disables server actions accessibly and keeps the scratchpad available', () => {
+    const { offline } = loadWorldBook('world-book.offline.js');
+    const button = () => ({ disabled: false, setAttribute(name, value) { this[name] = value; } });
+    const server = [button(), button()];
+    const scratchpad = button();
+    const overlay = { querySelectorAll: selector =>
+        selector === '[data-world-book-needs-server]' ? server : [...server, scratchpad] };
+    for (const running of [false, true]) {
+        offline.setServerState(overlay, running);
+        for (const action of server) {
+            assert.equal(action.disabled, !running);
+            assert.equal(action['aria-disabled'], String(!running));
+        }
+        assert.equal(scratchpad.disabled, false);
+        assert.equal(scratchpad['aria-disabled'], undefined);
+    }
+});
 
 test('Notes API health checks are single-flight and reused across nearby workspace requests', () => {
     assert.match(client, /const HEALTH_TTL_MS = 10000/);
