@@ -119,6 +119,44 @@ function load(rel, globals = {}) {
     return ctx;
 }
 
+test('header controls preserve zero spacing through reopening and changing another setting', () => {
+    const fields = {};
+    const config = { headerMode: 'greeting', headerControls: {} };
+    const document = {
+        getElementById: id => fields[id],
+        body: { insertAdjacentHTML(where, markup) {
+            for (const [, id] of markup.matchAll(/id="([^"]+)"/g)) {
+                fields[id] = {
+                    style: { setProperty() {} }, classList: { add() {}, remove() {} },
+                    addEventListener(name, callback) { this[name] = callback; }
+                };
+            }
+        } }
+    };
+    const folder = 'js/modules/features/header-controls/';
+    const ctx = load(folder + 'hc-state.js', { config, document, console: { warn() {} } });
+    runFile(ctx, folder + 'hc-ui.js');
+    assert.equal(ctx.openHeaderControlsModal, undefined);
+    runFile(ctx, folder + 'hc-ui.form.js');
+    runFile(ctx, folder + 'hc-ui.js');
+    ctx.openHeaderControlsModal();
+    const { hcLetterSpacing, hcLetterSpacingValue, hcShowDate, hcPreview, headerControlsModal } = fields;
+    assert.equal(headerControlsModal.style.display, 'flex');
+    hcLetterSpacing.value = '0';
+    hcLetterSpacing.input();
+    assert.equal(config.headerControls.letterSpacing, 0);
+    ctx.closeHeaderControlsModal();
+    assert.equal(headerControlsModal.style.display, 'none');
+    ctx.openHeaderControlsModal();
+    assert.equal(hcLetterSpacing.value, '0');
+    assert.equal(hcLetterSpacingValue.textContent, '0px');
+    assert.equal(hcPreview.style.letterSpacing, '0px');
+    hcShowDate.checked = false;
+    hcShowDate.change();
+    assert.equal(config.headerControls.showDate, false);
+    assert.equal(config.headerControls.letterSpacing, 0);
+});
+
 test('header controls normalize stored settings, clamp sizes and repair the header mode', () => {
     let saves = 0;
     const config = { headerMode: 'banner', headerControls: {

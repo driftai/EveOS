@@ -95,7 +95,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/ui/visuals.js?v=8d8e3c9e18e4",
     "js/modules/ui/header.js?v=968edfcc454c",
     "js/modules/features/header-controls/hc-state.js?v=d101ea252e35",
-    "js/modules/features/header-controls/hc-ui.form.js?v=e3c34ba6bb7d",
+    "js/modules/features/header-controls/hc-ui.form.js?v=0f0d06dd82f3",
     "js/modules/features/header-controls/hc-ui.js?v=ce2db1bb68ce",
     "js/modules/ui/sidebar-groups.shared.js?v=e5d574bb65c6",
     "js/modules/ui/sidebar-groups.order.js?v=766bd666044a",
