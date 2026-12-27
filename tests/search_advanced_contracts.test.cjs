@@ -12,6 +12,13 @@ function loadInto(ctx, relPath) {
     vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
 }
 
+function searchPage(files, globals = {}) {
+    const page = vm.createContext({ console, URL, ...globals });
+    page.window = page;
+    for (const file of files) loadInto(page, SA_DIR + '/sa-' + file + '.js');
+    return page;
+}
+
 function makeSearchContext(overrides = {}) {
     const folderTrees = overrides.folderTrees || {};
     let integrityCalls = 0;
@@ -192,6 +199,180 @@ test('sa-index.records.chunking chunks builds, falls back on worker errors, and 
     assert.deepEqual([...ctx.window.NebulaJsonPatch.supportedOps], ['replace', 'add']);
     assert.strictEqual(ctx.window.EveOS.NebulaJsonPatch, ctx.window.NebulaJsonPatch);
     assert.strictEqual(ctx.window.EveOS.SearchAdvanced.NebulaJsonPatch, ctx.window.NebulaJsonPatch);
+});
+
+test('derived search opens the owning card and keeps only selected bookmarks in the graph', () => {
+    const page = searchPage(['index.shared', 'index.runtime.integrity', 'index.graph', 'index.exact-scope']);
+    const ns = page.EveOS.SearchAdvanced;
+    const shared = ns.IndexShared;
+    const runtimeIntegrity = ns.IndexRuntimeIntegrity;
+    const bookmark = (linkId, workspaceId) => ({
+        id: 'bookmark::' + linkId, type: 'bookmark', workspaceId, categoryName: 'Books',
+        path: { linkId, folderId: 'shelf' }
+    });
+    shared.state.snapshot = { builtAt: 1, records: [
+        bookmark('a', 'main'), bookmark('b', 'main'), bookmark('c', 'other')
+    ] };
+    shared.state.dirty = false;
+    ns.Index = {
+        ...ns.IndexGraphProjection.create({ shared, runtimeIntegrity }),
+        ...ns.IndexExactScopeRuntime.create({ shared, runtimeIntegrity, hasReadableLinkSnapshot: () => true })
+    };
+    loadInto(page, SA_DIR + '/sa-index.bridge.js');
+    const card = { workspaceId: 'main', categoryName: 'Books' };
+    const index = page.EveOS.DatapackIndex;
+    assert.deepEqual([...index.getExactBookmarkLinkIds({ ...card, folderId: 'shelf' })], ['a', 'b']);
+    assert.deepEqual([...index.getExactBookmarkLinkIds({ ...card, folderId: 'missing' })], []);
+    const scope = { ...card, scope: 'derived', linkIds: ['a', 'c'] };
+    const graph = page.EveOS.DatapackGraph.getProjection(scope);
+    assert.deepEqual([...graph.preferredRootIds], ['card::main::Books']);
+    assert.deepEqual([...graph.nodes].filter(n => n.kind === 'bookmark').map(n => n.id), ['bookmark::a']);
+});
+
+test('search matches shared workspaces case insensitively and explains broken results', () => {
+    const page = searchPage(['index.shared', 'index.runtime.integrity']);
+    const api = page.EveOS.SearchAdvanced.IndexRuntimeIntegrity;
+    const item = { type: 'bookmark', workspaceIds: ['main', 'Reading'], categoryName: 'Books',
+        baseHealth: { state: 'broken', reasons: ['Missing parent folder'] } };
+    assert.equal(api.matchesScope(item, { workspaceIds: ['READING'] }), true);
+    assert.equal(api.matchesScope(item, { workspaceIds: ['archive'] }), false);
+    assert.equal(api.matchesScope(item, { workspaceId: 'Main', categoryName: 'Movies' }), false);
+    const report = api.diagnoseRecord(item);
+    assert.equal(report.severity, 'error');
+    assert.equal(report.health.state, 'broken');
+    assert.ok(report.reasons.includes('Missing parent folder'));
+});
+
+test('the worker snapshot includes nested tabs and stays isolated from later edits', () => {
+    const config = { activeWorkspace: 'main', workspaces: [
+        { id: 'main', subTabs: [{ id: 'one', subTabs: [{ id: 'two' }] }] }
+    ] };
+    const page = searchPage(['index.shared', 'index.records.worker-context'], { eveState: { config } });
+    const snapshot = page.EveOS.SearchAdvanced.IndexRecordWorkerContext.buildBookmarkWorkerContext();
+    config.workspaces[0].subTabs.length = 0;
+    assert.deepEqual([...snapshot.knownWorkspaceIds].sort(), ['main', 'one', 'two']);
+    assert.equal(snapshot.workspaces[0].subTabs[0].subTabs[0].id, 'two');
+});
+
+test('moving a bookmark invalidates both cards and deduplicates repeated scopes', () => {
+    const ns = searchPage(['index.shared', 'index.invalidation']).EveOS.SearchAdvanced;
+    const api = ns.IndexInvalidationRuntime.create({ shared: ns.IndexShared });
+    const sourceScope = { workspaceId: 'main', categoryName: 'Books' };
+    const targetScope = { workspaceId: 'main', categoryName: 'Archive' };
+    const { dataDelta } = api.normalizeMutationMeta({ linkId: 'a', sourceScope, targetScope,
+        affectedScopes: [sourceScope, sourceScope] });
+    assert.deepEqual([...dataDelta.categoryNames].sort(), ['Archive', 'Books']);
+    assert.deepEqual([...dataDelta.workspaceIds], ['main']);
+    assert.deepEqual([...dataDelta.updatedLinkIds], ['a']);
+    assert.equal(dataDelta.affectedScopes.length, 2);
+});
+
+test('knowledge records retain nonblank aliases as searchable terms', async () => {
+    const page = searchPage(['index.shared']);
+    const ns = page.EveOS.SearchAdvanced;
+    ns.IndexRecordBuildersLocal = {};
+    page.EveOS.API = { SearchInternals: {
+        buildSourceCacheGroups: async () => [{ title: 'Field Guide', aliases: [' Atlas ', '', 'Handbook'] }]
+    } };
+    loadInto(page, SA_DIR + '/sa-index.records.sources.js');
+    const categories = new Map([['main::Books', { categoryName: 'Books', workspaceIds: ['main'] }]]);
+    const [record] = await ns.IndexRecordBuildersSources.buildKnowledgeRecords(categories);
+    assert.deepEqual([...record.provenance.aliases], ['Atlas', 'Handbook']);
+    assert.match(record.searchableText, /atlas handbook/i);
+});
+
+test('bookmark patches distinguish an omitted identifiers field from an explicit clear', () => {
+    const page = searchPage(['nebula-json-patch.shared', 'nebula-json-patch.validate', 'nebula-json-patch']);
+    page.NebulaJsonLink = {
+        resolveLink() {},
+        validateLink: () => ({ valid: true, resolution: { parsed: { type: 'bookmark', bookmarkId: 'a' } } })
+    };
+    const validate = changes => page.NebulaJsonPatch.validatePatch({
+        op: 'set-bookmark-identifiers', target: 'bookmark-a', changes
+    });
+    const missing = validate({});
+    assert.equal(missing.ok, false);
+    assert.deepEqual([...missing.errors], ['missing_bookmark_identifiers']);
+    assert.equal(validate({ identifiers: [] }).ok, true);
+});
+
+test('datapack view preserves nested paths, escaped folder names and linked library dates', () => {
+    const edited = '2025-01-14T18:00:00Z';
+    const nodes = [{ id: 'p', name: 'Parent' }, { id: 'f', parentId: 'p', name: 'A & B' }];
+    const links = [{ id: 'a', workspace: 'main', category: 'Books', folderId: 'f', title: 'Atlas' }];
+    let overlay;
+    const page = searchPage(['nebula-json-link.shared', 'nebula-json-patch.shared', 'datapack-view.shared',
+        'datapack-view.gateway', 'datapack-view.micro', 'datapack-view.macro-actions', 'datapack-view.runtime'], {
+        eveState: { links, bookmarkFolders: { 'main::Books': { nodes } } },
+        EveWorkspaceHelpers: { getPath: () => [{ name: ' Home ' }, { id: 'main' }] },
+        EveLibrary: { ConnectionsAPI: { getLinkedEntry: () => ({ entry: { id: 'e1', lastEdited: edited } }) } },
+        document: { addEventListener() {}, querySelectorAll: () => [], createElement: () => ({}),
+            body: { appendChild(node) { overlay = node; } } }
+    });
+    const ns = page.EveOS.SearchAdvanced;
+    assert.equal(ns._NebulaJsonLinkShared.getFolderPathLabel('main', 'Books', 'f'), 'Parent / A & B');
+    const view = ns.DatapackView;
+    const gateway = view.buildGatewayState({ workspaceId: 'main', categoryName: 'Books' });
+    assert.equal(gateway.cards.length, 1);
+    assert.equal(gateway.cards[0].workspaceLabel, 'Home > main');
+    const card = view.openCardInternals('main', 'Books');
+    assert.match(overlay.innerHTML, /<strong>A &amp; B<\/strong>/);
+    assert.equal(card.folders.find(folder => folder.id === 'f').bookmarks, 1);
+    assert.equal(card.bookmarks[0].library.lastEdited, new Date(edited).toLocaleString(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+    }));
+});
+
+test('previewing a card edit shows the proposed rename without applying a transaction', () => {
+    let click;
+    const link = { id: 'a', title: 'Old', workspace: 'main', category: 'Books' };
+    const page = searchPage(['nebula-json-patch.shared', 'nebula-json-patch.validate', 'nebula-json-patch',
+        'datapack-view.shared', 'datapack-view.micro', 'datapack-view.macro-actions', 'datapack-view.runtime'], {
+        eveState: { links: [link] },
+        document: { addEventListener(name, fn) { if (name === 'click') click = fn; } }
+    });
+    const patch = page.NebulaJsonPatch;
+    patch.applyTransaction = () => assert.fail('preview must never commit changes');
+    patch.previewTransaction = transaction => {
+        assert.equal(transaction.patches.length, 1);
+        const [change] = transaction.patches;
+        assert.equal(change.op, 'rename-bookmark');
+        assert.equal(change.target, 'bookmark-a');
+        return { ok: true, previews: [{ op: change.op, before: link.title, after: change.changes.title }] };
+    };
+    const diff = { hidden: true };
+    const row = {
+        getAttribute: name => name === 'data-link-id' ? 'a' : 'bookmark-a',
+        querySelector: selector => selector === '[data-nx-dv-field="bookmarkTitle"]' ? { value: '<New>' } : null
+    };
+    const panel = { querySelectorAll: () => [row], querySelector: () => diff };
+    const overlay = { querySelector: () => panel };
+    const action = { getAttribute: () => 'preview-micro',
+        closest: selector => selector === '.nx-dv-micro-overlay' ? overlay : null };
+    click({ target: { closest: () => action }, preventDefault() {} });
+    assert.equal(diff.hidden, false);
+    assert.match(diff.innerHTML, /Old.*&lt;New&gt;/);
+    assert.equal(link.title, 'Old');
+});
+
+test('search form opens the datapack view and expands Gemini into the full workspace', () => {
+    const actions = [];
+    const buttons = { nxDatapackViewBtn: {}, nxGeminiLinkBtn: new EventTarget() };
+    const full = { classList: { contains: () => false }, click: () => actions.push('full') };
+    const root = { querySelector: () => full, scrollIntoView() {}, focus: () => actions.push('focus') };
+    const page = searchPage(['ui.form', 'ui.results', 'ui.helpers'], {
+        document: { body: { insertAdjacentHTML() {} }, getElementById: id => id === 'gemini-ui-root' ? root : null },
+        SearchMonitorBoot: { expand: () => actions.push('expand') },
+        setTimeout: fn => fn()
+    });
+    const ns = page.EveOS.SearchAdvanced;
+    ns.DatapackView = { openGateway: () => actions.push('gateway') };
+    ns.Modules.createUiFormFields = () => ({ byId: id => buttons[id] });
+    ns.Modules.createUiHelpers({}).createModalIfNeeded();
+    buttons.nxDatapackViewBtn.onclick();
+    assert.deepEqual(actions, ['gateway']);
+    buttons.nxGeminiLinkBtn.dispatchEvent(new Event('click'));
+    assert.deepEqual(actions, ['gateway', 'expand', 'full', 'focus']);
 });
 
 test('search-advanced compact matcher folds accents, URL escapes and separators, and collects coverage tokens', () => {
