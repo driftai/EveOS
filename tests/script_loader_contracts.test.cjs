@@ -155,3 +155,24 @@ test('a failed boot keeps visible content, and stops reloading once attempts run
     assert.deepEqual(spent.calls, ['clear', 'clear']);
     assert.equal(spent.timers.length, 0, 'no further reload is scheduled');
 });
+
+test('large local HTTP boots yield between batches while remote hosts load in parallel', async () => {
+    const scripts = Array.from({ length: 80 }, (_, i) => 'js/part' + i + '.js');
+    for (const host of ['localhost', '127.0.0.1', 'dashboard.example']) {
+        const b = boot(scripts, { globals: { location: new URL('http://' + host + '/EveOS.html') } });
+        const ready = b.start();
+        const local = host !== 'dashboard.example';
+        assert.equal(b.appended.length, local ? 12 : 80);
+        let done = 0;
+        while (done < scripts.length) {
+            const batch = b.appended.slice(done);
+            assert.ok(batch.length > 0);
+            batch.forEach(script => script.onload());
+            done += batch.length;
+            await settle();
+            if (done < scripts.length) assert.equal(await b.step(), 3);
+        }
+        await ready;
+        assert.equal(b.calls.at(-1), 'loadData');
+    }
+});

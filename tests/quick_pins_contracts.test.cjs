@@ -11,7 +11,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 const FILES = ['core.base', 'core.store', 'core.context', 'core.actions', 'core',
     'main.presentation', 'main.collection', 'main.activation', 'main'];
 
-function realm(pins = []) {
+function realm(pins = [], document) {
     const events = [], saves = [], renders = [];
     const lifecycle = new EventTarget();
     const win = {
@@ -28,7 +28,7 @@ function realm(pins = []) {
     };
     win.window = win;
     const ctx = vm.createContext({
-        console, window: win,
+        console, window: win, document,
         renderDashboard() { renders.push(win.eveState.quickPins.map(pin => pin.id)); },
         saveData(options) { saves.push(options); },
         CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } }
@@ -131,4 +131,42 @@ test('missing bookmark targets have no context or label and cannot be opened', (
     assert.equal(qp._main.getPinIcon({ targetType: 'unknown' }), '📌');
     assert.equal(qp.getActiveDockPins().length, 0);
     assert.equal(qp.activatePin('old'), false);
+});
+
+test('card toggles report the stored scope and malformed folder targets have no destination', () => {
+    const { qp } = realm();
+    assert.equal(qp.toggleCardPin('main', 'Books', { scopeType: 'card' }), true);
+    assert.equal(qp.getCardScopeType('main', 'Books'), 'card');
+    assert.match(qp.describeTargetVisibilityScope('card'), /only while the card is focused/i);
+    assert.equal(qp.toggleCardPin('main', 'Books'), false);
+    assert.equal(qp.isCardPinned('main', 'Books'), false);
+    assert.deepEqual(plain(qp.parseFolderTargetId('work::Books')),
+        { workspaceId: 'main', categoryName: 'Unsorted', folderId: '' });
+    assert.deepEqual(plain(qp.parseFolderTargetId('work::Books::f::4')),
+        { workspaceId: 'work', categoryName: 'Books', folderId: 'f::4' });
+});
+
+test('revealing a bookmark clears the previous highlight and scrolls only the current target', () => {
+    const highlighted = new Set(), timers = [], scrolled = [];
+    const node = id => ({
+        dataset: {}, getAttribute: () => id, scrollIntoView: () => scrolled.push(id),
+        classList: { add: () => highlighted.add(id), remove: () => highlighted.delete(id) }
+    });
+    const old = node('old'), target = node('link-1');
+    highlighted.add('old');
+    old.dataset.quickPinRevealToken = 'old-token';
+    const document = { querySelectorAll(selector) {
+        if (selector === '[data-link-id]') return [old, target];
+        if (selector === '.quick-pin-reveal-target') return [old];
+        return [];
+    } };
+    const { qp, win } = realm([{ id: 'pin', targetType: 'bookmark', targetId: 'link-1' }], document);
+    win.setTimeout = fn => timers.push(fn);
+    assert.equal(qp.revealBookmarkInCard('pin'), true);
+    for (let i = 0; i < 10 && timers.length && !scrolled.length; i++) timers.shift()();
+    assert.deepEqual(scrolled, ['link-1']);
+    assert.deepEqual([...highlighted], ['link-1']);
+    assert.equal(old.dataset.quickPinRevealToken, undefined);
+    timers.shift()();
+    assert.equal(highlighted.size, 0);
 });
