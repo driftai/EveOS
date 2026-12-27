@@ -19,6 +19,67 @@ function capture() {
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const ids = (list) => plain(list).map((entry) => entry.id || entry.targetId);
 
+function historyFixture() {
+    const disk = new Map(), timers = new Set(), saves = [];
+    const ctx = vm.createContext({
+        window: { eveState: {} }, config: {},
+        localStorage: { getItem: key => disk.get(key), setItem: (key, value) => disk.set(key, value) },
+        setTimeout(fn) { timers.add(fn); return fn; },
+        clearTimeout: fn => timers.delete(fn),
+        saveConfig: options => saves.push(options)
+    });
+    for (const name of ['capture', 'core', 'config', 'restore']) {
+        const filename = path.join(path.dirname(SOURCE), 'edit-history.' + name + '.js');
+        vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+    }
+    return { ctx, history: ctx.window.EveEditHistory, disk, timers, saves };
+}
+
+test('a card edit records its workspace and persists a detached undo snapshot', () => {
+    const { history, disk, timers } = historyFixture();
+    const before = snapshot(), after = snapshot();
+    after.links[0].title = 'Edited';
+    const delta = { affectedScopes: [{ workspaceId: 'A', categoryName: 'C' }] };
+    assert.equal(history.recordDataMutation({ before, after, delta }), true);
+    assert.deepEqual(Array.from(history.getEntries({ layer: 'workspace' }), e => e.scope.key), ['A']);
+    const entry = history.getEntries({ layer: 'card' })[0];
+    after.links[0].title = 'Later';
+    assert.equal(timers.size, 1);
+    for (const flush of timers) flush();
+    const stored = Object.values(JSON.parse(disk.get(history.STORAGE_KEY)).buckets).flat();
+    const card = stored.find(e => e.id === entry.id);
+    assert.equal(card.after.links[0].title, 'Edited');
+    assert.equal(card.scope.key, 'A::C');
+});
+
+test('config history tracks added and removed cards, moved cards and separately edited descriptions', () => {
+    const { history } = historyFixture();
+    const before = { categoryOrderByWorkspace: { A: ['One', 'Two'], B: ['Keep'] }, cardDescriptions: { 'B::Keep': 'Old' } };
+    const after = { categoryOrderByWorkspace: { A: ['Two', 'Three'], B: ['Keep'] }, cardDescriptions: { 'B::Keep': 'New' } };
+    const delta = { changedKeys: ['categoryOrderByWorkspace', 'cardDescriptions'] };
+    assert.equal(history.recordConfigMutation({ before, after, delta }), true);
+    const entries = history.getEntries({ layer: 'card' });
+    assert.deepEqual(Array.from(entries, entry => entry.scope.key).sort(), ['A::One', 'A::Three', 'A::Two', 'B::Keep']);
+    const kept = entries.find(entry => entry.scope.key === 'B::Keep');
+    assert.equal(kept.before.stores.cardDescriptions, 'Old');
+    assert.equal(kept.after.stores.cardDescriptions, 'New');
+});
+
+test('workspace undo restores in place and keeps unrelated later changes without recording another edit', async () => {
+    const { history, ctx, saves } = historyFixture();
+    const workspace = name => ({ id: 'A', name, subTabs: [] });
+    const before = { workspaces: [workspace('Old')] }, after = { workspaces: [workspace('New')] };
+    history.recordConfigMutation({ before, after, delta: { workspaceIds: ['A'] } });
+    ctx.config = ctx.window.eveState.config = { workspaces: [workspace('New'), { id: 'B', name: 'Later', subTabs: [] }] };
+    const entry = history.getEntries({ layer: 'workspace' })[0];
+    assert.equal((await history.restoreEntry(entry.id)).ok, true);
+    assert.deepEqual(Array.from(ctx.config.workspaces, w => w.name), ['Old', 'Later']);
+    assert.equal(ctx.config, ctx.window.eveState.config);
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].meta.skipEditHistory, true);
+    assert.equal(saves[0].meta.editHistoryEntryId, entry.id);
+});
+
 function snapshot() {
     return {
         links: [
