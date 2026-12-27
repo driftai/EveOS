@@ -74,7 +74,15 @@ class CrossReaderGenerationTests(unittest.TestCase):
         self.assertEqual(a.DERIVED, frozenset(p for p in a._PROPORTIONAL if p == 'package.json' or p == profile
                                               or p.startswith('tools/qualification/')))
         self.assertEqual(a._PROPORTIONAL[selector], '62e774614668fd0d9ae47001b91d08d25ae5a3ea')
-        self.assertEqual({p: o for p, o in a._DISCOVERY_GRAPH.items() if p not in a.DERIVED}, a.OWNERS)
+        self.assertEqual({p: o for p, o in a._URD_GRID_GRAPH.items() if p not in a.DERIVED}, a.OWNERS)
+        self.assertEqual(set(a._URD_GRID_GRAPH), set(a._DISCOVERY_GRAPH))
+        self.assertEqual({p for p in a._DISCOVERY_GRAPH if a._DISCOVERY_GRAPH[p] != a._URD_GRID_GRAPH[p]}, {log})
+        scraper = 'js/config/manifest/scripts.parts/11-scraper.search.js'
+        grid = q.EVENT_BUS_GENERATIONS[-1]
+        self.assertEqual(set(grid), set(q._DISCOVERY_EVENT_BUS))
+        self.assertEqual({p for p in grid if grid[p] != q._DISCOVERY_EVENT_BUS[p]}, {scraper})
+        self.assertEqual(grid[scraper], 'e14d18fc1e9e74c6189429d9bced9e638da5ccd7')
+        self.assertFalse(q.event_bus_owner_generation(exact({**grid, scraper: 'f' * 40})))
         self.assertTrue(any(p.startswith('tools/audit/') for p in a.OWNERS) and log in a.OWNERS)
         self.assertTrue(a.asset_owner_generation(a._DERIVED_PRODUCERS))
         self.assertTrue(a.asset_owner_generation(a._FAST_ASSET_GRAPH))

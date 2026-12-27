@@ -32,7 +32,7 @@ CONTROLS = {
             (412, 'written: true', 'written: false', 84, 'an explicit clear is honoured'),
             (415, 'written: false', 'written: true', 180, 'a failed write reports failure rather than claiming success'))),
     'storage-context-logging': (
-        '021232fea4648ed5d475bb69a7ab2a525904de35ee3e8e4f1223e6e1f98d93e4', (
+        '9506080929e8da89189fb56a12c642b922e9cf78f34d0ec626a89ff1adccc2ed', (
             (31, '.toLowerCase()', '', 248, '400 scoped push/pops that change no storage prefix log nothing (got 400)'),
             (43, 'if (changed)', 'if (false)', 239, 'a genuine context change is logged (got 0)'))),
     'emergency-storage-fallback': (
