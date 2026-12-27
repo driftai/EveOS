@@ -153,6 +153,60 @@ test('header controls normalize stored settings, clamp sizes and repair the head
     assert.equal(saves, 2);
 });
 
+test('workshop density resets spacing and a wider viewport seeds only new trails', () => {
+    const { ctx, elements, evaluate, ink } = workshop();
+    const controls = { style: {}, setAttribute(key, value) { this[key] = value; } };
+    Object.assign(elements, {
+        customCharSetControls: { style: {} }, customCharInput: { value: 'M' }, densityValue: {},
+        characterGrid: { appendChild() {} }, characterChangeIntervalControls: controls
+    });
+    ctx.updateCharacterSet('custom');
+    assert.equal(controls['aria-disabled'], 'true');
+    assert.ok(elements.lineChangeSlider.disabled);
+    assert.deepEqual(plain(evaluate('rainDropsChars')), Array(5).fill('M'));
+    ctx.updateDensity('1');
+    assert.deepEqual(plain(evaluate('columnGaps')), Array(5).fill(17));
+    ctx.updateCharacterSet('binary');
+    assert.equal(controls['aria-disabled'], 'false');
+    assert.equal(elements.lineChangeSlider.disabled, false);
+    assert.equal(elements.customCharSetControls.style.display, 'none');
+    evaluate('Math.random = () => 42.5 / 64');
+    ctx.innerWidth = 119;
+    ctx.resizeCanvases();
+    assert.deepEqual(plain(evaluate('rainDrops.slice(0, 5)')), [1, 1, 1, 1, 1]);
+    assert.deepEqual(ink.map(({ x, y }) => [x, y]), [[93.5, 17], [93.5, 0], [110.5, 17], [110.5, 0]]);
+});
+
+test('file boot holds external scripts for a large live library until forced and times out the remote load', async () => {
+    const b = boot(['https://cdn.example.test/plugin.js']);
+    b.ctx.getLiveLinks = () => Array(3500);
+    let onClick, closed = 0;
+    b.ctx.closeAllMenus = () => { closed++; };
+    b.ctx.document.body.addEventListener = (name, handler) => { if (name === 'click') onClick = handler; };
+    b.ctx.loadData = () => { onClick(); return true; };
+    const ready = b.events.DOMContentLoaded();
+    assert.equal(b.appended.length, 0);
+    await ready;
+    assert.equal(closed, 1, 'the body listener is active before hydration');
+    b.idle.shift()();
+    const state = b.ctx.__EVE_DEFERRED_SCRIPT_STATE;
+    assert.equal(state.pausedReason, 'large-pack-startup-hold');
+    await b.advance(1200);
+    assert.equal(b.appended.length, 0);
+    const completion = b.ctx.__loadDeferredScriptsNow();
+    await b.advance(800);
+    assert.deepEqual(b.appended.map(s => s.src), ['https://cdn.example.test/plugin.js']);
+    const script = b.appended[0];
+    const removed = [];
+    script.parentNode = { removeChild(node) { removed.push(node); } };
+    await b.advance(45000);
+    await completion;
+    assert.deepEqual(removed, [script]);
+    assert.deepEqual([script.onerror, script.onload], [null, null]);
+    assert.deepEqual([state.loaded, state.failed, state.remaining], [0, 1, 0]);
+    assert.equal(b.count(), 1);
+});
+
 function matrix(config) {
     return load('js/modules/features/matrix-workshop/matrix-workshop.scope.js', { config }).EveMatrixWorkshop;
 }
