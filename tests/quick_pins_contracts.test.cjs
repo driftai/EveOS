@@ -9,10 +9,11 @@ const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const FILES = ['core.base', 'core.store', 'core.context', 'core.actions', 'core',
-    'main.presentation', 'main.collection', 'main'];
+    'main.presentation', 'main.collection', 'main.activation', 'main'];
 
 function realm(pins = []) {
-    const events = [];
+    const events = [], saves = [], renders = [];
+    const lifecycle = new EventTarget();
     const win = {
         EveQuickPins: {},
         eveState: {
@@ -22,19 +23,21 @@ function realm(pins = []) {
         },
         setTimeout: () => 0,
         clearTimeout() {},
-        addEventListener() {},
+        addEventListener: lifecycle.addEventListener.bind(lifecycle),
         dispatchEvent(event) { events.push(event); }
     };
     win.window = win;
     const ctx = vm.createContext({
-        console, window: win, renderDashboard() {}, saveData() {},
+        console, window: win,
+        renderDashboard() { renders.push(win.eveState.quickPins.map(pin => pin.id)); },
+        saveData(options) { saves.push(options); },
         CustomEvent: class { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } }
     });
     FILES.forEach((name) => {
         const abs = path.join(ROOT, 'js/modules/features/quick-pins/quick-pins.' + name + '.js');
         vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
     });
-    return { qp: win.EveQuickPins, events };
+    return { qp: win.EveQuickPins, win, lifecycle, events, saves, renders };
 }
 
 test('target context rejects missing and non-object pins', () => {
@@ -77,4 +80,55 @@ test('card-scoped card pins show only on their own card', () => {
         .map((pin) => pin.id);
     assert.deepEqual(plain(ids('Books')), ['c1']);
     assert.deepEqual(plain(ids('Movies')), []);
+    assert.equal(qp.setCardScopeType('main', 'Movies', 'tab'), false);
+    assert.equal(qp.setCardScopeType('main', 'Books', 'tab'), true);
+    assert.deepEqual(plain(ids('Movies')), ['c1']);
+});
+
+test('pin edits render immediately and pagehide flushes pending writes exactly once', () => {
+    const { qp, lifecycle, saves, renders } = realm();
+    const target = qp.buildCardTargetId('main', 'Books');
+    qp._core.writeStore([{ id: 'p1', targetType: 'card', targetId: target }]);
+    qp.removePin('p1');
+    assert.deepEqual(plain(renders), [['p1'], []]);
+    assert.equal(saves.length, 0);
+    lifecycle.dispatchEvent(new Event('pagehide'));
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].source, 'quick-pins-flush');
+    assert.equal(saves[0].skipRender, true);
+    lifecycle.dispatchEvent(new Event('beforeunload'));
+    assert.equal(saves.length, 1);
+});
+
+test('the dock inherits only bookmarks from visible children and opens the live link', () => {
+    const { qp, win } = realm([
+        { id: 'book', targetType: 'bookmark', targetId: 'link-1', scopeType: 'tab' },
+        { id: 'card', targetType: 'card', targetId: qpCard('child', 'Books'), scopeType: 'tab' }
+    ]);
+    const live = { id: 'link-1', title: 'Revised', url: 'https://new.test', workspace: 'child', category: 'Books' };
+    win.getLiveLinks = () => [live];
+    win.eveState.config.workspaces = [{ id: 'main', subTabs: [{ id: 'child' }] }];
+    win.EveWorkspaceHelpers = {
+        findById: (items, id) => items.find(item => item.id === id),
+        getVisibleDescendantIds: item => item.subTabs.map(child => child.id)
+    };
+    const pins = qp.getActiveDockPins({ activeWorkspace: 'main' });
+    assert.deepEqual(plain(pins.map(pin => [pin.id, pin.label, pin.inheritedFromWorkspaceId])),
+        [['book', 'Revised', 'child']]);
+    assert.equal(qp.getActiveDockPins({ activeWorkspace: 'main', includeDescendantPins: false }).length, 0);
+    const opened = [];
+    win.EveBookmarkClickBehavior = { resolveBehaviorForLink: () => ({ openTarget: 'internal' }) };
+    win.EveBookmarkFocus = { openInternalView: (url, title) => opened.push([url, title]) };
+    assert.equal(qp.activatePin('book'), true);
+    assert.deepEqual(opened, [[live.url, live.title]]);
+});
+
+test('missing bookmark targets have no context or label and cannot be opened', () => {
+    const stale = { id: 'old', targetType: 'bookmark', targetId: 'deleted' };
+    const { qp } = realm([stale]);
+    assert.equal(qp._core.getBookmarkContextFromLink(null), null);
+    assert.equal(qp._main.getPinLabel(stale), '');
+    assert.equal(qp._main.getPinIcon({ targetType: 'unknown' }), '📌');
+    assert.equal(qp.getActiveDockPins().length, 0);
+    assert.equal(qp.activatePin('old'), false);
 });

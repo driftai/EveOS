@@ -332,6 +332,14 @@ test('matrix scope shows visible descendants with relative depth and follows sho
     assert.deepEqual([...m.resolveContentWorkspaceIds({ id: 'main' })], ['main']);
 });
 
+test('matrix counts a visible tab only once when a sibling shortcut uses a different case', () => {
+    const m = matrix({ workspaces: [{ id: 'root', subTabs: [
+        { id: 'shortcut', linkedTo: 'BOOKS' }, { id: 'books' }
+    ] }] });
+    const ids = m.resolveContentWorkspaceIds({ id: 'view', linkedTo: 'root' });
+    assert.deepEqual([...ids].sort(), ['books', 'root', 'shortcut', 'view']);
+});
+
 test('social manager helpers build safe popup targets and only embed local or proxied viewers', async () => {
     const warnings = [];
     const ctx = load('js/modules/features/social-manager/social-manager-modal.helpers.js', {
