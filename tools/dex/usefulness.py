@@ -25,7 +25,7 @@ def is_test(path):
     return (path.startswith(NOT_PRODUCT)
             or any(seg in path for seg in NOT_PRODUCT_SEGMENTS)
             or name.startswith('test_')
-            or any(tag in name for tag in ('.test.', '.spec.', '.smoke.', '-smoke.', '_smoke.'))
+            or any(tag in name for tag in ('.test.', '.spec.', '.smoke.', '-smoke.', '_smoke.', '-regression.'))
             or name.endswith('_test.py'))
 
 def area(path):

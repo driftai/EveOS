@@ -185,7 +185,7 @@ def accepted_blobs(root, snap, paths):
 
 
 # Deleting these changes nothing a check can observe in place: namespace defaults, double-load guards, directives.
-EQUIVALENT = re.compile(r"(?P<ns>(?:window|ns|api|modules)(?:\.[\w$]+)+)\s*=\s*(?P=ns)\s*\|\|\s*\{\s*\}\s*;?"
+EQUIVALENT = re.compile(r"(?P<ns>(?:window|ns|api|modules)(?:\.[\w$]+)+)\s*=\s*(?P=ns)\s*\|\|\s*(?:\{\s*\}|\[\s*\])\s*;?"
                         r"|if\s*\(\s*(?:window|ns|api|modules)(?:\.[\w$]+)+\s*\)\s*return\s*;?|['\"]use strict['\"]\s*;?")
 
 
@@ -198,7 +198,7 @@ def drop_equivalent(pool, root):
             try: texts[row['path']] = (Path(root) / row['path']).read_bytes().decode('utf-8')
             except (OSError, UnicodeDecodeError): texts[row['path']] = None
         text = texts.get(row['path']) if 'start' in unit else None
-        if text is None or not EQUIVALENT.fullmatch(text[unit['start']:unit['end']].strip()): kept.append(row)
+        if text is None or not EQUIVALENT.fullmatch(text[unit['start']:unit['end']].strip().lstrip('\ufeff')): kept.append(row)
     return kept
 
 
