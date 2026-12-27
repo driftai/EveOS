@@ -191,14 +191,28 @@ EQUIVALENT = re.compile(r"(?P<ns>(?:window|ns|api|modules)(?:\.[\w$]+)+)\s*=\s*(
 
 def drop_equivalent(pool, root):
     """Keep only statements a removal probe can meaningfully test (JS units carry source offsets)."""
+    from repin import blob_id
     texts, kept = {}, []
     for row in pool:
         unit = row['unit']
         if 'start' in unit and row['path'] not in texts:
-            try: texts[row['path']] = (Path(root) / row['path']).read_bytes().decode('utf-8')
-            except (OSError, UnicodeDecodeError): texts[row['path']] = None
+            try:
+                raw = (Path(root) / row['path']).read_bytes()
+                # Acorn offsets refer to UTF-16 units in the committed source.
+                # Preserve committed CRLF, undo only checkout line endings.
+                oid = row.get('oid')
+                if not oid or blob_id(raw) != oid:
+                    raw = raw.replace(b'\r\n', b'\n')
+                    if oid and blob_id(raw) != oid:
+                        raise ValueError('Source differs from measured blob')
+                texts[row['path']] = raw.decode('utf-8').encode('utf-16-le')
+            except (OSError, ValueError): texts[row['path']] = None
         text = texts.get(row['path']) if 'start' in unit else None
-        if text is None or not EQUIVALENT.fullmatch(text[unit['start']:unit['end']].strip().lstrip('\ufeff')): kept.append(row)
+        if text is not None:
+            body = text[2 * unit['start']:2 * unit['end']].decode('utf-16-le', errors='replace')
+            if EQUIVALENT.fullmatch(body.strip().lstrip('\ufeff')):
+                continue
+        kept.append(row)
     return kept
 
 

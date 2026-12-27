@@ -15,6 +15,33 @@ import usefulness_fast
 
 
 class DexSpeedupsTests(unittest.TestCase):
+    def test_equivalence_uses_committed_utf16_offsets_for_windows_checkouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'module.js'
+            for newline in ('\n', '\r\n'):
+                prefix = "// \U0001f4da" + newline
+                guard = 'if (ns.ready) return;'
+                effect = 'ns.ready = true;'
+                source = prefix + guard + newline + effect
+                target.write_bytes(source.replace('\r\n', '\n').replace('\n', '\r\n').encode())
+                def row(body):
+                    start = len(source[:source.index(body)].encode('utf-16-le')) // 2
+                    return dict(path=target.name, oid=usefulness.blob_id(source.encode()),
+                                unit=dict(start=start, end=start + len(body)))
+                rows = [row(guard), row(effect)]
+                with self.subTest(newline=newline):
+                    self.assertEqual(usefulness_fast.drop_equivalent(rows, tmp), rows[1:])
+
+    def test_replay_node_bundles_keeps_reporter_separate_and_preserves_spaced_case_paths(self):
+        files = ['tests/first.test.cjs', 'tests/other.test.mjs']
+        for options in ([], ['--test-reporter=dot']):
+            argv = ['node', '--test', *options, *files]
+            with self.subTest(options=options):
+                self.assertEqual(usefulness.command_of(' '.join(argv), {})[0], argv)
+        key = 'node --test tests/one.js :: node:tests/a case.test.js'
+        self.assertEqual(usefulness.command_of(usefulness.runner(key), {})[0],
+                         ['node', '--test', 'tests/a case.test.js'])
+
     def test_select_routes_drops_hash_pinners_and_superset_node_test_bundles(self):
         routes = {
             'pin': (0, -2, 1.8, 10, 'node tools/audit/sync-runtime-asset-versions.js'),

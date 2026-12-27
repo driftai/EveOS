@@ -209,7 +209,7 @@ class Usefulness(unittest.TestCase):
                         usefulness.cli(args)
 
     def test_sampling_skips_unobservable_namespace_defaults_and_load_guards(self):
-        from usefulness_fast import drop_equivalent; d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); src = "\ufeffwindow.A = window.A || {};\nwindow.B = window.A || {};\nif (ns.X) return;\nns.ready = true;\nwindow.C = window.C || [];\n"; Path(d.name, 'a.js').write_text(src)
+        from usefulness_fast import drop_equivalent; d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); src = "\ufeffwindow.A = window.A || {};\nwindow.B = window.A || {};\nif (ns.X) return;\nns.ready = true;\nwindow.C = window.C || [];\n"; Path(d.name, 'a.js').write_text(src, encoding='utf-8')
         rows = [dict(path='a.js', unit=dict(start=src.index(s), end=src.index(s) + len(s))) for s in src.splitlines()] + [dict(path='p.py', unit=dict(line=1))]
         self.assertEqual([src[r['unit']['start']:r['unit']['end']] if 'start' in r['unit'] else 'py' for r in drop_equivalent(rows, d.name)], ['window.B = window.A || {};', 'ns.ready = true;', 'py']); self.assertTrue(usefulness.is_test('tools/extensions/tab-collector-regression.cjs'))
     def test_report_only_uses_saved_historical_rows_without_parser(self):

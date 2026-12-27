@@ -111,9 +111,13 @@ def command_of(probe, env):
     if probe.startswith('unittest '):
         _, folder, case = probe.split(' ', 2)
         return [sys.executable, '-B', '-m', 'unittest', case], dict(env, PYTHONPATH=folder)
-    if probe.startswith('node --test '):
-        return ['node', '--test', probe[len('node --test '):]], env
     argv = probe.split()
+    if probe.startswith('node --test '):
+        from role_obligations import NODE_TEST_REPORTERS, explicit_targets
+        first = 3 if len(argv) > 3 and argv[2] in NODE_TEST_REPORTERS else 2
+        if len(explicit_targets(probe) or ()) == len(argv) - first > 0:
+            return argv, env
+        return ['node', '--test', probe[len('node --test '):]], env  # Preserve a single path with spaces.
     if argv[0] == 'python':
         argv[0] = sys.executable
     elif os.name == 'nt' and argv[0] == 'npm':

@@ -3,8 +3,49 @@ import contextlib
 import io
 import json
 import unittest
+from types import SimpleNamespace
 
 import test_checkout_discovery as fixtures
+
+
+class AdvisoryResults(unittest.TestCase):
+    def test_definition_review_budget_excludes_all_sites_in_the_origin_cell(self):
+        from advisory_query import View
+        group = dict(id='same-body', kind='exact-definition', members=['a', 'b', 'c'],
+                     definitions=[dict(cell=cell, symbol=name) for cell, name in
+                                  [('a', 'first'), ('a', 'second'), ('b', 'other'), ('c', 'last')]])
+        view = SimpleNamespace(group_membership={'a': [group]},
+                               _source_span=lambda site, cache: dict(cell=site['cell']))
+        review = View.definition_peer_review(view, 'a', 2)
+        self.assertEqual([(pair['left']['symbol'], pair['right']['symbol']) for pair in review],
+                         [('first', 'other'), ('second', 'other')])
+        self.assertEqual(View.definition_peer_review(view, 'a', 0), [])
+        group['members'].remove('c')
+        with self.assertRaisesRegex(ValueError, 'membership'):
+            View.definition_peer_review(view, 'a', 1)
+
+    def test_top_k_uses_full_budget_and_averages_per_query_recall(self):
+        from advisory_benchmark import evaluate_judgments
+        from cell_review import sha
+        cases = [dict(id='one', query='load', relevant=['a'], prefix='module'),
+                 dict(id='two', query='save', relevant=['a', 'b'])]
+        raw = json.dumps(cases).encode()
+        calls = []
+
+        def search(query, *, prefix, limit):
+            calls.append((query, prefix, limit))
+            results = ['a'] if query == 'load' else ['c', 'b']
+            return dict(matches=len(results), results=[dict(path=p) for p in results])
+
+        paths = dict.fromkeys('abc')
+        result = evaluate_judgments(search, paths, 2, raw, cases)
+        self.assertEqual(calls, [('load', 'module', 2), ('save', None, 2)])
+        self.assertEqual(result['judgmentsSha256'], sha(raw))
+        self.assertEqual((result['k'], result['precisionAtK'], result['recallAtK']), (2, 0.5, 0.75))
+        self.assertEqual([row['retrieved'] for row in result['results']], [['a'], ['c', 'b']])
+        for invalid in (dict(id='one'), dict(relevant=['b', 'b']), dict(relevant=['missing'])):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'stale'):
+                evaluate_judgments(search, paths, 2, raw, [cases[0], {**cases[1], **invalid}])
 
 
 class CandidatePreview(unittest.TestCase):

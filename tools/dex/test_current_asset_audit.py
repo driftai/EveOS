@@ -259,6 +259,12 @@ class OwnedCurrentAssetAuditTests(unittest.TestCase):
         gate=dict(commit=self.head,tree=self.tree,assetVersionAudit=receipt,reportSha256='d'*64,scope='RECORDED_AFFECTED_ENGINEERING_GATE_ONLY',recordedOutcome='EXECUTED_PASS',releaseQualification=False,commandEvidence=dict(selectionAttestation='VERIFIED_AFFECTED_SELECTION'))
         view=SimpleNamespace(commit=self.head,tree=self.tree,summary={'advisory':{'nativeQualification':{'affectedEngineeringGates':[gate]}}})
         self.assertEqual(advisory_boot_declaration(view,row,entries)['state'],'EXACT_SHARED_VERSION_AUDIT')
+        # A valid binding alone cannot vouch for a positive count or an intact report pin.
+        for field, value in [('checked', 0), ('checked', True), ('relationshipsSha256', 'a' * 63)]:
+            with self.subTest(field=field, value=value), patch.dict(declaration, {field: value}):
+                self.assertEqual(advisory_boot_declaration(view, row, entries)['state'], 'NO_BOUND_SHARED_VERSION_AUDIT')
+        with patch.dict(gate, reportSha256='not-a-report'):
+            self.assertEqual(advisory_boot_declaration(view, row, entries)['state'], 'NO_BOUND_SHARED_VERSION_AUDIT')
         with patch.object(audit,'inventory',side_effect=OSError('optional')):
             vm=self.read()['assetManifestVmOnly']
         gate.pop('assetVersionAudit');gate['assetManifestVmOnly']=vm
