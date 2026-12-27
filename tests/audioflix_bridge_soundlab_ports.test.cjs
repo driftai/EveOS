@@ -183,3 +183,82 @@ test('audioflix.audio.bridge encodes clamped PCM, tracks timelines, pumps stream
     assert.equal(await badStream.ready, false);
     assert.match(errors[0], /rejected/);
 });
+
+test('stopping a live timeline cancels its progress timer without reporting completion', () => {
+    const { bridge, timers } = loadAudioBridge();
+    const timeline = bridge.createTimeline({ duration: 42, onEnded: assert.fail });
+    assert.strictEqual(timers.size, 1);
+    timeline.stop();
+    timeline.stop();
+    assert.strictEqual(timers.size, 0);
+});
+
+function audioModule(name, overrides = {}) {
+    const ctx = vm.createContext({ setTimeout, clearTimeout, AbortController, URL,
+        document: { addEventListener() {} }, ...overrides });
+    ctx.window = ctx;
+    const filename = path.join(ROOT, AF, 'audioflix.' + name + '.js');
+    vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+    return ctx;
+}
+
+test('stopping all voices publishes one empty snapshot per affected item', () => {
+    const notices = [];
+    const { EveAudioflixAudioLayers } = audioModule('audio.layers', {
+        EveAudioflixState: { normalizeVolume: (volume, fallback) => volume ?? fallback },
+        setInterval: () => 1, clearInterval() {}, performance: { now: () => 1000 }
+    });
+    const layers = EveAudioflixAudioLayers.createController({
+        dispatch: (type, detail) => notices.push([type, detail.itemId, detail.voices.length])
+    });
+    for (const [itemId, voiceId] of [['a', 'one'], ['a', 'two'], ['b', 'three']]) {
+        assert.strictEqual(layers.projectExternalLayer({ itemId, voiceId, duration: 40 }), true);
+    }
+    notices.length = 0;
+    layers.stopAll();
+    assert.strictEqual(layers.hasLayers(), false);
+    assert.deepStrictEqual(notices, [
+        ['eve:audioflix-layer-voices', 'a', 0], ['eve:audioflix-layer-voices', 'b', 0]
+    ]);
+});
+
+test('online playback preparation preserves the original item without claiming a local file', async () => {
+    const { EveAudioflixLocalPlayback } = audioModule('audio.local');
+    const item = Object.freeze({ id: 'sample', url: 'https://media.example.org/sample.ogg' });
+    const ready = await EveAudioflixLocalPlayback.prepare(item);
+    assert.deepStrictEqual({ ...ready.item }, { ...item });
+    assert.notStrictEqual(ready.item, item);
+    assert.strictEqual(ready.localPath, '');
+    assert.strictEqual(ready.status, '');
+});
+
+test('native bridge caches the expected service only and can retry a rejected endpoint after refresh', async () => {
+    const calls = [];
+    let service = 'another-app';
+    const { EveAudioflixNativeIdentity: identity } = audioModule('native.identity', {
+        fetch: async url => { calls.push(url); return { json: async () => ({ service }) }; }
+    });
+    const base = 'http://localhost:8765';
+    assert.strictEqual(await identity.isEveOsBridge(base), false);
+    service = 'eveos-local-server';
+    assert.strictEqual(await identity.isEveOsBridge(base), false);
+    identity.requestFreshProbe();
+    assert.strictEqual(await identity.isEveOsBridge(base), true);
+    assert.strictEqual(await identity.isEveOsBridge(base), true);
+    assert.deepStrictEqual(calls, [base + '/api/status', base + '/api/status']);
+});
+
+test('SoundLab overlay shows real playback and output diagnostics only when enabled', () => {
+    const { EveAudioflixSoundLabVisualizerOverlay: overlay } = audioModule('soundlab.visualizer.overlay');
+    const labels = [];
+    const options = {
+        canvas: { width: 500, height: 260 }, state: { diagnostics: {} },
+        context: { fillRect() {}, strokeRect() {}, fillText: label => labels.push(label) },
+        engineDiagnostics: { playback: { jitterMs: 3.7, underruns: 2 }, native: { queuedMs: 47, dropped: 1 } }
+    };
+    overlay.draw(options);
+    assert.deepStrictEqual(labels, []);
+    options.state.diagnostics.showTelemetry = true;
+    overlay.draw(options);
+    assert.deepStrictEqual(labels, ['jitter 4ms', 'underrun 2', 'route 47ms / drop 1']);
+});
