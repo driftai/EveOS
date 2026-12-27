@@ -81,6 +81,8 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         for (let index = liveLinks.length - 1; index >= 0; index -= 1) {
             const link = liveLinks[index];
             if (!subtreeIds.has(normalizeFolderId(link?.folderId))) continue;
+            if (normalizeWorkspaceId(link?.workspace) !== resolvedWorkspaceId
+                || normalizeCategoryName(link?.category) !== resolvedCategoryName) continue;
             movedLinks.unshift(detached.cloneValue(link));
             liveLinks.splice(index, 1);
         }

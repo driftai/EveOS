@@ -79,7 +79,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/constellation-map/constellation-map.shared.js?v=9b9ce23e4c0e",
     "js/modules/features/constellation-map/constellation-map.detached.js?v=37dea7f199ba",
     "js/modules/features/constellation-map/constellation-map.detached.store.js?v=8f6edde0b773",
-    "js/modules/features/constellation-map/constellation-map.detached.park.js?v=45827de8e556",
+    "js/modules/features/constellation-map/constellation-map.detached.park.js?v=4b0d1ba1fcd6",
     "js/modules/features/constellation-map/constellation-map.detached.attach.js?v=b5f79f6d0490",
     "js/modules/features/constellation-map/constellation-map.detached.drag.js?v=ab64fb2844b6",
     "js/modules/features/constellation-map/constellation-map.fx.base.manager.js?v=5cc6b78a9b17",

@@ -345,6 +345,9 @@ test('inspector switches from overview to selected actions and refreshes the too
     assert.match(state.infoEl.innerHTML, /&lt;Sky>/);
     assert.match(state.infoEl.innerHTML, /data-map-action="open-folder"/);
     assert.equal(updates, 2);
+    state.rewire = { enabled: true };
+    view.updateCursor();
+    assert.equal(state.canvas.style.cursor, 'crosshair');
     state.pointer.mode = 'rewire';
     view.updateCursor();
     assert.equal(state.canvas.style.cursor, 'grabbing');
@@ -387,6 +390,25 @@ test('static locks release old anchors and map labels follow the folder, scope a
     ns._renderToolbarWheel.renderHeader();
     assert.equal(state.scopeEl.textContent, 'TAB');
     assert.equal(state.statsEl.textContent, '1 nodes - 0 edges');
+});
+
+test('parking a folder only removes bookmarks from the selected workspace and card', () => {
+    const links = [
+        { id: 'move', workspace: 'work', category: 'Docs', folderId: 'child' },
+        { id: 'home', workspace: 'home', category: 'Docs', folderId: 'child' },
+        { id: 'other', workspace: 'work', category: 'Books', folderId: 'root' }
+    ];
+    const eveState = { links, bookmarkFolders: { 'work::Docs': {
+        nodes: [{ id: 'root' }, { id: 'child', parentId: 'root' }, { id: 'keep' }]
+    } } };
+    const { _detached } = mapRuntime({}, ['detached.store', 'detached.park'], {
+        window: { eveState, bookmarkFolders: eveState.bookmarkFolders }
+    });
+    const entry = _detached.parkFolderSubtree('work', 'Docs', 'root');
+    assert.deepEqual(links.map(link => link.id), ['home', 'other']);
+    assert.deepEqual(Array.from(entry.folder.links, link => link.id), ['move']);
+    assert.deepEqual(Array.from(entry.folder.nodes, node => node.id), ['root', 'child']);
+    assert.deepEqual(Array.from(eveState.bookmarkFolders['work::Docs'].nodes, node => node.id), ['keep']);
 });
 
 test('parking transfers preserve entry identity in both drag formats', () => {
