@@ -36,6 +36,14 @@ test('exact source, interrupted puts and destination preserve distinct raw state
     assert.equal(source.inspect(plan).progress.destinationExact, true);
 });
 
+test('a reviewed knowledge plan must contain only the two complete snapshots', () => {
+    const {inspect} = create(plan.before);
+    for (const invalid of [{before:plan.before}, {after:plan.after}, {...plan, extra:[]}]) {
+        assert.equal(inspect(invalid).reason, 'invalid-plan');
+    }
+    assert.equal(inspect(plan).progress.sourceExact, true);
+});
+
 test('mixed counts cannot substitute for exact bytes', () => {
     const source = create(plan.before);
     source.data.set('wikiCategories', '["next"]');

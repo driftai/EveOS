@@ -139,6 +139,7 @@ test('structure helpers sort folder maps, extract subtrees, filter categories, a
     assert.equal(sub[0].id, 'f2');
     assert.equal(sub[0].parentId, null);
     assert.deepEqual(api.buildFolderSubtree(makeFixture().folders['ws1::Reading'].nodes, 'missing'), []);
+    assert.deepEqual(api.buildFolderSubtree([{ id: 'orphan', parentId: 'missing' }], 'missing'), []);
 
     const cats = api.filterCategoriesForConnections(makeFixture().categories, makeFixture().connections.slice(0, 2));
     assert.deepEqual(cats['ws1::Reading'].entries.map((e) => e.id), ['e1']);
@@ -150,6 +151,130 @@ test('structure helpers sort folder maps, extract subtrees, filter categories, a
     assert.deepEqual(api.parseCardTargetId('Reading'), { workspaceId: 'main', categoryName: 'Reading' });
     assert.deepEqual(api.parseCardTargetId('ws1::Reading'), { workspaceId: 'ws1', categoryName: 'Reading' });
     assert.deepEqual(api.parseFolderTargetId('ws1::Reading::sub::id'), { workspaceId: 'ws1', categoryName: 'Reading', folderId: 'sub::id' });
+});
+
+test('a known group with no workspace roots cannot produce an empty restore snapshot', () => {
+    const state = makeFixture();
+    state.config.sidebarGroups.push({ id: 'empty', name: 'Empty' });
+    const { api, audioflixCalls } = loadScopedCapture(state);
+    assert.strictEqual(api.captureGroup('empty'), null);
+    assert.deepEqual(audioflixCalls, []);
+});
+
+function loadRestore(extraModules = []) {
+    const state = makeFixture();
+    const { sandbox } = loadScopedCapture(state);
+    const writes = [];
+    sandbox.eveState = { links: state.links, config: state.config, bookmarkFolders: state.folders };
+    const library = path.join(ROOT, 'js/modules/features/library/library-state.js');
+    vm.runInContext(fs.readFileSync(library, 'utf8'), sandbox, { filename: library });
+    sandbox.EveLibrary.State.setAllLibraries(state.categories);
+    sandbox.EveLibrary.Connections = state.connections;
+    sandbox.saveData = options => writes.push(options.source);
+    sandbox.saveConfig = () => writes.push('config');
+    const modules = ['capture.clone', 'capture', 'apply.shared', 'apply.scoped.helpers', 'apply.scoped.folder',
+        'apply.scoped.variants', 'apply.scoped', 'apply', ...extraModules];
+    for (const name of modules) {
+        const filename = path.join(ROOT, DS, 'data-state.' + name + '.js');
+        vm.runInContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
+    }
+    return { state, sandbox, writes, store: sandbox.EveDataStore };
+}
+
+test('folder restore refuses a startup hold or colliding bookmark before replacing only its subtree', () => {
+    const { state, sandbox, store, writes } = loadRestore();
+    const key = 'ws1::Reading';
+    const incoming = {
+        metadata: { workspaceId: 'ws1', categoryName: 'Reading', folderId: 'f2' },
+        bookmarks: {
+            folders: { [key]: { nodes: [{ id: 'source', name: 'New' }, { id: 'leaf', parentId: 'source' }] } },
+            links: [{ id: 'new', folderId: 'leaf', pinned: true }]
+        },
+        library: { categories: { [key]: { entries: [{ id: 'e2', title: 'Edited' }, { id: 'e3' }] } } }
+    };
+    sandbox.__eveCoreStartupHold = true;
+    assert.strictEqual(store.applyFolderState(incoming), false);
+    sandbox.__eveCoreStartupHold = false;
+    const collision = { ...incoming, bookmarks: { ...incoming.bookmarks, links: [{ id: 'l5' }] } };
+    assert.throws(() => store.applyFolderState(collision), /duplicate a bookmark ID/);
+    assert.deepEqual(writes, []);
+    assert.strictEqual(sandbox.eveState.links, state.links);
+
+    assert.strictEqual(store.applyFolderState(incoming), true);
+    const links = sandbox.eveState.links;
+    assert.deepEqual(links.map(link => link.id), ['l1', 'l3', 'l4', 'l5', 'new']);
+    assert.deepEqual(links.at(-1), { id: 'new', folderId: 'leaf', workspace: 'ws1', category: 'Reading' });
+    const nodes = sandbox.bookmarkFolders[key].nodes;
+    assert.deepEqual(nodes.find(n => n.id === 'f2'), { id: 'f2', name: 'New', parentId: 'f1' });
+    assert.strictEqual(nodes.find(n => n.id === 'leaf').parentId, 'f2');
+    assert.strictEqual(incoming.bookmarks.folders[key].nodes[1].parentId, 'source');
+    assert.deepEqual(sandbox.bookmarkFolders['ws2::Other'], state.folders['ws2::Other']);
+    const categories = sandbox.EveLibrary.State.getAllLibraries();
+    assert.deepEqual(categories[key].entries, [{ id: 'e1' }, { id: 'e2', title: 'Edited' }, { id: 'e3' }]);
+    assert.deepEqual(categories['ws2::Other'].entries, state.categories['ws2::Other'].entries);
+    assert.deepEqual(sandbox.EveLibrary.Connections.map(row => row.linkId), ['l1', 'l5']);
+});
+
+test('bookmark restore cannot replace a live link when the incoming workspace is unknown', () => {
+    const { sandbox, store, writes, state } = loadRestore();
+    assert.strictEqual(store.applyBookmarkState({ bookmarks: { links: [{ id: 'l1', title: 'Replacement' }] } }), false);
+    assert.strictEqual(sandbox.eveState.links, state.links);
+    assert.deepEqual(writes, []);
+});
+
+test('knowledge replacement requires a payload and clears only owned keys', () => {
+    const { store, sandbox } = loadRestore();
+    const data = new Map([['wikiCategories', '["old"]'], ['reading_wikiEntries', '[]'], ['theme', 'dark']]);
+    sandbox.localStorage = {
+        get length() { return data.size; },
+        key: index => Array.from(data.keys())[index],
+        removeItem: key => data.delete(key),
+        setItem: (key, value) => data.set(key, value)
+    };
+    const before = Array.from(data);
+    store.applyKnowledgeState('invalid');
+    assert.deepEqual(Array.from(data), before);
+    store.applyKnowledgeState({ scopedStorage: { reading: { wikiEntries: [{ id: 'new' }] } } });
+    assert.deepEqual(Array.from(data), [['theme', 'dark'], ['reading_wikiEntries', '[{"id":"new"}]']]);
+});
+
+test('a failed knowledge write restores the previous category context', () => {
+    const { store, sandbox } = loadRestore();
+    const manager = sandbox.StorageManager = {
+        categoryContext: 'original',
+        setCategoryContext(value) { this.categoryContext = value; },
+        saveData(key) { throw Error('Cannot save ' + this.categoryContext + ':' + key); }
+    };
+    const payload = { scopedStorage: { reading: { wikiEntries: [] } } };
+    assert.throws(() => store.applyKnowledgeState(payload), /Cannot save reading:wikiEntries/);
+    assert.strictEqual(manager.categoryContext, 'original');
+});
+
+test('native recovery rejects snapshots that would lose data when serialized', () => {
+    const { store } = loadRestore(['native-reservation']);
+    const wire = store._nativeReservation.strictWire;
+    assert.strictEqual(wire({ z: false, a: [1, null] }), '{"a":[1,null],"z":false}');
+    for (const invalid of [{ title: undefined }, [NaN], Array(2)]) {
+        assert.throws(() => wire(invalid), /unsupported witness/);
+    }
+});
+
+test('native audio inspection rejects a different terminal ID before accessing archived data', async () => {
+    const { store, sandbox } = loadRestore(['native-reservation', 'native-audio']);
+    const reads = [];
+    const options = { id: 'selected', generation: 2, decision: 'inspect-native-terminal', archiveDigest: 'expected' };
+    store._modularSync = { state: { localStateEpoch: 1 }, isReviewedSelectionLeaseCurrent: () => true };
+    sandbox.EveCoreStorage = { previewReviewedTerminalCore() { throw Error('Unexpected preview'); } };
+    sandbox.IDBStore = {
+        isAvailable: () => true,
+        get: async key => {
+            reads.push(key);
+            return { id: 'other', epoch: 1, archiveDigest: options.archiveDigest };
+        }
+    };
+    const result = await store._nativeAudio.inspectTerminal(options, { decision: options.decision });
+    assert.deepEqual(result, { ok: false, reason: 'terminal-identity-held', writeAuthorized: false, settlementAuthorized: false });
+    assert.deepEqual(reads, ['eve.modular.selection.terminal.v1']);
 });
 
 test('pin helpers resolve bookmark/card/folder contexts and scope folder pins to the subtree', () => {
