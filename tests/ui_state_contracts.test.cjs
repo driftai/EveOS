@@ -89,3 +89,26 @@ test('matrix scope shows visible descendants with relative depth and follows sho
     assert.deepEqual([...m.resolveContentWorkspaceIds(shortcut)].sort(), ['Short', 'aChild', 'loopA', 'loopB']);
     assert.deepEqual([...m.resolveContentWorkspaceIds({ id: 'main' })], ['main']);
 });
+
+test('social manager helpers build safe popup targets and only embed local or proxied viewers', async () => {
+    const warnings = [];
+    const ctx = load('js/modules/features/social-manager/social-manager-modal.helpers.js', {
+        atob: (s) => Buffer.from(s, 'base64').toString('latin1'), URL, console: { warn: (...a) => warnings.push(a) }
+    });
+    const h = ctx.EveSocialManagerModalHelpers;
+    assert.equal(h.decodeBase64Utf8(Buffer.from('Café ☕').toString('base64')), 'Café ☕');
+    assert.equal(h.decodeBase64Utf8(Buffer.from([0xff]).toString('base64')), '\u00ff', 'invalid UTF-8 falls back to raw bytes');
+    assert.deepEqual(plain(h.buildSocialPopupDescriptor('12 34', 'x')),
+        { title: 'X · 12 34', targetUrl: 'https://x.com/intent/user?user_id=12%2034', realLinkLabel: 'Open Real X' });
+    assert.equal(h.buildSocialPopupDescriptor('a/b?c', 'instagram').targetUrl, 'https://instagram.com/a%2Fb%3Fc');
+    assert.equal(h.canUseEmbeddedPopupViewer('https://x.com/a', 'http://127.0.0.1:3000/view?u=1'), true);
+    assert.equal(h.canUseEmbeddedPopupViewer('http://localhost:3000/p', 'http://localhost:3000/p'), true);
+    assert.equal(h.canUseEmbeddedPopupViewer('https://x.com/a', 'https://x.com/a'), false, 'a remote page is never embedded directly');
+    assert.equal(h.canUseEmbeddedPopupViewer('', 'http://127.0.0.1/'), false);
+    assert.equal(await h.resolvePopupViewerUrl(' https://x.com/a '), 'https://x.com/a');
+    ctx.EveOS = { API: { Core: { getPopupViewerUrl: async (u) => 'http://127.0.0.1:3000/popup?u=' + u } } };
+    assert.equal(await h.resolvePopupViewerUrl('https://x.com/a'), 'http://127.0.0.1:3000/popup?u=https://x.com/a');
+    ctx.EveOS.API.Core.getPopupViewerUrl = async () => { throw new Error('down'); };
+    assert.equal(await h.resolvePopupViewerUrl('https://x.com/a'), 'https://x.com/a');
+    assert.equal(warnings.length, 1);
+});
