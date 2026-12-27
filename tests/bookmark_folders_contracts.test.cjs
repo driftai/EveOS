@@ -220,3 +220,43 @@ test('smart-view-registry.shared flags duplicate URLs and merge modes', () => {
     const merged = { url: 'https://example.com/b', notes: '=== Bookmark Merge ===\nMode: injected, notes-only' };
     assert.deepEqual([...s.getMergeStateValues(merged, null, counts)], ['Merge History', 'Injected Library Merge', 'Notes-Only Merge']);
 });
+
+function smartViews(index) {
+    const ctx = makeBaseContext({ window: {
+        EveOS: { DatapackIndex: index }, eveState: { config: {} }
+    }, globals: { URL } });
+    for (const name of ['shared', 'store', 'groups']) {
+        loadInto(ctx, BF_DIR + '/smart-view-registry.' + name + '.js');
+    }
+    return ctx.window.EveSmartViewRegistry;
+}
+
+test('Smart Views use exact status filters and prefer a live bookmark over its indexed copy', () => {
+    const live = { id: 'a', title: 'Revised Atlas' };
+    const api = smartViews({
+        getExactBookmarkLinkIds: () => ['a', 'b'],
+        getIndexedBookmarkRecordByLinkId: id => ({
+            title: 'Indexed ' + id, path: { linkId: id }, library: { status: 'Reading' }
+        })
+    });
+    const context = { activeLinks: [live], getCachedEntry: link => link.id === 'a' ? { status: 'Read' } : null };
+    const select = status => api.evaluateViewFromIndex({ criteria: { status } }, context);
+    const read = select(' READ ');
+    assert.equal(read.length, 1);
+    assert.equal(read[0], live);
+    const reading = select('reading');
+    assert.equal(reading.length, 1);
+    assert.equal(reading[0].title, 'Indexed b');
+});
+
+test('Smart View origin groups keep direct and inherited bookmarks separate', () => {
+    const api = smartViews();
+    const activeLinks = [
+        { id: 'a', workspace: 'main', category: 'Books' },
+        { id: 'b', workspace: 'sub', category: 'Books', inheritedFromWorkspaceId: 'sub' }
+    ];
+    const groups = api.buildGhostGroups({ activeLinks, workspaceId: 'main', categoryName: 'Books' });
+    const origin = groups.find(group => group.groupKey === 'origin_scope');
+    const byLabel = Object.fromEntries(origin.buckets.map(bucket => [bucket.label, [...bucket.links].map(link => link.id)]));
+    assert.deepEqual(byLabel, { 'Direct Card Item': ['a'], 'Child Tab Item': ['b'] });
+});
