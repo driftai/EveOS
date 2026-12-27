@@ -3,12 +3,75 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
 const json = (...parts) => JSON.parse(read(...parts));
 
+function checkAssemblyPlan() {
+  // Run the real assembler against an in-memory Git listing and filesystem.
+  const moduleInfo = { id: 'reader', source: 'tool', entry: 'worker.js', popup: 'panel.html' };
+  const modules = [moduleInfo];
+  const required = 'https://reader.test/*';
+  const extra = 'https://optional.test/*';
+  const tool = {
+    permissions: ['tabs', 'storage'], host_permissions: [required],
+    optional_host_permissions: [required, extra],
+    content_scripts: [{ matches: [required], js: ['worker.js'], css: ['panel.css'] }],
+    web_accessible_resources: [{ matches: [required], resources: ['icon.svg'] }]
+  };
+  const assets = new Map([
+    ['tool/worker.js', 'worker'], ['tool/panel.html', 'panel'], ['tool/panel.css', 'style'],
+    ['tool/icon.svg', 'icon'], ['tool/private.log', 'ignored']
+  ]);
+  const key = file => path.relative(ROOT, file).split(path.sep).join('/');
+  const filesystem = {
+    readFileSync(file) {
+      const name = key(file);
+      if (name === 'extension/modules.json') return JSON.stringify({ modules });
+      if (name === 'extension/manifest.base.json') return JSON.stringify({ permissions: ['tabs'] });
+      if (name === 'tool/manifest.json') return JSON.stringify(tool);
+      return Buffer.from(assets.get(name));
+    },
+    lstatSync: () => ({ isSymbolicLink: () => false })
+  };
+  const filename = path.join(ROOT, 'tools/extensions/assemble.cjs');
+  const mocks = {
+    'node:fs': filesystem,
+    'node:child_process': { execFileSync: () => Array.from(assets.keys()).join('\r\n') }
+  };
+  const sandbox = { Buffer, module: {}, __dirname: path.dirname(filename), require: id => mocks[id] || require(id) };
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
+  const { plan, inventory } = sandbox.module.exports;
+  const result = plan(ROOT);
+  const manifest = JSON.parse(JSON.stringify(result.manifest));
+  assert.deepStrictEqual(manifest.permissions, ['tabs', 'storage']);
+  assert.deepStrictEqual(manifest.optional_host_permissions, [extra]);
+  assert(!('optional_permissions' in manifest));
+  assert.deepStrictEqual(manifest.content_scripts, [{
+    matches: [required], js: ['modules/reader/worker.js'], css: ['modules/reader/panel.css']
+  }]);
+  assert.deepStrictEqual(manifest.web_accessible_resources, [{ matches: [required], resources: ['modules/reader/icon.svg'] }]);
+  const digest = inventory(result.files);
+  assert(!('modules/reader/private.log' in digest));
+  assets.set('tool/panel.css', 'updated');
+  const changed = inventory(plan(ROOT).files);
+  assert.notStrictEqual(changed['modules/config.js'], digest['modules/config.js']);
+  assert.strictEqual(changed['modules/reader/worker.js'], digest['modules/reader/worker.js']);
+  modules.push({ ...moduleInfo });
+  assert.throws(() => plan(ROOT), /duplicate extension module ID/);
+  modules.pop();
+  assets.delete('tool/panel.css');
+  assert.throws(() => plan(ROOT), /Missing extension content asset/);
+  assets.delete('tool/panel.html');
+  assert.throws(() => plan(ROOT), /Missing\/invalid module popup/);
+  assets.delete('tool/worker.js');
+  assert.throws(() => plan(ROOT), /Missing module entry/);
+}
+
 async function main() {
+  checkAssemblyPlan();
   const manifest = json('extension', 'manifest.json');
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, 'EveOS Bridge');

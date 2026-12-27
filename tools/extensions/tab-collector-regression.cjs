@@ -27,6 +27,34 @@ async function qualifyTabCollector() {
   const empty = await api.collect({ tabs: { query: async () => [] } }, 0);
   assert.deepEqual(empty, { count: 0, total: 0, text: '' });
 
+  const lookups = [], created = [];
+  const target = { id: 7, type: 'normal' };
+  const browser = {
+    windows: { get: async id => { lookups.push(id); return target; } },
+    tabs: { create: async options => {
+      created.push(options);
+      if (options.url === 'https://blocked.test/') throw new Error('Tab creation denied');
+    } }
+  };
+  const invalid = 'file:///fixture.txt about:blank https://user@example.test/ bad-url';
+  assert.deepEqual(await api.open(browser, 7, invalid), { opened: 0, failed: 0, invalid: 4 });
+  const batch = Array(100).fill('https://valid.test').join('\n');
+  assert.equal(api.parseUrls(batch).overLimit, false);
+  await assert.rejects(api.open(browser, 7, batch + ' https://extra.test'), /nothing was opened/);
+  await assert.rejects(api.open(browser, -1, batch), /No browser window selected/);
+  assert.deepEqual(lookups, [], 'invalid or oversized batches must stop before browser access');
+  for (const [id, type] of [[8, 'normal'], [7, 'popup']]) {
+    Object.assign(target, { id, type });
+    await assert.rejects(api.open(browser, 7, 'https://valid.test'), /original browser window is unavailable/);
+  }
+  assert.deepEqual(created, []);
+  target.type = 'normal';
+  const mixed = 'HTTPS://EXAMPLE.TEST\thttps://blocked.test ' + invalid + '\nhttp://last.test/a';
+  assert.deepEqual(await api.open(browser, 7, mixed), { opened: 2, failed: 1, invalid: 4 });
+  assert.deepEqual(lookups, [7, 7, 7]);
+  assert.deepEqual(created, ['https://example.test/', 'https://blocked.test/', 'http://last.test/a']
+    .map(url => ({ url, windowId: 7, active: false })));
+
   const manifest = JSON.parse(fs.readFileSync(path.join(TOOL, 'manifest.json'), 'utf8'));
   assert.deepEqual(manifest.permissions, ['tabs']);
   assert.equal(manifest.host_permissions, undefined);
@@ -45,6 +73,6 @@ async function qualifyTabCollector() {
   assert.equal(described.detail.id, 'tab-collector');
   assert.equal(described.detail.actions, undefined);
   assert.equal((await handler({ type: 'collect' })).code, 'UNKNOWN_REQUEST', 'external callers cannot collect URLs');
-  return 4;
+  return 7;
 }
 module.exports = { qualifyTabCollector };
