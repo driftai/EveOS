@@ -112,3 +112,25 @@ test('social manager helpers build safe popup targets and only embed local or pr
     assert.equal(await h.resolvePopupViewerUrl('https://x.com/a'), 'https://x.com/a');
     assert.equal(warnings.length, 1);
 });
+
+test('hydration memory markers toggle per kind, mirror to the body and save unless told not to', () => {
+    const memory = {}, saves = [], classes = new Map();
+    const body = { classList: { toggle: (name, on) => classes.set(name, on) } };
+    const ctx = load('js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.markers.js', { document: { body } });
+    const ns = ctx.EveDashboardHydrationMemory;
+    assert.equal(ns.setMarkerVisibility('card', true), null, 'nothing happens before memory exists');
+    Object.assign(ns, { ensureMemory: () => memory, scheduleSave: (reason) => saves.push(reason) });
+    ns.setMarkerVisibility(' Cards ', 1);
+    ns.setMarkerVisibility('bookmark', true, { skipSave: true });
+    assert.deepEqual({ ...memory }, { showCardMarkers: true, showBookmarkMarkers: true });
+    assert.equal(classes.get('show-hydration-card-markers'), true);
+    assert.equal(classes.get('show-hydration-bookmark-markers'), true);
+    assert.deepEqual(saves, ['dashboard-hydration-memory-markers']);
+    ns.setMarkerVisibility('widgets', false);
+    assert.equal(saves.length, 1, 'an unknown kind changes and saves nothing');
+    ns.setMarkerVisibility('bookmarks', 0);
+    assert.equal(ns.getMarkerVisibility('bookmark'), false);
+    assert.equal(ns.getMarkerVisibility('cards'), true);
+    assert.deepEqual({ ...ns.getMarkerVisibility() }, { card: true, bookmark: false });
+    assert.equal(classes.get('show-hydration-bookmark-markers'), false);
+});
