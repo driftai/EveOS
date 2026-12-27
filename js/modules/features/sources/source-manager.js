@@ -173,7 +173,8 @@
             const mediaType = escapeHtml(source.mediaType || "");
             const score = escapeHtml(source.score ?? "-");
             const title = escapeHtml(source.title || "Untitled");
-            const safeUrl = escapeHtml(getPrimarySourceUrl(source) || "#");
+            const primaryUrl = getPrimarySourceUrl(source);
+            const safeUrl = escapeHtml(/^https?:\/\//i.test(primaryUrl) ? primaryUrl : "#");
             const coverUrl = escapeHtml(source.coverUrl || "");
             const author = escapeHtml(source.author || "");
             const artist = escapeHtml(source.artist || "");
@@ -193,7 +194,7 @@
 
             return `
                 <div class="source-item">
-                    <img src="${coverUrl}" onerror="if(window.setupProxiedImage){window.setupProxiedImage(this,'${coverUrl.replace(/'/g, "\\'")}','https://via.placeholder.com/40')}else{this.src='https://via.placeholder.com/40'}" class="source-thumb">
+                    <img src="${coverUrl}" data-cover-url="${coverUrl}" onerror="if(window.setupProxiedImage){window.setupProxiedImage(this,this.dataset.coverUrl,'https://via.placeholder.com/40')}else{this.src='https://via.placeholder.com/40'}" class="source-thumb">
                     <div class="source-details">
                         <div class="source-title">${title}</div>
                         <div class="source-meta"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="source-provider-link">${sourceName}</a>${mediaTypePart} • Score: ${score}${statusPart}</div>

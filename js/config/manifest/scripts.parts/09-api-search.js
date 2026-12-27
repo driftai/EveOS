@@ -56,5 +56,5 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/api-search/components/api-manager-orchestrator.run.js?v=308ec2aa0592",
     "js/modules/features/api-search/components/api-manager-orchestrator.js?v=300f8314888c",
     "js/modules/features/api-search/index.js?v=5fdabb37e69a",
-    "js/modules/features/sources/source-manager.js?v=98e441489208"
+    "js/modules/features/sources/source-manager.js?v=8fa29afdca5f"
 ]);

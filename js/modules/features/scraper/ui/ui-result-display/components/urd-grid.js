@@ -58,21 +58,23 @@ const URDGrid = {
      * @returns {string} - The HTML for the card
      */
     createResultCard: function (result) {
-        const title = result.title || result.name || 'Untitled';
-        const description = result.description || 'No description available';
-        const url = result.url || '#';
-        const thumbnail = result.thumbnail || 'https://via.placeholder.com/200x120';
+        const esc = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const title = esc(result.title || result.name || 'Untitled');
+        const description = esc(result.description || 'No description available');
+        const url = esc(/^https?:\/\//i.test(String(result.url || '')) ? result.url : '#');
+        const thumbnail = esc(result.thumbnail || 'https://via.placeholder.com/200x120');
         const fallbackThumb = 'https://via.placeholder.com/200x120';
 
         return `
             <div class="result-card">
                 <div class="result-thumbnail">
-                    <img src="${thumbnail}" alt="${title}" onerror="if(window.setupProxiedImage){window.setupProxiedImage(this,'${thumbnail.replace(/'/g, "\\'")}','${fallbackThumb}')}else{this.src='${fallbackThumb}'}">
+                    <img src="${thumbnail}" alt="${title}" data-thumb="${thumbnail}" onerror="if(window.setupProxiedImage){window.setupProxiedImage(this,this.dataset.thumb,'${fallbackThumb}')}else{this.src='${fallbackThumb}'}">
                 </div>
                 <div class="result-content">
                     <h3 class="result-title">${title}</h3>
                     <p class="result-description">${description}</p>
-                    <a href="${url}" target="_blank" rel="noopener noreferrer" class="result-link" onclick="if(window.PopupManager && window.PopupManager.openPopup) { event.preventDefault(); event.stopPropagation(); PopupManager.openPopup('${url.replace(/'/g, "\\'")}', '${title.replace(/'/g, "\\'")}'); return false; }">
+                    <a href="${url}" data-title="${title}" target="_blank" rel="noopener noreferrer" class="result-link" onclick="if(window.PopupManager && window.PopupManager.openPopup) { event.preventDefault(); event.stopPropagation(); PopupManager.openPopup(this.getAttribute('href'), this.dataset.title); return false; }">
                         Visit
                         <span class="external-link-icon">↗</span>
                     </a>

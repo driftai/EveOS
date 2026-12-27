@@ -134,3 +134,32 @@ test('hydration memory markers toggle per kind, mirror to the body and save unle
     assert.deepEqual({ ...ns.getMarkerVisibility() }, { card: true, bookmark: false });
     assert.equal(classes.get('show-hydration-bookmark-markers'), false);
 });
+
+test('scraped source and result cards keep hostile URLs and titles out of inline handlers', () => {
+    const hostile = { source: 'MAL', title: '<b>x</b>', url: 'javascript:alert(1)', coverUrl: "x');alert(1);//",
+        genres: ['Drama', 'drama', ' '], tags: [], synonyms: [] };
+    const container = { innerHTML: '' }, toasts = [];
+    const ctx = load('js/modules/features/sources/source-manager.js', {
+        document: { getElementById: (id) => (id === 'link-sources-container' ? container : null) },
+        showToast: (msg) => toasts.push(msg)
+    });
+    assert.equal(ctx.addSource(hostile), true);
+    assert.equal(ctx.addSource({ ...hostile, title: 'other' }), false, 'same provider and URL is one source');
+    assert.deepEqual(toasts, ['Source Added', 'Source already added']);
+    const html = container.innerHTML;
+    assert.match(html, /href="#"/, 'a non-http source link is not clickable script');
+    assert.match(html, /setupProxiedImage\(this,this\.dataset\.coverUrl,/);
+    assert.ok(!html.includes('alert(1);//\','), 'the cover URL never lands inside handler code');
+    assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+    assert.match(html, /Genre: Drama</);
+    ctx.removeSource(0);
+    assert.match(container.innerHTML, /No sources attached/);
+
+    const grid = load('js/modules/features/scraper/ui/ui-result-display/components/urd-grid.js').URDGrid;
+    const card = grid.createResultCard({ title: "a'); alert(2);//", url: 'javascript:alert(3)', thumbnail: "t');alert(4);//" });
+    assert.match(card, /href="#"/);
+    assert.match(card, /setupProxiedImage\(this,this\.dataset\.thumb,/);
+    assert.match(card, /openPopup\(this\.getAttribute\('href'\), this\.dataset\.title\)/);
+    assert.ok(!/alert\([234]\);\/\/'/.test(card), 'no field breaks out of a handler string');
+    assert.match(grid.createResultCard({ url: 'https://ok.test/a', title: 'Ok' }), /href="https:\/\/ok\.test\/a"/);
+});

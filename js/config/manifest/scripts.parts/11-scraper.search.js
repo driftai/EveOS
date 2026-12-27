@@ -28,7 +28,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/ui/module-status/ui-module-status.js?v=895b45ffc8b5",
     "js/modules/features/scraper/search/shared/search-display.js?v=ce92abd30b0e",
     "js/modules/features/scraper/ui/ui-result-display/components/urd-core.js?v=6d891b1287b1",
-    "js/modules/features/scraper/ui/ui-result-display/components/urd-grid.js?v=c8ab5dd7c6a0",
+    "js/modules/features/scraper/ui/ui-result-display/components/urd-grid.js?v=8fc28957b770",
     "js/modules/features/scraper/ui/ui-result-display/components/urd-list.js?v=6bd61115fe07",
     "js/modules/features/scraper/ui/ui-result-display/ui-result-display.js?v=532feede999f",
     "js/modules/features/scraper/ui/search-controls/search-controls.js?v=25c26ac0ad50",
