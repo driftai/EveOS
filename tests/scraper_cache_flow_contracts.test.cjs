@@ -332,3 +332,63 @@ test('CORSProxy components construct proxy URLs, manage/sort state, rotate fetch
     assert.equal(sb.CPMState.getStatus().allProxiesTested, true);
     assert.ok(statusUpdated >= 2);
 });
+
+test('search controls route submit, main click and Enter to their respective handlers', () => {
+    const calls = [];
+    const button = () => ({ addEventListener(name, listener) { this[name] = listener; } });
+    const controls = { 'search-button': button(), searchBtn: button(), searchInput: button() };
+    const sb = makeSandbox({
+        document: { getElementById: id => controls[id] },
+        SearchManager: {
+            _handleSearchSubmit: event => calls.push(event),
+            _handleMainSearch: () => calls.push('main')
+        }
+    });
+    loadScraper(sb, 'search/search-ui-handler-components/suh-search-control.js');
+    sb.SUHSearchControl.setupSearchButtons();
+    const submit = { type: 'click' };
+    controls['search-button'].click(submit);
+    const preventDefault = () => calls.push('prevented');
+    controls.searchBtn.click({ preventDefault });
+    controls.searchInput.keypress({ key: 'Escape', preventDefault });
+    controls.searchInput.keypress({ key: 'Enter', preventDefault });
+    assert.deepEqual(calls, [submit, 'prevented', 'main', 'prevented', 'main']);
+});
+
+test('delayed proxy startup detects the page protocol and reports readiness on the first attempt', () => {
+    const queued = [];
+    const sb = makeSandbox({
+        location: new URL('file:///dashboard.html'),
+        setTimeout: fn => queued.push(fn)
+    });
+    const load = name => loadScraper(sb, 'utils/cors-proxy/' + name + '.js');
+    load('cors-proxy-manager');
+    assert.equal(sb.CORSProxyManager.init(), false);
+    load('components/cpm-utils');
+    load('components/cpm-core');
+    assert.equal(sb.CPMCore.isInitialized(), false);
+    assert.equal(sb.CORSProxyManager.init(), true);
+    assert.equal(sb.CPMCore.isInitialized(), true);
+    assert.equal(sb.CPMUtils.isFileProtocol(), true);
+    sb.location = new URL('http://localhost:8765/');
+    queued.shift()();
+    assert.equal(sb.CPMUtils.isFileProtocol(), false);
+    assert.equal(sb.CPMUtils.isLocalDevMode(), true);
+});
+
+test('optional scraper extensions tolerate a missing owner and work when loaded after it', async () => {
+    const sb = makeSandbox();
+    const discovery = 'discovery/fandom-discovery/search-coordinator.js';
+    const strategy = 'utils/browser-emulator/proxy-strategy.js';
+    loadScraper(sb, discovery);
+    loadScraper(sb, strategy);
+    assert.equal(sb.FandomDiscovery, undefined);
+    assert.equal(sb.BrowserEmulator, undefined);
+    sb.FandomDiscovery = {};
+    sb.BrowserEmulator = { _config: {}, _proxyStats: { successful: ['stale'], failed: {} } };
+    loadScraper(sb, discovery);
+    loadScraper(sb, strategy);
+    assert.deepEqual(Array.from(await sb.FandomDiscovery.searchFandom('')), []);
+    sb.BrowserEmulator._recordFailedProxy('stale');
+    assert.deepEqual(sb.BrowserEmulator._proxyStats, { successful: [], failed: { stale: 1 } });
+});
