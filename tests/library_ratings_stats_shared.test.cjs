@@ -8,6 +8,127 @@ const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
 const LIB = 'js/modules/features/library';
 
+function libraryRealm(globals = {}) {
+    const ctx = vm.createContext({ ...globals });
+    ctx.window = ctx;
+    function load(...names) {
+        for (const name of names) {
+            const filename = path.join(ROOT, LIB, name + '.js');
+            vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+        }
+        return ctx.EveLibrary;
+    }
+    return load;
+}
+
+test('Library bulk imports distinguish cancelled and ongoing titles across media', () => {
+    const load = libraryRealm();
+    const { RatingsEngineFoundation: ratings, BulkAutoUtils: bulk } = load(
+        'ratings/engine-components/engine-foundation.base',
+        'ratings/engine-components/engine-foundation.sources',
+        'ratings/engine-components/engine-foundation',
+        'library-bulk-auto-components/lba-utils.text',
+        'library-bulk-auto-components/lba-utils.sources',
+        'library-bulk-auto-components/lba-utils'
+    );
+    for (const status of ['Discontinued', 'cancelled', 'DROPPED']) {
+        const normalized = ratings.normalizeSourceStatus(status);
+        assert.strictEqual(normalized, 'Cancelled');
+        assert.strictEqual(bulk.mapSourceStatusToLibraryStatus(normalized, ['novels']), 'Dropped');
+    }
+    const ongoing = ratings.normalizeSourceStatus('currently airing');
+    assert.strictEqual(bulk.mapSourceStatusToLibraryStatus(ongoing, ['films']), 'Watching');
+    assert.strictEqual(bulk.mapSourceStatusToLibraryStatus(ongoing, ['novels']), 'Reading');
+    const source = { synonyms: [' A   Book '] };
+    assert.strictEqual(bulk.hasExactCaseMatch('A Book', source), true);
+    assert.strictEqual(bulk.hasExactCaseMatch('a book', source), false);
+});
+
+test('Library analytics recover from early loading and group studios, years and reading status', () => {
+    const cloud = {};
+    const load = libraryRealm({ document: { getElementById: id => id === 'lib-tagCloud' ? cloud : null } });
+    const reading = 'stats/stats-calc.analytics.reading';
+    const lib = load(reading);
+    assert.strictEqual(lib.StatsCalcAnalyticsReading, undefined);
+    load('library-ui.shared', 'stats/stats-calc.shared.core', 'stats/stats-calc.shared.origin',
+        'stats/stats-calc.shared.utils', 'stats/stats-calc.shared.metrics', 'stats/stats-calc.shared',
+        'stats/stats-calc.ratings.overview', 'stats/stats-calc.ratings.distribution', 'stats/stats-calc.ratings',
+        reading, 'stats/stats-calc.analytics.insights', 'stats/stats-calc.analytics', 'stats/stats-renderer-widgets');
+    const entries = [
+        { studios: ['North', 'South'], publicationYear: 2001, status: 'Completed' },
+        { studios: ['North'], publicationYear: 2001, status: 'Dropped' },
+        { status: 'Reading' }
+    ];
+    const stats = lib.StatsCalcAnalytics;
+    assert.deepEqual(stats.calcCreatorLoyalty(entries).topStudios, [
+        { name: 'North', count: 2 }, { name: 'South', count: 1 }
+    ]);
+    assert.deepEqual(stats.calcPublicationYearCounts(entries), { 2001: 2 });
+    assert.deepEqual(lib.StatsCalcRatings.calcBacklogFunnel(entries),
+        { planned: 0, inProgress: 1, completed: 1, paused: 0, dropped: 1 });
+    lib.StatsRendererWidgets.renderTagCloud({ prefix: 'lib-', entries, StatsCalc: stats });
+    assert.match(cloud.innerHTML, /No tag data/);
+});
+
+test('Library panel restores the folder path and limits live updates to the active workspace', () => {
+    let view = { root: 'folder:f', chain: [{ selection: 'child:c' }] };
+    const State = {
+        getCurrentWorkspaceId: () => 'main',
+        getCategoryFolderView: () => view,
+        setCategoryFolderView: (_, next) => { view = next; },
+        getBookmarkFolderNodes: () => [
+            { id: 'f', name: 'Shelf', parentId: null }, { id: 'c', name: 'Child', parentId: 'f' }
+        ]
+    };
+    function element() {
+        return {
+            children: [], classList: { toggle() {} },
+            appendChild(child) { this.children.push(child); },
+            addEventListener(type, fn) { this[type] = fn; },
+            set innerHTML(value) { this.children = []; }
+        };
+    }
+    const bar = element(), panel = { style: { display: 'block' } };
+    const elements = { 'lib-panel': panel, 'lib-folder-filter-bar': bar };
+    const document = { getElementById: id => elements[id] || null, createElement: element };
+    const load = libraryRealm({ document, EveLibrary: { State } });
+    const lib = load('search-filters.helpers', 'library-ui.panels.workflow.panel',
+        'library-ui.panels.workflow.actions', 'library-ui.panels.workflow', 'library-ui.panels');
+    const renders = [], edits = [], listeners = {}, saved = [];
+    const api = lib.UIModules.createPanels({
+        State, Search: lib.SearchModules.helpers,
+        Storage: { saveLibrary: () => saved.push(view) },
+        Shared: { createLibraryPanelHtml: () => '<section></section>' },
+        forms: { getPrefix: () => 'lib-', fillForm: (category, entry) => edits.push([category, entry.title]) },
+        state: { currentEditingCategory: 'Books', currentEditingEntryId: 'e' },
+        OptionsUpdaters: {
+            updateStatusOptions() {}, updateGenreOptions() {}, updateSortByOptions() {}, updateFieldsVisibility() {}
+        },
+        EntriesRenderer: { renderEntries: category => renders.push(category) },
+        addWindowListener: (type, fn) => { listeners[type] = fn; }
+    });
+    api.initLibraryPanel('Books');
+    const controls = bar.children.map(label => label.children[1]);
+    assert.deepEqual(controls.map(select => select.children.find(opt => opt.selected).textContent), ['Shelf', 'Open Child']);
+    controls[0].change({ target: { value: 'root' } });
+    assert.deepEqual(saved, [{ root: 'root', chain: [], expanded: false }]);
+    assert.strictEqual(bar.children.length, 1);
+    api.bindRealtimeUpdates();
+    function update(workspaceId, id) {
+        listeners['eve:library-link-updated']({ detail: { categoryName: 'Books', workspaceId, entry: { id, title: 'Updated' } } });
+    }
+    update('other', 'e');
+    assert.deepEqual(edits, []);
+    assert.deepEqual(renders, ['Books', 'Books']);
+    update('main', 'e');
+    assert.deepEqual(edits, [['Books', 'Updated']]);
+    assert.deepEqual(renders, ['Books', 'Books', 'Books']);
+    panel.style.display = 'none';
+    update('main', 'different');
+    assert.strictEqual(edits.length, 1);
+    assert.strictEqual(renders.length, 3);
+});
+
 function loadLibraryModules() {
     const sandbox = {
         window: {},

@@ -44,6 +44,19 @@ test('historical CSV vectors and distinct array normalizers',()=>{
     assert.equal(f.modal.normalizeEntryListValue('A, a, B'),'A, B');
     assert.equal(f.modal.sharedDataReady, true);
 });
+test('Library author search matches names, aliases and artists without other filters',()=>{
+    const f=fixture();
+    f.entries[1].authorAltNames=['Pen Name'];
+    f.fields.set('lib-Test-search-rating-scale',{value:'hybrid'});
+    function find(value){
+        f.fields.set('lib-Test-search-author',{value});
+        return plain(f.L.SearchModules.pipeline.getFilteredEntries('Test').map(row=>row.id));
+    }
+    assert.deepEqual(find('WRIT'),['1']);
+    assert.deepEqual(find('ink'),['1']);
+    assert.deepEqual(find('pen name'),['2']);
+    assert.deepEqual(find('missing'),[]);
+});
 test('real consumer outputs preserve form, rendering, stats, options, search and modal behavior',()=>{
     const f=fixture();
     for(const [key,value] of Object.entries({title:'One','title-alt-names':'One,Alias,alias',author:'Writer','author-alt-names':'writer,Other,other',artist:'Ink, ink, Paint',genre:'Action,action,Drama',tags:'Red,red,Blue'}))f.fields.set('lib-Test-'+key,{value});

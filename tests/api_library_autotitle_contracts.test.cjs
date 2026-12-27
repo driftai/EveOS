@@ -11,6 +11,46 @@ function loadFile(ctx, rel) {
     vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
 }
 
+test('Library connection writes respect the mirror guard and linked edits persist derived ratings', async () => {
+    const dir = 'js/modules/features/library/';
+    const writes = [], saves = [], events = [];
+    const link = { id: 'b', title: 'New', workspace: 'main', category: 'Books' };
+    const entry = { id: 'e', title: 'Old' };
+    const ctx = vm.createContext({
+        CustomEvent, dispatchEvent: event => events.push(event),
+        eveState: { links: [link] },
+        localStorage: { getItem: () => null, setItem: (key, value) => writes.push([key, JSON.parse(value)]) },
+        EveStorageRuntime: { withOrdinaryLocalMirrorGuard: async () => false }
+    });
+    ctx.window = ctx;
+    loadFile(ctx, dir + 'library-connections-components/lc-state.js');
+    loadFile(ctx, dir + 'library-connections-components/lc-actions.sync.js');
+    const lib = ctx.EveLibrary, core = lib.ConnectionsCore;
+    Object.assign(core, {
+        promoteLink() {}, saveLinks() {},
+        findEntryByConnection: () => ({ categoryName: 'Books', entry })
+    }, lib.ConnectionsCoreModules.createActionsSync(core));
+    lib.Ratings = { applyDerivedRatings(row) { row.derivedRatings = { score: row.rating * 2 }; } };
+    lib.Storage = { saveLibrary() { saves.push({ ...entry }); } };
+    loadFile(ctx, dir + 'library-connections.core.js');
+    const api = lib.ConnectionsAPI;
+    const connections = [{ linkId: 'b', libraryEntryId: 'e', workspace: 'main', categoryName: 'Books' }];
+    assert.equal(await api.setAll(connections, { immediate: true }), false);
+    assert.deepEqual(writes, []);
+    ctx.EveStorageRuntime.withOrdinaryLocalMirrorGuard = write => write();
+    assert.equal(await api.saveConnections({ immediate: true }), true);
+    assert.deepEqual(writes, [['eveLibraryConnections', connections]]);
+
+    assert.deepEqual({ ...api.syncFromLinks(['b', 'b', 'missing']) }, { ok: true, checked: 2, changed: 1, moved: 0 });
+    assert.equal(saves[0].title, 'New');
+    assert.equal(api.syncFromLinks(['b']).changed, 0);
+    assert.equal(saves.length, 1);
+    assert.equal(api.updateLinkedEntry('b', { title: 'Edited', rating: 4 }), true);
+    assert.deepEqual(saves[1].derivedRatings, { score: 8 });
+    assert.equal(link.title, 'Edited');
+    assert.equal(events.filter(event => event.type === 'eve:library-link-updated').at(-1).detail.entry.title, 'Edited');
+});
+
 test('api-search cache storage/query, orchestrator helpers, mangaupdates, openlibrary, and display mappers work end-to-end', async () => {
     const ls = new Map();
     const localStorage = {
