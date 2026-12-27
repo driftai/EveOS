@@ -289,8 +289,8 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
         pool = candidates(root, parser, args.budget, timings, args.max_checks)
     if crit_filter: pool = [r for r in pool if r.get('criticality') == crit_filter]
     if area_filter: pool = [r for r in pool if r.get('area') in set(area_filter)]
-    from usefulness_fast import run_probe_groups, spread_sample, stage_validated_probes
-    sample = spread_sample(pool, args.per_area, args.seed, CRITICALITY_ORDER)
+    from usefulness_fast import drop_equivalent, run_probe_groups, spread_sample, stage_validated_probes
+    sample = spread_sample(drop_equivalent(pool, worktree), args.per_area, args.seed, CRITICALITY_ORDER)
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
     if configured and not env.get('DEX_TEST_PARSER'):
         p = Path(parser)
