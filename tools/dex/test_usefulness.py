@@ -345,16 +345,16 @@ class Usefulness(unittest.TestCase):
             self.assertEqual(
                 usefulness.runner('python -B -m unittest test_mod :: test_mod.Case.test_ok', {'tools/dex/test_mod.py': {}}),
                 'unittest tools/dex test_mod.Case.test_ok')
-            # Giant unrelated whole-page boot walks (>100 files, rel==0) are excluded from mutation probes.
-            giant = {f'g{i}.js': {'blob': 'x'} for i in range(120)}
+            # Giant unrelated boot walks that only load the file are excluded; one that executed it (weight>1) stays a route.
+            giant = {f'g{i}.js': {'blob': 'x'} for i in range(320)}
             giant[target] = {'blob': 'a'}
             (store / 'footprints.json').write_text(json.dumps({'checks': {
-                'node tools/smoke/scraper_visual_shell_smoke.js': dict(exit=0, seconds=5, files=giant),
+                'node tools/smoke/scraper_visual_shell_smoke.js': dict(exit=0, seconds=5, files=giant), 'node tools/smoke/app_shell_browser_smoke.js': dict(exit=0, seconds=9, files=dict(giant, **{target: {'blob': 'a', 'weight': 3}})),
             }}))
             with patch('freshness.Snapshot', return_value=snap), \
                     patch('execution_observations.hits_for', return_value={target: {1}}), \
                     patch('freshness.measurements', return_value=[(target, {'units': [unit]})]):
-                self.assertEqual(usefulness.candidates(root, None, 20, max_checks=2), [])
+                self.assertEqual(usefulness.candidates(root, None, 20, max_checks=2)[0]['checks'], ['node tools/smoke/app_shell_browser_smoke.js'])
 
     def test_selected_checks_execute_fastest_first_and_batch_valid_matches_single_valid(self):
         from types import SimpleNamespace

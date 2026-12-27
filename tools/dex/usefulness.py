@@ -155,7 +155,6 @@ def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, 
             weight = int(row.get('weight') or 1)
             rel = relevance(path, probe)
             if not rel and nfiles > 100 and weight <= 1: continue
-            if not rel and nfiles > 300: continue
             tier = 0 if (rel and nfiles <= 150) else (1 if nfiles <= 50 else (2 if rel else 3))
             exec_rank = 0 if weight > 1 else 1
             candidate = (exec_rank, tier, -weight if weight > 1 else 0, -rel, round(float(seconds), 2), nfiles, probe)
