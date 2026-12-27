@@ -1,0 +1,91 @@
+'use strict';
+// Pure state logic behind header controls and the Matrix workshop scope picker.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+function load(rel, globals = {}) {
+    const ctx = vm.createContext({ ...globals });
+    ctx.window = ctx;
+    const abs = path.join(ROOT, rel);
+    vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
+    return ctx;
+}
+
+test('header controls normalize stored settings, clamp sizes and repair the header mode', () => {
+    let saves = 0;
+    const config = { headerMode: 'banner', headerControls: {
+        showDate: 0, use24HourClock: 'yes', includeName: undefined, morningMessage: '   ', eveningMessage: ' Night ',
+        fontFamily: '', fontSize: 500, letterSpacing: -3, textColor: '  #fff ', effect: '', effectColor: null
+    } };
+    const ctx = load('js/modules/features/header-controls/hc-state.js', { config, saveConfig: () => { saves += 1; } });
+    const state = ctx.EveOS.HeaderControls.State;
+    const s = plain(state.getSettings());
+    assert.equal(config.headerMode, 'greeting', 'an unknown header mode falls back to greeting');
+    assert.equal(s.showDate, true, 'only an explicit false hides the date');
+    assert.equal(s.use24HourClock, true);
+    assert.equal(s.includeName, true);
+    assert.equal(s.morningMessage, 'Good Morning');
+    assert.equal(s.eveningMessage, 'Night');
+    assert.equal(s.fontFamily, state.DEFAULTS.fontFamily);
+    assert.equal(s.fontSize, 120);
+    assert.equal(s.letterSpacing, 0);
+    assert.equal(s.textColor, '#fff');
+    assert.equal(s.effect, 'none');
+    assert.equal(s.effectColor, '#00d4ff');
+
+    const updated = plain(state.updateSettings({ fontSize: 'big', showDate: false, letterSpacing: 7.5 }));
+    assert.equal(updated.fontSize, 56, 'a non-numeric size falls back to the default');
+    assert.equal(updated.showDate, false);
+    assert.equal(updated.letterSpacing, 7.5);
+    assert.equal(saves, 1);
+    config.headerMode = 'clock';
+    state.getSettings();
+    assert.equal(config.headerMode, 'clock', 'clock is a valid mode and is kept');
+    assert.deepEqual(plain(state.resetSettings()), plain(state.DEFAULTS));
+    assert.equal(saves, 2);
+});
+
+function matrix(config) {
+    return load('js/modules/features/matrix-workshop/matrix-workshop.scope.js', { config }).EveMatrixWorkshop;
+}
+
+const workspaces = [
+    { id: 'main', name: 'Main', subTabs: [
+        { id: 'kids', name: 'Kids', subTabs: [{ id: 'deep', name: 'Deep' }] },
+        { id: 'secret', name: 'Secret', hiddenInParent: true }
+    ] },
+    { id: 'Short', name: 'Shortcut', linkedTo: 'loopA' },
+    { id: 'loopA', name: 'Loop A', linkedTo: 'loopB', subTabs: [{ id: 'aChild' }] },
+    { id: 'loopB', name: 'Loop B', linkedTo: 'LOOPA', hideSubTabs: true, subTabs: [{ id: 'bChild' }] }
+];
+
+test('matrix scope normalizes requests and labels each scope', () => {
+    const m = matrix({ activeWorkspace: 'kids', workspaces });
+    assert.deepEqual(plain(m.normalizeScope({ scope: 'bogus', workspaceIds: [' a ', 'a', '', 'b'] })),
+        { scope: 'workspace', workspaceId: 'kids', workspaceIds: ['a', 'b'], categoryName: '', scopeLabel: '' });
+    assert.equal(m.getScopeLabel({ scope: 'all' }), 'Whole Datapack');
+    assert.equal(m.getScopeLabel({ scope: 'all', workspaceIds: ['main'] }), 'Selected Tabs');
+    assert.equal(m.getScopeLabel({ scope: 'card', workspaceId: 'deep', categoryName: 'Manga' }), 'Deep / Manga');
+    assert.equal(m.getScopeLabel({ scope: 'workspace', workspaceId: 'MAIN' }), 'Main / Tab Scope');
+});
+
+test('matrix scope shows visible descendants with relative depth and follows shortcuts without looping', () => {
+    const m = matrix({ workspaces });
+    const shown = plain(m.resolveDisplayWorkspaces({ scope: 'workspace', workspaceId: 'kids' }));
+    assert.deepEqual(shown.map((w) => [w.id, w.depth]), [['kids', 0], ['deep', 1]]);
+    assert.deepEqual(plain(m.resolveDisplayWorkspaces({ scope: 'workspace', workspaceId: 'main' })).map((w) => w.id),
+        ['main', 'kids', 'deep'], 'tabs hidden in their parent stay out');
+    assert.deepEqual(plain(m.resolveDisplayWorkspaces({ scope: 'all', workspaceIds: ['DEEP', 'short'] })).map((w) => w.id), ['deep', 'Short']);
+    assert.equal(plain(m.resolveDisplayWorkspaces({ scope: 'workspace', workspaceId: 'gone' }))[0].name, 'gone');
+
+    const shortcut = plain(m.resolveDisplayWorkspaces({ scope: 'all' })).find((w) => w.id === 'Short');
+    assert.equal(shortcut.isShortcut, true);
+    assert.deepEqual([...m.resolveContentWorkspaceIds(shortcut)].sort(), ['Short', 'aChild', 'loopA', 'loopB']);
+    assert.deepEqual([...m.resolveContentWorkspaceIds({ id: 'main' })], ['main']);
+});
