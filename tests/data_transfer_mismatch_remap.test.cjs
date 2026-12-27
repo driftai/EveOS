@@ -4,8 +4,111 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { ImportDirectoryHandle } = require('../tools/smoke/helpers/import-directory-fixture.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
+
+function transferModules(overrides = {}) {
+    const ctx = vm.createContext({ console: { warn() {} }, ...overrides });
+    ctx.window = ctx;
+    function load(...names) {
+        for (const name of names) {
+            const filename = path.join(ROOT, 'js/modules/features/data-transfer', 'data-transfer.' + name + '.js');
+            vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+        }
+    }
+    load('shared.core', 'shared.restore', 'shared.remap.helpers', 'shared.remap', 'shared');
+    return { api: ctx.EveDataTransfer, load };
+}
+
+test('folder backup lists nested paths for a folder-only card and replaces stale selections', () => {
+    function select(value) {
+        return {
+            value, options: [],
+            set innerHTML(html) { assert.strictEqual(html, ''); this.options = []; this.value = ''; },
+            appendChild(option) { this.options.push(option); }
+        };
+    }
+    const fields = {
+        folderBackupWorkspaceSelect: select('work'),
+        folderBackupCategorySelect: select('Projects'),
+        folderBackupFolderSelect: select('child')
+    };
+    const folder = fields.folderBackupFolderSelect;
+    const { api } = transferModules({
+        document: { getElementById: id => fields[id], createElement: () => ({}) },
+        eveState: {
+            config: { workspaces: [{ id: 'home' }, { id: 'work' }], activeWorkspace: 'home' },
+            bookmarkFolders: { 'work::Projects': {}, 'home::Personal': {} }
+        },
+        EveLibrary: { State: { getBookmarkFolderNodes(category, workspace) {
+            assert.deepStrictEqual([workspace, category], ['work', 'Projects']);
+            return [{ id: 'root', name: 'Alpha' }, { id: 'child', name: 'Beta', parentId: 'root' }];
+        } } }
+    });
+    api.refreshFolderBackupList();
+    assert.deepStrictEqual(fields.folderBackupCategorySelect.options.map(o => o.value), ['Projects']);
+    assert.deepStrictEqual(folder.options.map(o => o.textContent), ['Alpha', 'Alpha / Beta']);
+    assert.strictEqual(folder.value, 'child');
+    folder.value = 'removed';
+    api.refreshFolderBackupList();
+    assert.strictEqual(folder.value, 'root');
+});
+
+test('card export isolates the requested workspace and category without switching the live workspace', () => {
+    const config = { activeWorkspace: 'home' };
+    const links = [
+        { id: 'a', workspace: 'work', category: 'Docs' },
+        { id: 'b', workspace: 'home', category: 'Docs' },
+        { id: 'c', workspace: 'work' }
+    ];
+    const { api, load } = transferModules({ eveState: { config, links } });
+    load('export.library', 'export.utils');
+    const card = api.buildCardPayload('work', ' Docs ');
+    assert.deepStrictEqual(card.bookmarks.links, [links[0]]);
+    assert.strictEqual(card.metadata.categoryName, 'Docs');
+    assert.strictEqual(card.bookmarks.config.activeWorkspace, 'work');
+    assert.strictEqual(config.activeWorkspace, 'home');
+    assert.deepStrictEqual(api.buildCardPayload('work', '').bookmarks.links, [links[2]]);
+});
+
+test('folder import preserves explicit task modes and inherits unknown or missing values', async () => {
+    const { api, load } = transferModules();
+    load('folder-import.state.infer', 'folder-import.state.build', 'folder-import.state',
+        'folder-import.fs', 'folder-import.parse.handles');
+    const card = new ImportDirectoryHandle('Docs');
+    const folders = card.addDirectory('folders');
+    for (const [id, taskMode] of [['a', ' TASK '], ['b', 'non_task'], ['c', 'other'], ['d', undefined]]) {
+        folders.addDirectory(id).addJsonFile('folder.json', { id, taskMode });
+    }
+    const parsed = await api.parseCardFolderHandle(card, { workspaceId: 'work', categoryName: 'Docs' });
+    assert.deepStrictEqual(Object.fromEntries(parsed.folderTree.nodes.map(n => [n.id, n.taskMode])),
+        { a: 'task', b: 'non_task', c: 'inherit', d: 'inherit' });
+    assert.strictEqual(parsed.links.length, 0);
+});
+
+test('mismatch scanner waits for file access and can scan after dependencies load', async () => {
+    const { api, load } = transferModules();
+    load('backup-mismatch-report', 'backup-mismatch-report.scan');
+    assert.strictEqual(api.scanBackupMismatchJsonFiles, undefined);
+    load('folder-import.fs', 'backup-mismatch-report.scan');
+    const folder = new ImportDirectoryHandle('backup');
+    folder.addDirectory('t').addJsonFile('tab.json', { entityId: 'work' });
+    const scan = await api.scanBackupMismatchJsonFiles(folder);
+    assert.strictEqual(scan.records[0].path, 't/tab.json');
+});
+
+test('folder writer stays unavailable until export helpers load and then writes JSON', async () => {
+    const { api, load } = transferModules();
+    load('export.folder.writer.fs', 'export.folder.writer.tree', 'export.folder.writer.bookmarks',
+        'export.folder.writer.backups', 'export.folder.writer.cards', 'export.folder.writer');
+    assert.strictEqual(api.writeJsonFileToFolder, undefined);
+    load('export.naming', 'export.library', 'export.utils', 'export.folder.writer');
+    const files = new Map();
+    const zip = { _zipInstance: {}, writeTextFile: (name, content) => files.set(name, content) };
+    await api.writeJsonFileToFolder(zip, 't/tab.json', { id: 'work' });
+    assert.deepStrictEqual(JSON.parse(files.get('t/tab.json')), { id: 'work' });
+});
 
 function loadMismatchReport(liveLinks = {}) {
     const sandbox = {

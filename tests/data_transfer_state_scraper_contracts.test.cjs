@@ -83,6 +83,8 @@ test('data-transfer export folder paths and export utils resolve, persist, and c
     // Without picker, falls back to configured/input path or warns when empty.
     windowObj.EveDataStore.ModularSync.pickFolderPath = null;
     assert.equal(await fp.requireLayerDestinationPath(), 'D:/PickedPack');
+    inputEl.value = '  D:/Manual Backup  ';
+    assert.equal(await fp.requireLayerDestinationPath(), 'D:/Manual Backup');
     inputEl.value = '';
     appConfig.modularLayerPath = '';
     assert.equal(await fp.requireLayerDestinationPath(), '');
