@@ -101,7 +101,7 @@ function makeEnv(extra = {}) {
         CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
         MutationObserver: class MutationObserver {
             constructor(cb) { this.cb = cb; this.disconnected = false; observers.push(this); }
-            observe() {}
+            observe(target, options) { if (options?.attributeFilter?.includes('hidden')) (this.hiddenTargets ??= new Set()).add(target); }
             disconnect() { this.disconnected = true; }
         },
         AbortController, AbortSignal, URL, Date, performance, JSON, Promise, Error,
@@ -134,6 +134,7 @@ test('watchfusion.bootstrap loads companions/styles and wires top-bar button via
     const links = env.document.head.querySelectorAll('link');
     const scripts = env.document.head.querySelectorAll('script');
     assert.equal(links.length, 2);
+    assert.deepEqual(links.map(link => link.rel), ['stylesheet', 'stylesheet']);
     assert.equal(scripts.length, 4);
     links[0].dispatch('load');
     links[1].dispatch('error');
@@ -164,6 +165,7 @@ test('watchfusion.runtime-sensing resolves exposure origins, workspace URLs, pro
         }
     });
     loadWf(env, 'watchfusion.runtime-sensing.js');
+    loadWf(env, 'watchfusion.js');
     const sensor = env.EveWatchFusionRuntimeSensor;
     assert.equal(sensor.port(), 9095);
     assert.equal(sensor.matchesControlStatus({ port: 9095 }), true);
@@ -188,6 +190,8 @@ test('watchfusion.runtime-sensing resolves exposure origins, workspace URLs, pro
     assert.equal(p1.origin, 'http://192-168-1-44.sslip.io:9095');
     assert.equal(p2.origin, p1.origin);
     assert.equal(fetchLog.length, 1);
+    await sensor.probeOrigin(p1.origin);
+    assert.equal(fetchLog.length, 2, 'a completed check must not mask a later runtime change');
 
     failProbe = true;
     assert.equal(await sensor.probeOrigin('http://127.0.0.1:9095'), null);
@@ -208,6 +212,14 @@ test('watchfusion.runtime-sensing resolves exposure origins, workspace URLs, pro
     });
     assert.equal(sensor.heartbeatState().embedded, true);
     assert.equal(sensor.heartbeatState().embeddedStorageAccess, true);
+    env.emitWin('message', { data: { source: 'WatchFusion', version: 1, type: 'watchfusion:origin-idle-ready', idle: true } });
+    assert.equal(env.EveWatchFusion.getState().open, false);
+    assert.equal(env.EveWatchFusion.getState().presence.embeddedStorageAccess, true);
+    sensor.configureExposure({ port: 9095, exposureMode: 'cloudflare', publicUrl: 'https://watch.example/' });
+    assert.equal(sensor.isCandidateOrigin('https://watch.example'), true);
+    assert.equal(sensor.isCandidateOrigin('https://other.example'), false);
+    sensor.configureExposure({ port: 9095, exposureMode: 'local' });
+    assert.equal(sensor.isCandidateOrigin('https://watch.example'), false);
 });
 
 test('watchfusion.continuity registers roles, queues handoffs until embedded mounts, and focuses detached owner', () => {
@@ -250,6 +262,8 @@ test('watchfusion.continuity registers roles, queues handoffs until embedded mou
         data: { source: 'WatchFusion', version: 2, sessionId: sid, role: 'embedded', type: 'watchfusion:continuity-applied', sourceRole: 'detached', targetRole: 'detached', requestId: 'req-1' }
     });
     assert.equal(env.EveWatchFusionContinuity.ownerRole(), 'detached');
+    env.document.dispatch('click', { target: frame, preventDefault: () => assert.fail('unrelated click intercepted') });
+    assert.equal(focused, 0);
     let prevented = false;
     env.document.dispatch('click', { target: topBtn, preventDefault: () => { prevented = true; }, stopImmediatePropagation: () => {} });
     assert.equal(prevented, true);
@@ -313,9 +327,16 @@ test('watchfusion.frame-capabilities patches allow permissions, tracks presence,
     const latestState = childMsgs.filter((m) => m.msg.kind === 'state').pop().msg;
     env.emitWin('message', { source: frameWin, origin: 'http://127.0.0.1:9095', data: { channel: 'watchfusion:embedded-presentation-v1', kind: 'layout', token, seq: latestState.seq, ready: true } });
     assert.equal(env.EveWatchFusionEmbeddedPresentation.evidence().layoutReady, true);
+    frame.dispatch('load');
+    assert.equal(env.EveWatchFusionEmbeddedPresentation.evidence().childLoads, 1);
+    assert.equal(env.EveWatchFusionEmbeddedPresentation.evidence().layoutReady, false);
     env.emitWin('message', { source: frameWin, origin: 'http://127.0.0.1:9095', data: { channel: 'watchfusion:embedded-presentation-v1', kind: 'exit', token } });
     await new Promise((r) => setImmediate(r));
     assert.equal(env.EveWatchFusionEmbeddedPresentation.evidence().mode, 'windowed');
+    overlay.hidden = true;
+    env._observers.filter(o => !o.disconnected && o.hiddenTargets?.has(overlay)).forEach(o => o.cb());
+    assert.equal(env.EveWatchFusionEmbeddedPresentation.evidence().childLoads, 0);
+    assert.equal(wrap.dataset.wfFs22Ready, undefined);
 });
 
 test('watchfusion.reload, resilience, selective-start, and audioflix-link enforce lifecycle and media contracts', async () => {
@@ -371,7 +392,9 @@ test('watchfusion.reload, resilience, selective-start, and audioflix-link enforc
     assert.equal(restartBtn.textContent, 'Confirm restart');
     assert.equal(restartCalls, 0);
     restartBtn.dispatch('click');
+    assert.equal(restartBtn.disabled, true);
     await new Promise((r) => setImmediate(r));
+    assert.equal(restartBtn.disabled, false);
     assert.equal(restartCalls, 1);
     assert.equal(wfRefreshed, 1);
     assert.match(msgEl.textContent, /restarted on 9095/);
@@ -381,6 +404,9 @@ test('watchfusion.reload, resilience, selective-start, and audioflix-link enforc
     assert.match(msgEl.textContent, /Port 9095 is currently occupied/);
     idle.querySelector('[data-wf-offline-tab="nuvio"]').dispatch('click');
     assert.match(idle.querySelector('[data-wf-offline-panel]').querySelector('strong').textContent, /Nuvio/);
+    const panel = idle.querySelector('[data-wf-offline-panel]');
+    assert.equal(panel.querySelector('[data-wf-action="refresh"]').textContent, 'Refresh status');
+    assert.equal(panel.querySelector('[data-wf-action="start"]').textContent, 'Start WatchFusion');
 
     loadWf(env, 'watchfusion.selective-start.js');
     env.document.dispatch('click', { target: startBtn, preventDefault: () => {}, stopImmediatePropagation: () => {} });
@@ -388,6 +414,9 @@ test('watchfusion.reload, resilience, selective-start, and audioflix-link enforc
     await new Promise((r) => setImmediate(r));
     assert.equal(launchPosts, 1);
     assert.equal(wfRefreshed, 2);
+    assert.equal(msgEl.textContent, 'Online now');
+    assert.equal(startBtn.disabled, false);
+    assert.equal(startBtn.textContent, 'Start WatchFusion');
 
     loadWf(env, 'watchfusion.audioflix-link.js');
     env.emitWin('message', { source: frameWin, origin: 'http://127.0.0.1:9095', data: { type: 'watchfusion:audioflix-probe', requestId: 'af-1' } });
