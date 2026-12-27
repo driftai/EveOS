@@ -12,6 +12,97 @@ function loadFile(ctx, rel) {
     vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
 }
 
+test('dashboard navigation keys cancel scroll preservation only outside editing controls', () => {
+    const events = {};
+    const document = { addEventListener: (type, handler) => { events[type] = handler; } };
+    const ctx = vm.createContext({ document, window: { addEventListener() {} } });
+    loadFile(ctx, 'js/modules/ui/dashboard.runtime.js');
+    ctx._scrollSave = 125;
+    for (const activeElement of [{ tagName: 'INPUT' }, { tagName: 'SELECT' }, { isContentEditable: true }]) {
+        document.activeElement = activeElement;
+        events.keydown({ key: 'PageDown' });
+    }
+    document.activeElement = null;
+    events.keydown({ key: 'Enter' });
+    assert.equal(ctx.hasDashboardScrollPreservation(), true);
+    assert.equal(ctx.window._dashboardScrollActivitySeq, 0);
+    events.keydown({ key: 'PageDown' });
+    assert.equal(ctx.hasDashboardScrollPreservation(), false);
+    assert.equal(ctx.window._dashboardScrollActivitySeq, 1);
+});
+
+test('sidebar drag state distinguishes groups from workspaces and clears after a drop', () => {
+    const ctx = vm.createContext({ window: {}, config: {} });
+    loadFile(ctx, 'js/modules/ui/sidebar.runtime.view-state.js');
+    loadFile(ctx, 'js/modules/ui/sidebar.runtime.shared.js');
+    const bar = { classList: { add() {}, remove() {} }, querySelectorAll: () => [] };
+    const drag = ctx.window.EveSidebarRuntime.createRenderContext(bar);
+    drag.setDragState('group', ' group-1 ');
+    assert.equal(drag.getDraggedGroupId(), 'group-1');
+    assert.equal(drag.getDraggedWorkspaceId(), '');
+    drag.setDragState('workspace', 'ws-1');
+    assert.equal(drag.getDraggedGroupId(), '');
+    assert.equal(drag.getDraggedWorkspaceId(), 'ws-1');
+    drag.clearDragState();
+    assert.equal(drag.getDraggedWorkspaceId(), '');
+    assert.equal(drag.getDraggedGroupId(), '');
+});
+
+test('Gemini control reports the initial backend status while the page stays passive', async () => {
+    const requests = [], events = [];
+    const location = { protocol: 'http:', origin: 'http://localhost:8765' };
+    const window = {
+        location, addEventListener() {}, setInterval() {},
+        dispatchEvent: event => events.push(event),
+        GeminiServerNetwork: {
+            localCandidateBases: () => [location.origin],
+            fetchJson: async (url, options) => {
+                requests.push([url, options]);
+                return { running: true, state: 'running' };
+            }
+        }
+    };
+    const document = { readyState: 'complete', addEventListener() {}, querySelectorAll: () => [] };
+    const ctx = vm.createContext({ window, document, location, CustomEvent });
+    for (const suffix of ['.state', '.connection', '']) {
+        loadFile(ctx, 'js/modules/gemini/server_control/geminiServerControl' + suffix + '.js');
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests, [[location.origin + '/api/gemini-server/status', null]]);
+    const state = window.GeminiServerControl.getState();
+    assert.equal(state.running, true);
+    assert.equal(state.desiredRunning, false);
+    assert.equal(state.connectionPhase, 'passive');
+    assert.equal(events.at(-1).type, 'eve:gemini-server-status');
+    assert.equal(events.at(-1).detail.connectionPhase, 'passive');
+});
+
+test('startup paints the dashboard before scheduling suggestions and favicon warmup', async () => {
+    const tasks = new Map(), events = [];
+    const ctx = vm.createContext({
+        window: { EveFaviconCache: { warmup: opts => events.push(opts.reason) } },
+        location: { protocol: 'file:' }, localStorage: { getItem: () => null },
+        document: { getElementById: () => null }, config: {}, getCoreStorage: () => null,
+        markCoreStateClean() {}, markConfigClean() {},
+        renderSidebar: () => events.push('sidebar'), renderDashboard: () => events.push('dashboard'),
+        updateSuggestions: () => events.push('suggestions'),
+        setTimeout: (fn, ms) => tasks.set(ms, fn)
+    });
+    loadFile(ctx, 'js/modules/core/storage.load.js');
+    const started = ctx.loadData();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['sidebar']);
+    tasks.get(0)();
+    assert.equal(await started, true);
+    assert.deepEqual(events, ['sidebar', 'dashboard']);
+    assert.equal(ctx.window.__eveCoreDataLoaded, true);
+    assert.equal(ctx.window._eveStartupBookmarkPaintActive, true);
+    tasks.get(100)();
+    assert.deepEqual(events, ['sidebar', 'dashboard', 'suggestions', 'startup']);
+    tasks.get(9000)();
+    assert.equal(ctx.window._eveStartupBookmarkPaintActive, false);
+});
+
 test('eveos-port-registry resolves ports, entries, fallback, and formatted URLs', () => {
     const ctx = vm.createContext({ window: {} });
     loadFile(ctx, 'js/modules/core/eveos-port-registry.js');
@@ -220,6 +311,18 @@ test('workspace-metadata-guard captures valid snapshots, blocks suspicious shrin
     assert.equal(guard.status().workspaceNodes, 4);
     assert.equal(guard.currentSnapshot().workspaceCount, 4);
     assert.equal((await guard.inspectSettlement()).status, 'current');
+
+    const savedLinks = windowObj.eveState.links;
+    const savedSnapshot = guard.currentSnapshot();
+    const savedBytes = JSON.stringify([[...ls], [...idb]]);
+    for (const unavailable of [undefined, new Set(savedLinks)]) {
+        windowObj.eveState.links = unavailable;
+        assert.equal(await guard.capture(windowObj.eveState.config, 'incomplete-bookmarks'), false);
+        assert.match(guard.status().lastBlocked, /Invalid or incomplete/);
+        assert.deepEqual(guard.currentSnapshot(), savedSnapshot);
+        assert.equal(JSON.stringify([[...ls], [...idb]]), savedBytes);
+    }
+    windowObj.eveState.links = savedLinks;
 
     // A bookmark pointing at a workspace the config does not define is incomplete coverage, never captured.
     windowObj.eveState.links.push({ id: '5', workspace: 'ghost' });

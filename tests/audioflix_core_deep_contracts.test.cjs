@@ -190,6 +190,12 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
     assert.equal(stats.operationsByName.render.maxMs, 45);
     assert.equal(stats.recentOperations[0].meta.linkCount, 12);
     assert.equal('secretIgnored' in stats.recentOperations[0].meta, false);
+    observerCb({ getEntries: () => Array.from({ length: 80 }, () => ({ duration: 60, name: 'self' })) });
+    assert.equal(pm.getStats().longTaskCount, 80);
+    assert.equal(pm.getStats().worstLongTask.duration, 60);
+    for (let i = 0; i < 160; i++) pm.recordOperation('refresh', 5, {});
+    assert.equal(pm.getStats().operationsByName.render, undefined);
+    assert.equal(pm.getStats().worstOperation.duration, 5);
 
     // WorkspaceHelpers
     const wh = ctx.window.EveWorkspaceHelpers;

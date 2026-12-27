@@ -203,6 +203,21 @@ test('storage.runtime.backend and storage.js enforce ordinary write intents, leg
     const detached = ctx.detachConfigForWrite(srcObj);
     assert.notEqual(detached, srcObj);
     assert.equal(detached.nested[1].d.getTime(), 1000);
+
+    loadFile(ctx, 'js/modules/core/storage.delta.js');
+    const captures = [];
+    core.getThemeBootConfig = () => ({});
+    windowObj.EveWorkspaceMetadataGuard = {
+        capture: (snapshot, source) => captures.push([snapshot.activeWorkspace, source])
+    };
+    ctx.config.activeWorkspace = 'books';
+    const pending = ctx.saveConfig({ immediate: true, cooperative: true });
+    ctx.config.activeWorkspace = 'later';
+    assert.equal(await pending, true);
+    assert.deepEqual(captures, [['books', 'config-save']]);
+    core.saveJson = async () => false;
+    assert.equal(await ctx.saveConfig({ immediate: true, cooperative: true }), false);
+    assert.equal(captures.length, 1);
 });
 
 test('sidebar.runtime.workspace and categories.move render workspace trees, guard drag drops, and schedule refreshes', () => {
@@ -312,4 +327,69 @@ test('sidebar.runtime.workspace and categories.move render workspace trees, guar
 
     catCtx.syncMovedCategoryLibraryLinks(['a', 'a', ' b ', ''], 'test', false);
     assert.deepEqual(syncedIds, ['a', 'b']);
+});
+
+test('category order retains the saved sequence and appends new bookmark and folder categories only in scope', () => {
+    const orders = { a: ['Zines', 'Gone', 'Books', 'Zines'], b: ['Other'] };
+    const eveState = {
+        config: { categoryOrderByWorkspace: orders },
+        links: ['Books', 'Zines', 'Clips'].map(category => ({ workspace: 'a', category })),
+        bookmarkFolders: { 'a::Art': { nodes: [{ id: 'f' }] }, 'a::Empty': { nodes: [] } }
+    };
+    eveState.links.push({ workspace: 'b', category: 'Other' });
+    const ctx = vm.createContext({ window: { eveState } });
+    loadFile(ctx, 'js/modules/core/category-order.js');
+    const order = ctx.window.EveCategoryOrder;
+    const expected = ['Zines', 'Books', 'Art', 'Clips'];
+    assert.deepEqual([...order.getOrder('a')], expected);
+    assert.deepEqual(orders.a, ['Zines', 'Gone', 'Books', 'Zines']);
+    const result = order.getOrder('a', { persist: true });
+    assert.deepEqual([...result], expected);
+    result.pop();
+    assert.deepEqual([...orders.a], expected);
+    assert.deepEqual(orders.b, ['Other']);
+});
+
+test('moving a card merges duplicates and saves the surviving bookmark IDs and scoped settings', () => {
+    const config = {
+        activeWorkspace: 'other',
+        cardDescriptions: { 'a::Books': 'Reading list' },
+        customOrder: { 'a::Books': ['move'], 'b::Shelf': ['keep'] }
+    };
+    const links = [
+        { id: 'old', workspace: 'a', category: 'Books', title: 'Source', url: 'https://books.test/1' },
+        { id: 'move', workspace: 'a', category: 'Books', title: 'Novel', url: 'https://books.test/2', folderId: 'f' },
+        { id: 'keep', workspace: 'b', category: 'Shelf', title: 'Destination', url: 'https://books.test/1' },
+        { id: 'other', workspace: 'other', category: 'Books', title: 'Source', url: 'https://books.test/1' }
+    ];
+    const saved = [], synced = [], unlinked = [];
+    const ctx = vm.createContext({
+        URL, setTimeout() {}, saveData: options => saved.push(options.meta),
+        window: {
+            eveState: { config, links },
+            EveLibrary: { ConnectionsAPI: {
+                syncFromLinks: ids => synced.push([...ids]),
+                unlinkLink: id => unlinked.push(id)
+            } }
+        }
+    });
+    for (const name of ['features/bookmark-merge-heuristics.helpers', 'features/bookmark-merge-heuristics',
+        'core/category-order', 'core/categories.shared', 'core/categories.move']) {
+        loadFile(ctx, 'js/modules/' + name + '.js');
+    }
+    const move = ctx.window.moveCategoryCardToWorkspace;
+    assert.equal(move('a', 'Books', 'b', { targetCategoryName: 'Shelf', requireConfirm: false }), true);
+    assert.deepEqual(links.map(l => [l.id, l.workspace, l.category]), [
+        ['move', 'b', 'Shelf'], ['keep', 'b', 'Shelf'], ['other', 'other', 'Books']
+    ]);
+    assert.equal(links[0].folderId, 'f');
+    assert.equal(links[1].title, 'Destination');
+    assert.deepEqual(unlinked, ['old']);
+    assert.deepEqual(synced, [['keep', 'move']]);
+    assert.equal(saved.length, 1);
+    assert.deepEqual([...saved[0].mergedLinkIds], ['keep']);
+    assert.deepEqual([...saved[0].dataDelta.removedLinkIds], ['old']);
+    assert.deepEqual([...saved[0].dataDelta.linkIds], ['keep', 'move']);
+    assert.deepEqual(config.cardDescriptions, { 'b::Shelf': 'Reading list' });
+    assert.deepEqual([...config.customOrder['b::Shelf']], ['keep', 'move']);
 });
