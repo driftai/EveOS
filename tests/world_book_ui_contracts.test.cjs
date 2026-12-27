@@ -78,10 +78,15 @@ test('Notes refresh answers from fresh health without republishing, and a dead p
         }
         return response({ running: false, state: 'stopped', port: 8767 });
     };
-    const ctx = run(context({ fetch, EveOSLocalControl: { ensure: async () => ({ baseUrl: 'http://127.0.0.1:9082/' }) } }),
+    const pending = new Set();
+    const ctx = run(context({ fetch,
+        setTimeout(fn) { pending.add(fn); return fn; },
+        clearTimeout(fn) { pending.delete(fn); },
+        EveOSLocalControl: { ensure: async () => ({ baseUrl: 'http://127.0.0.1:9082/' }) } }),
         'world-book.notes.client.js');
     const client = ctx.EveWorldBook.notesClient;
     const ready = await client.refresh();
+    assert.equal(pending.size, 0);
     assert.equal(ready.running, true);
     assert.equal(ready.serverState, 'running');
     const published = ctx.events.length;
@@ -96,10 +101,13 @@ test('Notes refresh answers from fresh health without republishing, and a dead p
     assert.equal(fallback.serverState, 'stopped');
     assert.equal(fallback.controllerAvailable, true);
     assert.equal(calls.at(-1), 'http://127.0.0.1:9082/api/notes-service/status');
+    assert.equal(pending.size, 0);
 });
 
 test('Notes service pill and toggle reflect each lifecycle state', () => {
-    const ctx = run(context({ EveWorldBook: { notesClient: { state: { running: false, serverState: 'stopped' } } } }),
+    const handlers = {};
+    const ctx = run(context({ addEventListener: (type, fn) => { handlers[type] = fn; },
+        EveWorldBook: { notesClient: { state: { running: false, serverState: 'stopped' } } } }),
         'world-book.notes.lifecycle.js');
     const overlay = el();
     overlay.dataset.view = 'notes';
@@ -117,6 +125,9 @@ test('Notes service pill and toggle reflect each lifecycle state', () => {
     assert.equal(pill.dataset.state, 'running');
     assert.equal(pill.textContent, 'Notes online');
     assert.equal(toggle.textContent, 'Stop Notes');
+    handlers['eve:notes-status']({ detail: { running: false, serverState: 'blocked', message: 'Busy' } });
+    assert.equal(pill.dataset.state, 'blocked');
+    assert.equal(pill.title, 'Busy');
     ctx.EveWorldBook.notesLifecycle.render({});
     assert.equal(pill.dataset.state, 'stopped');
 });
@@ -236,4 +247,86 @@ test('loading a narration script twice keeps the live instance instead of replac
         run(ctx, file);
         assert.equal(ctx[name][fn], live, `${name} was replaced on reload`);
     }
+});
+
+test('the detached-window poll does not republish an unchanged open state', () => {
+    let poll;
+    const ctx = run(context({
+        setInterval: fn => { poll = fn; }, document: { addEventListener() {} }
+    }), 'world-book.detach.js');
+    poll();
+    const before = ctx.events.length;
+    poll();
+    assert.equal(ctx.events.length, before);
+    assert.equal(ctx.EveWorldBook.detached.isOpen(), false);
+});
+
+test('Notes editor tools bind once and scratchpad edits leave other narration sources alone', () => {
+    const overlay = el(), changes = [];
+    const source = { id: 'chapter-1' };
+    const ctx = context({ EveWorldBookNarrationRuntime: {
+        getState: () => ({ source }), previewSource: text => changes.push(text)
+    } });
+    run(ctx, 'world-book.notes.editor-tools.js');
+    run(ctx, 'world-book.notes.narration.js');
+    const { notesEditorTools, notesNarration } = ctx.EveWorldBook;
+    notesEditorTools.bind(overlay);
+    notesEditorTools.bind(overlay);
+    assert.equal(overlay.listeners.click.length, 1);
+    assert.equal(overlay.querySelector('[data-eve-notes-editor]').listeners.input.length, 1);
+    notesNarration.notifyChanged('unrelated');
+    source.id = 'eveos:scratchpad';
+    notesNarration.notifyChanged('current');
+    assert.deepEqual(changes, ['current']);
+});
+
+test('unloading releases the narration connection and audio output', () => {
+    const handlers = {}, closed = [];
+    const ctx = context({
+        addEventListener: (name, cb) => { handlers[name] = cb; },
+        EveWorldBookNarrationGemini: { close: () => closed.push('gemini') },
+        EveWorldBookNarrationAudio: { close: () => closed.push('audio') }
+    });
+    run(ctx, 'world-book.narration.clips.js');
+    run(ctx, 'world-book.narration.runtime.js');
+    handlers.beforeunload();
+    assert.deepEqual(closed.sort(), ['audio', 'gemini']);
+});
+
+test('Notes font selection and size persist when the workspace is rebuilt', () => {
+    const saved = new Map();
+    const ctx = run(context({ localStorage: {
+        getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value)
+    } }), 'world-book.notes.workspace.js');
+    const first = el();
+    ctx.EveWorldBook.notesWorkspace.bind(first);
+    const font = first.querySelector('[data-eve-notes-font]');
+    const size = first.querySelector('[data-eve-notes-font-size]');
+    font.value = 'Verdana';
+    font.listeners.change[0]();
+    size.value = '21';
+    size.listeners.input[0]();
+    const second = el();
+    ctx.EveWorldBook.notesWorkspace.bind(second);
+    const editor = second.querySelector('[data-eve-notes-editor]');
+    assert.equal(editor.style.fontFamily, 'Verdana');
+    assert.equal(editor.style.fontSize, '21px');
+});
+
+test('a rebuilt overlay wires its Notes tab to a real view change', async () => {
+    const root = el(), tab = el('button');
+    root.qa['[data-world-book-view]'] = [tab];
+    tab.dataset.worldBookView = 'notes';
+    let mounted = null;
+    const document = { addEventListener() {}, createElement: () => root, getElementById: () => mounted,
+        querySelector: () => null, body: Object.assign(el('body'), { appendChild: node => { mounted = node; } }) };
+    const ctx = run(context({ document, requestAnimationFrame() {},
+        localStorage: { getItem: () => null, setItem() {} }
+    }), 'world-book.overlay.js');
+    await ctx.EveWorldBook.rehydrate();
+    root.dataset.view = 'world';
+    tab.listeners.click[0]();
+    await tick();
+    assert.equal(root.dataset.view, 'notes');
+    assert.equal(tab.getAttribute('aria-selected'), 'true');
 });
