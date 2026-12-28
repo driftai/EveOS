@@ -288,6 +288,7 @@ def register_batch_args(cmd):
     cmd.add_argument('--jobs', type=int, default=0, help='parallel workers for --cmd/--batch-file (0 = auto up to 8)')
     cmd.add_argument('--verbose', '-v', action='store_true', help='print every passing item line (default: failures + 1-line summary)')
     cmd.add_argument('--quiet', '-q', action='store_true', help='accepted for compatibility (quiet summary is already the default)')
+    cmd.add_argument('--prune', action='store_true', help='prune dead/duplicate entries and superseded multi-file bundles from footprints.json')
 
 
 def cli_batch(args):
@@ -295,6 +296,11 @@ def cli_batch(args):
     root = os.path.realpath(args.repo)
     commands = parse_commands(getattr(args, 'cmd', None), getattr(args, 'batch_file', ''))
     if not commands:
+        if getattr(args, 'prune', False):
+            from usefulness_fast import prune_footprints
+            res = prune_footprints(root)
+            print(f"DEX_FOOTPRINTS_PRUNE before={res['before']} removed={res['removed']} after={res['after']}")
+            sys.exit(0)
         raise ValueError('Provide at least one --cmd or --batch-file entry')
     t0 = time.monotonic()
     witness = check_reuse.source_witness(root)
@@ -321,4 +327,8 @@ def cli_batch(args):
     print(f"DEX_OBSERVE_BATCH ok={ok_count}/{len(runs)} jobs={jobs} files={result['files']} "
           f"newlyObserved={result['newlyObserved']} retainedBlobs={result['retainedBlobs']} "
           f"saved={result['saved']} elapsed={time.monotonic() - t0:.2f}s")
+    if getattr(args, 'prune', False):
+        from usefulness_fast import prune_footprints
+        res = prune_footprints(root)
+        print(f"DEX_FOOTPRINTS_PRUNE before={res['before']} removed={res['removed']} after={res['after']}")
     sys.exit(first_fail)

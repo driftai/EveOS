@@ -128,7 +128,7 @@ STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm ru
 def relevance(path, probe):
     tok = lambda s: {t for t in re.split(r'[^a-z0-9]+', s.lower()) if len(t) >= 3 and t not in STOP}
     return len(tok(path) & tok(probe))
-def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, criticality_filter=None):
+def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, criticality_filter=None, paths_filter=None):
     """Observed statements of product files whose covering passing checks fit the time budget."""
     sys.path.insert(0, str(HERE))
     from check_reuse_store import load as load_footprints
@@ -141,8 +141,9 @@ def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, 
         checks = json.loads((Path(root) / STORE / 'footprints.json').read_text()).get('checks', {})
     snap = Snapshot(root, 'HEAD')
     observed = hits_for(root, snap)
-    area_set = set(areas) if areas else None
+    area_set, path_set = (set(areas) if areas else None), (set(paths_filter) if paths_filter is not None else None)
     paths = sorted(p for p in observed if not is_test(p)
+                   and (path_set is None or p in path_set)
                    and (area_set is None or area(p) in area_set)
                    and (criticality_filter is None or criticality(p) == criticality_filter))
     path_blobs, covering = accepted_blobs(root, snap, paths), {}
@@ -277,14 +278,16 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
             timings[name] = float(seconds)
     from cell_clauses import CRITICALITY_ORDER
     crit_filter, area_filter = getattr(args, 'criticality', None), getattr(args, 'area', None)
+    from usefulness_fast import drop_equivalent, recheck_sample, recheck_target_paths, run_probe_groups, spread_sample, stage_validated_probes
+    recheck = getattr(args, 'recheck_survivors', None)
+    target_paths = recheck_target_paths(recheck, areas=area_filter) if recheck else None
     try:
-        pool = candidates(root, parser, args.budget, timings, args.max_checks, areas=area_filter, criticality_filter=crit_filter)
+        pool = candidates(root, parser, args.budget, timings, args.max_checks,
+                          areas=area_filter, criticality_filter=crit_filter, paths_filter=target_paths)
     except TypeError:
         pool = candidates(root, parser, args.budget, timings, args.max_checks)
     if crit_filter: pool = [r for r in pool if r.get('criticality') == crit_filter]
     if area_filter: pool = [r for r in pool if r.get('area') in set(area_filter)]
-    from usefulness_fast import drop_equivalent, recheck_sample, run_probe_groups, spread_sample, stage_validated_probes
-    recheck = getattr(args, 'recheck_survivors', None)
     sample = recheck_sample(pool, recheck, areas=area_filter) if recheck else spread_sample(drop_equivalent(pool, worktree), args.per_area, args.seed, CRITICALITY_ORDER)
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
     if configured and not env.get('DEX_TEST_PARSER'):

@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 MODULES = ('find', 'freshness', 'living_identity', 'impact', 'leads', 'execution_observations', 'check_lanes',
-           'usefulness', 'cell_report', 'genesis', 'admission')
+           'usefulness', 'cell_report', 'genesis', 'admission', 'brief', 'cycle')
 FAST_MAP = {
     'find': 'find',
     'freshness': 'freshness',
@@ -22,6 +22,8 @@ FAST_MAP = {
     'cells': 'cell_report',
     'genesis': 'genesis',
     'admit': 'admission',
+    'brief': 'brief',
+    'cycle': 'cycle',
 }
 
 

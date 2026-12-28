@@ -358,7 +358,7 @@ def arguments(sub):
 
 
 def cli(args):
-    if getattr(args, 'cmd', None) or getattr(args, 'batch_file', ''):
+    if getattr(args, 'cmd', None) or getattr(args, 'batch_file', '') or getattr(args, 'prune', False):
         from observe_batch import cli_batch
         return cli_batch(args)
     from js_measurement import verified_flow_parser

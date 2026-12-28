@@ -145,6 +145,24 @@ def select_routes(routes, budget, max_checks):
     return [probe for _, probe in runs]
 
 
+def recheck_target_paths(recheck_files, areas=None):
+    """Extract the exact set of file paths that still have SURVIVED/INCONCLUSIVE probes."""
+    area_set = set(areas) if areas else None
+    latest = {}
+    for raw_path in recheck_files or ():
+        path = Path(raw_path)
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if area_set and row.get('area') not in area_set:
+                continue
+            latest[(row['path'], int(row['ordinal']))] = row.get('verdict')
+    return {p for (p, _), verdict in latest.items() if verdict in ('SURVIVED', 'INCONCLUSIVE')}
+
+
 def recheck_sample(pool, recheck_files, areas=None):
     """Select exact surviving/inconclusive (path, ordinal) targets from prior probe JSONL files."""
     area_set = set(areas) if areas else None
@@ -165,6 +183,49 @@ def recheck_sample(pool, recheck_files, areas=None):
         (row for row in pool if (row['path'], int(row['unit']['ordinal'])) in targets),
         key=lambda r: (r['area'], r['path'], int(r['unit']['ordinal'])),
     )
+
+
+def prune_footprints(root):
+    """Remove dead test commands, duplicate single-file reporter variants, and superseded giant node bundles."""
+    import check_reuse_store
+    base = Path(root).resolve()
+    with check_reuse_store.transaction(root) as (target, store):
+        checks = store.get('checks') or {}
+        before = len(checks)
+        single_by_file, drop = {}, set()
+        for key, row in checks.items():
+            if ' :: ' in key:
+                continue
+            files = _node_test_files(key)
+            if files and len(files) == 1:
+                f = files[0]
+                if not (base / f).is_file():
+                    drop.add(key)
+                    continue
+                at = str(row.get('at') or '')
+                prev = single_by_file.get(f)
+                if prev is None:
+                    single_by_file[f] = (key, at)
+                elif at >= prev[1]:
+                    drop.add(prev[0])
+                    single_by_file[f] = (key, at)
+                else:
+                    drop.add(key)
+        known_singles = set(single_by_file)
+        for key in list(checks):
+            if key in drop or ' :: ' in key:
+                continue
+            files = _node_test_files(key)
+            if files and len(files) >= 5:
+                covered = sum(1 for f in files if f in known_singles)
+                missing = sum(1 for f in files if not (base / f).is_file())
+                if missing > 0 or covered * 2 >= len(files):
+                    drop.add(key)
+        if drop:
+            for key in drop:
+                checks.pop(key, None)
+            check_reuse_store.write(target, store)
+        return dict(before=before, removed=len(drop), after=len(checks))
 
 
 def adaptive_timeout(base_timeout, baseline_seconds):
@@ -242,33 +303,45 @@ def accepted_blobs(root, snap, paths):
     return out
 
 
-# Deleting these changes nothing a check can observe in place: namespace defaults, double-load guards, directives.
+# Deleting these changes nothing behavioral: namespace defaults, double-load guards, directives, pure log traces, Python __main__ guards.
 EQUIVALENT = re.compile(r"(?P<ns>(?:window|ns|api|modules)(?:\.[\w$]+)+)\s*=\s*(?P=ns)\s*\|\|\s*(?:\{\s*\}|\[\s*\])\s*;?"
-                        r"|if\s*\(\s*(?:window|ns|api|modules)(?:\.[\w$]+)+\s*\)\s*return\s*;?|['\"]use strict['\"]\s*;?")
+                        r"|if\s*\(\s*(?:window|ns|api|modules)(?:\.[\w$]+)+\s*\)\s*return\s*;?|['\"]use strict['\"]\s*;?"
+                        r"|console\.(?:log|info|debug)\s*\([^;]*\)\s*;?")
+PY_MAIN_GUARD = re.compile(r"""^\s*if\s+__name__\s*==\s*['"]__main__['"]\s*:""")
 
 
 def drop_equivalent(pool, root):
-    """Keep only statements a removal probe can meaningfully test (JS units carry source offsets)."""
+    """Keep only statements a removal probe can meaningfully test (skips directives, log traces, and __main__ guards)."""
     from repin import blob_id
-    texts, kept = {}, []
+    texts, py_lines, kept = {}, {}, []
     for row in pool:
         unit = row['unit']
-        if 'start' in unit and row['path'] not in texts:
-            try:
-                raw = (Path(root) / row['path']).read_bytes()
-                # Acorn offsets refer to UTF-16 units in the committed source.
-                # Preserve committed CRLF, undo only checkout line endings.
-                oid = row.get('oid')
-                if not oid or blob_id(raw) != oid:
-                    raw = raw.replace(b'\r\n', b'\n')
-                    if oid and blob_id(raw) != oid:
-                        raise ValueError('Source differs from measured blob')
-                texts[row['path']] = raw.decode('utf-8').encode('utf-16-le')
-            except (OSError, ValueError): texts[row['path']] = None
-        text = texts.get(row['path']) if 'start' in unit else None
-        if text is not None:
-            body = text[2 * unit['start']:2 * unit['end']].decode('utf-16-le', errors='replace')
-            if EQUIVALENT.fullmatch(body.strip().lstrip('\ufeff')):
+        if 'start' in unit:
+            if row['path'] not in texts:
+                try:
+                    raw = (Path(root) / row['path']).read_bytes()
+                    oid = row.get('oid')
+                    if not oid or blob_id(raw) != oid:
+                        raw = raw.replace(b'\r\n', b'\n')
+                        if oid and blob_id(raw) != oid:
+                            raise ValueError('Source differs from measured blob')
+                    texts[row['path']] = raw.decode('utf-8').encode('utf-16-le')
+                except (OSError, ValueError):
+                    texts[row['path']] = None
+            text = texts.get(row['path'])
+            if text is not None:
+                body = text[2 * unit['start']:2 * unit['end']].decode('utf-16-le', errors='replace')
+                if EQUIVALENT.fullmatch(body.strip().lstrip('\ufeff')):
+                    continue
+        elif unit.get('kind') == 'If' and row['path'].endswith('.py'):
+            if row['path'] not in py_lines:
+                try:
+                    py_lines[row['path']] = (Path(root) / row['path']).read_text(encoding='utf-8', errors='replace').splitlines()
+                except OSError:
+                    py_lines[row['path']] = []
+            lines = py_lines[row['path']]
+            ln = int(unit.get('line') or 0)
+            if 1 <= ln <= len(lines) and PY_MAIN_GUARD.match(lines[ln - 1]):
                 continue
         kept.append(row)
     return kept
