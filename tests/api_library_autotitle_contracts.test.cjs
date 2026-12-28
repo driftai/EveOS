@@ -292,6 +292,16 @@ test('library stats metrics, renderer helpers, connection entry lookup, and sear
     assert.deepEqual(Array.from(sf.getFolderScopedEntries('Manga'), (e) => e.id), ['e2']);
     folderView = { root: 'folder:f-root', chain: [{ selection: 'child:f-child' }] };
     assert.deepEqual(Array.from(sf.getFolderScopedEntries('Manga'), (e) => e.id), ['e2']);
+    // A deleted child falls back to its parent. A matching connection in another
+    // workspace cannot make an otherwise unlinked entry appear there.
+    connections.push({ linkId: 'l1', libraryEntryId: 'e9', workspace: 'other', categoryName: 'Manga' });
+    folderView = { root: 'folder:f-root', chain: [{ selection: 'child:deleted' }] };
+    assert.deepEqual(Array.from(sf.getFolderScopedEntries('Manga'), e => e.id), ['e1']);
+    liveLinks[0].folderId = '';
+    folderView = { root: 'root' };
+    assert.deepEqual(Array.from(sf.getFolderScopedEntries('Manga'), e => e.id), ['e1']);
+    liveLinks[0].category = 'Archive';
+    assert.deepEqual(Array.from(sf.getFolderScopedEntries('Manga')), []);
 });
 
 test('autotitle utils/mangafire-html and bookmark-folders derived buckets compute labels and metadata cleanly', async () => {

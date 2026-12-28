@@ -291,6 +291,22 @@ test('social manager helpers build safe popup targets and only embed local or pr
     assert.equal(warnings.length, 1);
 });
 
+test('hydration marker preferences survive startup before the body is mounted', () => {
+    const ctx = load('js/modules/features/dashboard-hydration-memory/dashboard-hydration-memory.markers.js',
+        { document: { body: null } });
+    const ns = ctx.EveDashboardHydrationMemory;
+    assert.deepEqual(plain(ns.getMarkerVisibility()), { card: false, bookmark: false });
+    const memory = {};
+    ns.ensureMemory = () => memory;
+    assert.equal(ns.setMarkerVisibility('cards', true), memory);
+    assert.equal(ns.getMarkerVisibility('card'), true);
+    const classes = new Map();
+    ctx.document.body = { classList: { toggle: (name, on) => classes.set(name, on) } };
+    ns.applyMarkerPreferences(memory);
+    assert.equal(classes.get('show-hydration-card-markers'), true);
+    assert.equal(classes.get('show-hydration-bookmark-markers'), false);
+});
+
 test('hydration memory markers toggle per kind, mirror to the body and save unless told not to', () => {
     const memory = {}, saves = [], classes = new Map();
     const body = { classList: { toggle: (name, on) => classes.set(name, on) } };

@@ -167,6 +167,30 @@ loadScript('js/modules/features/api-search/index.js');
     assert(!resultsContainer.innerHTML.includes('Bleach Archive'), 'Previous rendered results must stay cleared');
     assert(resultsCounter.textContent === '1', 'New provider result count should restore after loading');
 
+    // A slow unified search must not publish its render or completion callbacks
+    // after another query takes ownership of the same results container.
+    const internals = api.SearchInternals;
+    const events = [];
+    let finishOld;
+    const counts = n => ({ meta: { summary: { totalResults: n } } });
+    internals.resolveApiSearchData = query => query === 'first'
+        ? new Promise(resolve => { finishOld = resolve; }) : counts(3);
+    internals.resolveKnowledgeSearchData = scope => counts(scope === 'wikipedia' ? 2 : 1);
+    internals.renderUnifiedSearchResults = payload => events.push('render ' + payload.query);
+    const search = query => internals.runUnifiedSearch(query, resultsContainer, null, {
+        categoryName: 'Alpha',
+        onAfterRender: payload => events.push('after ' + payload.query),
+        loadingCallback(show, id, message, stats) {
+            if (!show) events.push('complete ' + query + ' ' + stats.wikisSearched + '/' + stats.resultsFound);
+        }
+    });
+    const old = search('first');
+    const winner = await search('second');
+    finishOld(counts(20));
+    assert(await old === null && winner.query === 'second', 'Only the newest unified result should resolve');
+    assert(events.join('|') === 'render second|after second|complete second 3/6',
+        'Only the current view may render, notify the caller and report the combined total');
+
     console.log('API_SEARCH_STALE_RESULTS_SMOKE_OK');
 })().catch((error) => {
     console.error(error);
