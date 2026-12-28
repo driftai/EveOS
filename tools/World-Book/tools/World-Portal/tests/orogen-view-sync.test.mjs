@@ -167,6 +167,11 @@ test("exact audited canvas binding tracks direct and synthetic primary drags", (
   );
   closeDirection(fx.sync.getState().centerDirection, expected);
   assert.equal(fx.sync.getState().viewRevision, 1);
+  const released = fx.sync.unbind();
+  assert.equal(released.bound, false);
+  assert.equal(released.lastOrigin, "reset");
+  assert.equal(released.viewRevision, 0);
+  closeDirection(released.centerDirection, OROGEN_INITIAL_CENTER_DIRECTION);
 });
 
 test("modified, secondary, and interrupted gestures cannot rotate tracked state", () => {

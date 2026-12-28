@@ -8,9 +8,7 @@ import {
 import {
   buildOuterToolFrameUrl, matchOuterToolFrameContext,
 } from "../assets/js/outer/outer-tool-frame.js";
-import {
-  createOuterToolSync, syncStateMatchesHandoff,
-} from "../assets/js/outer/outer-tool-sync.js";
+import { createOuterToolSync, syncStateMatchesHandoff } from "../assets/js/outer/outer-tool-sync.js";
 import { normalizeOuterTool } from "../assets/js/outer/outer-tool-registry.js";
 import {
   buildHandoffManifest, buildReturnProvenance,
@@ -87,6 +85,7 @@ test("bridge rejects missing timestamp, wrong source commit, and malformed metri
   const options = { bridgeSessionId: "bridge-a", worldContext: CONTEXT };
   const capabilities = envelope("orogen.capabilities", { capabilities: ["world-context@1"] });
   assert.equal(validateOrogenBridgeEnvelope(capabilities, options).valid, true);
+  assert.equal(validateOrogenBridgeEnvelope({ ...capabilities, payload: null }, options).reason, "invalid-payload");
   delete capabilities.sentAt;
   assert.equal(validateOrogenBridgeEnvelope(capabilities, options).reason, "invalid-sent-at");
 
@@ -174,6 +173,10 @@ test("a superseded H1 enable cannot accept the winning H2 snapshot", async () =>
   assert.equal(syncStateMatchesHandoff(h1Result, expectedH1), false);
   assert.equal(syncStateMatchesHandoff(h1Result, expectedH2), true);
   assert.equal(syncStateMatchesHandoff(h2, expectedH2), true);
+  assert.equal(sync.getState().revision, h2.revision);
+  const selecting = sync.selectWorld({ id: "world-b", name: "World B" });
+  assert.equal(sync.getState().revision, null);
+  await selecting;
 });
 
 test("sync ignores an old-world status response after selecting a new world", async () => {
