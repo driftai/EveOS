@@ -17,6 +17,40 @@ function element() {
     };
 }
 
+test('linked host audio waits for a pending volume control unless the room is pinned', () => {
+    const { ctx, room, advance } = client();
+    const state = { hostId: 'host', linkedSourceActive: true, playback: { volume: 48, muted: true } };
+    room('room', { memberId: 'host' }, state);
+    ctx.watchFusionLinkedTab = { active: () => true, pendingControl: key => key === 'volume' };
+    const writes = [];
+    const player = { getVolume: () => 61, isMuted: () => false,
+        setVolume: v => writes.push(v), mute: () => writes.push('mute') };
+    assert.equal(ctx.applyRoomAudioState(player), true);
+    assert.deepEqual(writes, []);
+    state.roomAudioPinned = true;
+    ctx.applyRoomAudioState(player);
+    ctx.applyRoomAudioState(player);
+    assert.deepEqual(writes, [48, 'mute']);
+    advance(700);
+    ctx.applyRoomAudioState(player);
+    assert.deepEqual(writes, [48, 'mute', 48, 'mute']);
+});
+
+test('a stalled source suppresses repeat updates and emits one diagnostic per stall', () => {
+    const { ctx } = client('linked-mirror-guard');
+    const events = [];
+    ctx.watchFusionRoomSyncLog = { note: (kind, detail) => events.push([kind, detail.positionMs]) };
+    const guard = ctx.WatchFusionLinkedMirrorGuard;
+    const repeat = currentTime => guard.stalledRepeat({ publish: true, reason: 'drift' }, { currentTime }, 'source');
+    assert.equal(repeat(2.5), false);
+    assert.equal(repeat(2.5), true);
+    assert.equal(repeat(2.5), true);
+    assert.equal(repeat(3.5), false);
+    assert.equal(repeat(3.5), true);
+    assert.equal(guard.diagnostics().stallHeld, 3);
+    assert.deepEqual(events, [['source-stall-held', 2500], ['source-stall-held', 3500]]);
+});
+
 function client(...files) {
     const elements = {}, peers = [], requests = [], actions = [], timers = new Map();
     const el = id => elements[id] ??= element();

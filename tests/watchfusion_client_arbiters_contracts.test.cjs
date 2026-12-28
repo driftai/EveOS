@@ -70,6 +70,11 @@ test('WatchFusion tv-decoder-rescue handles transport pause/resume, recovery jou
     const dr = ctx.window.WatchFusionDecoderRescue;
     assert.match(dr.version, /^adaptive-room-/);
     assert.equal(dr.observeTransport({ scope: 'ROOM1:dQw4w9WgXcQ:1:1', nowMs: 1000, paused: true }), false);
+    const checkpoint = JSON.parse(ss.get('wf.decoder-recovery.v1'));
+    assert.equal(checkpoint.scope, 'ROOM1:dQw4w9WgXcQ:1');
+    assert.equal(checkpoint.at, nowWall);
+    assert.equal(checkpoint.steps, 0);
+    assert.equal(checkpoint.spent, false);
     assert.equal(dr.diagnostics().pauseObserved, true);
     assert.equal(dr.observeTransport({ scope: 'ROOM1:dQw4w9WgXcQ:1:1', nowMs: 25000, paused: false }), false);
     assert.equal(dr.isSettling('ROOM1:dQw4w9WgXcQ:1:1', 26000), false);
@@ -77,6 +82,21 @@ test('WatchFusion tv-decoder-rescue handles transport pause/resume, recovery jou
     assert.equal(dr.motionVerified('ROOM1:dQw4w9WgXcQ:1:1', 26000), false);
     assert.deepEqual([...dr.recoveryEvents('ROOM1')], []);
     dr.acknowledgeRecovery('ROOM1', ['id-1']);
+
+    let reloads = 0;
+    const scope = 'ROOM1:dQw4w9WgXcQ:1:1';
+    assert.equal(dr.consider({ scope, nowMs: 27000, trusted: true, playing: true, exhausted: true,
+        qualifiedStall: true, stalledMs: 30000, position: 12.5, drift: 4, reload() { reloads++; } }), true);
+    assert.equal(reloads, 1);
+    const newPage = vm.createContext({ window: {}, document: { hidden: false }, sessionStorage: ctx.sessionStorage,
+        performance: { now: () => 500 }, Date: { now: () => nowWall + 500 } });
+    loadFile(newPage, `${WF_CLIENT}/tv-decoder-rescue.js`);
+    const resumed = newPage.window.WatchFusionDecoderRescue;
+    resumed.observeTransport({ scope, nowMs: 500, paused: false });
+    assert.equal(resumed.diagnostics().steps, 1);
+    assert.equal(resumed.diagnostics().outcome, 'recovery-budget-restored');
+    resumed.observeTransport({ scope: 'OTHER:dQw4w9WgXcQ:1:1', nowMs: 800, paused: false });
+    assert.equal(resumed.diagnostics().steps, 0);
 
     // rebuildPlayer clears old player & calls ensurePlayer
     dr.rebuildPlayer('dQw4w9WgXcQ', 42);

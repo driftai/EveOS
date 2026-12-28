@@ -21,17 +21,18 @@ function makeElement(id = '') {
         selectionEnd: 0,
         style: {},
         addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
-        dispatch(type, ev = {}) { (listeners[type] || []).forEach((fn) => fn(ev)); },
+        dispatch(type, ev = {}) { return Promise.all((listeners[type] || []).map(fn => fn(ev))); },
         focus() {},
         select() { this.selectionStart = 0; this.selectionEnd = this.value.length; },
         after() {},
-        appendChild() {},
+        children: [],
+        appendChild(child) { this.children.push(child); },
         remove() {},
         setAttribute() {},
     };
 }
 
-function createSyncLogHarness() {
+function createSyncLogHarness(downloadApi = {}) {
     let perfNow = 10000;
     let serverNow = 100000;
     const elements = {
@@ -92,6 +93,7 @@ function createSyncLogHarness() {
     windowObj.parent = windowObj;
 
     const ctx = vm.createContext({
+        ...downloadApi,
         window: windowObj,
         document: {
             hidden: false,
@@ -149,6 +151,30 @@ function makePeer(id, offsetMs, overrides = {}) {
         sensor: { domain: 'media', heldMs: 0, cadenceMs: 250, clockBoundMs: 15, clockState: 'bounded', timelineState: 'advancing', timelineRatePct: 100, audibleOutput: 'player' },
     }, overrides);
 }
+
+test('a large manual export saves the captured JSON once and releases its download URL', async () => {
+    const downloads = [], revoked = [];
+    let file;
+    const { ctx, elements } = createSyncLogHarness({ Blob, URL: {
+        createObjectURL(blob) { file = blob; return 'blob:fixture'; }, revokeObjectURL: url => revoked.push(url)
+    } });
+    const save = elements.syncRoomLog.children.find(el => el.id === 'syncRoomLogSave');
+    assert.ok(save?.hidden);
+    const payload = { generatedAt: '2026-01-01T10:00:00Z', snapshots: [{ text: 'x'.repeat(270000) }], events: [] };
+    ctx.window.WatchFusionSoloDiagnostics = { active: () => true, payload: () => payload,
+        logView: () => ({ display: 'summary', count: 1 }) };
+    ctx.document.createElement = tag => ({ ...makeElement(tag), click() { downloads.push([this.href, this.download]); } });
+    await elements.syncRoomLogCopy.dispatch('click');
+    assert.equal(save.hidden, false);
+    payload.snapshots[0].text = 'later activity';
+    await save.dispatch('click');
+    await save.dispatch('click');
+    assert.equal(file.type, 'application/json');
+    assert.equal(JSON.parse(await file.text()).snapshots[0].text.length, 270000);
+    assert.deepEqual(downloads, [['blob:fixture', 'WatchFusion-Room-2026-01-01T10-00-00Z.json']]);
+    assert.deepEqual(revoked, ['blob:fixture']);
+    assert.equal(save.hidden, true);
+});
 
 test('sync-room-log observes aligned peers, redacts song URLs, qualifies plateau, and exports v3 trace', () => {
     const h = createSyncLogHarness();
@@ -227,6 +253,8 @@ test('sync-room-log detects peer anomalies, burst notes, scope resets, and clear
 
     // Clear resets snapshots and events cleanly.
     h.elements.syncRoomLogClear.dispatch('click');
+    assert.equal(h.elements.syncRoomLogCount.textContent, '0 snapshots · 0 transitions');
+    assert.equal(h.elements.syncRoomLogText.value, '');
     const cleared = JSON.parse(h.api.export());
     assert.equal(cleared.snapshots.length, 0);
     assert.equal(cleared.events.length, 0);
