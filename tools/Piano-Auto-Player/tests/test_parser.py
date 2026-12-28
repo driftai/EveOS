@@ -9,6 +9,13 @@ def test_mixed_sheet():
     assert any(event.kind == "fast" for event in events)
 
 
+def test_expressive_bar_runs_preserve_pause_length_and_the_next_event():
+    first, rest, last = parse_sheet("a|||b")
+    assert (first.kind, first.value, last.kind, last.value) == ("note", "a", "note", "b")
+    assert (rest.kind, rest.value) == ("pause", "|")
+    assert abs(rest.units - 4.05) < 1e-9
+
+
 def test_summary():
     summary = summarize_sheet("abc [de] --")
     assert summary["notes"] == 3

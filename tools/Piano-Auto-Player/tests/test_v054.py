@@ -8,6 +8,20 @@ from app.source_discovery import AlternateSourceFinder, is_supported_media_url
 
 
 class V054MediaResolverTests(unittest.TestCase):
+    def test_reference_queries_keep_original_and_offer_clean_title(self):
+        for title in ('Copper Valley OP 2', 'ED3 Copper Valley', 'OP 2 Copper Valley'):
+            queries = MediaReferenceResolver.reference_queries(title)
+            self.assertEqual(queries[0], title)
+            self.assertIn('Copper Valley', queries)
+
+    def test_exact_title_outranks_a_description_only_match(self):
+        query = 'Copper Valley'
+        exact = AlternateSourceFinder._score(query, {'title': 'COPPER: Valley'}, 'example.invalid')
+        mention = AlternateSourceFinder._score(query, {'title': 'Another', 'body': query}, 'example.invalid')
+        self.assertEqual(exact[1], 'exact')
+        self.assertEqual(mention[1], 'candidate')
+        self.assertGreater(exact[0], mention[0])
+
     @patch.object(MediaReferenceResolver, '_fetch_json')
     def test_spotify_is_metadata_reference_not_direct_audio(self, fetch_json):
         fetch_json.return_value = {'title': 'in the pool'}

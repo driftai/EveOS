@@ -19,8 +19,9 @@ def _vlq(value: int) -> bytes:
     return bytes(reversed(out))
 
 
-def _two_note_chord_midi() -> bytes:
+def _two_note_chord_midi(prefix: bytes = b"") -> bytes:
     track = bytearray()
+    track += prefix
     track += b"\x00\xff\x51\x03\x07\xa1\x20"  # 120 BPM
     track += b"\x00\x90\x3c\x50"                 # C4 on
     track += b"\x00\x90\x40\x50"                 # E4 on, same tick
@@ -76,6 +77,18 @@ class V034ProviderAndTimingTests(unittest.TestCase):
         self.assertEqual(performance[0]["at_ms"], 0)
         self.assertEqual(performance[0]["duration_ms"], 500)
         self.assertEqual(stats["chord_count"], 1)
+
+    def test_midi_system_messages_do_not_shift_timing_or_create_notes(self):
+        expected, _ = midi_to_performance(_two_note_chord_midi())
+        for status in (0xF0, 0xF7):
+            with self.subTest(status=status):
+                message = bytes([0, status, 4, 0x7D, 1, 2, 0xF7])
+                actual, _ = midi_to_performance(_two_note_chord_midi(message))
+                self.assertEqual(actual, expected)
+
+    def test_sequence_metadata_title_takes_priority_over_placeholder(self):
+        page = '<title>Loading</title><meta property="og:title" content="Sun &amp; Sky - Online Sequencer">'
+        self.assertEqual(OnlineSequencerProvider._title(page), "Sun & Sky")
 
     def test_out_of_range_midi_notes_octave_fold_into_c2_c7(self):
         self.assertEqual(fold_midi_note(24), (36, True))
