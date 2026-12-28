@@ -280,6 +280,43 @@ class DexSpeedupsTests(unittest.TestCase):
                 observe_batch.cli_batch(args)
             self.assertEqual(ctx.exception.code, 0)
 
+    def test_select_routes_deduplicates_reporter_variants_and_prefers_single_file_over_bundles(self):
+        routes = {
+            'bundle_a': (0, 0, -5, -4, 1.2, 16, 'node --test tests/a.test.cjs tests/b.test.cjs tests/c.test.cjs'),
+            'bundle_b': (0, 0, -5, -4, 1.3, 18, 'node --test --test-reporter=dot tests/a.test.cjs tests/b.test.cjs tests/c.test.cjs tests/d.test.cjs'),
+            'single_dot': (0, 0, -2, -2, 0.2, 4, 'node --test --test-reporter=dot tests/a.test.cjs'),
+            'single_plain': (0, 0, -2, -2, 0.25, 4, 'node --test tests/a.test.cjs'),
+            'py_a': (0, 0, -2, -2, 0.3, 3, 'python -B -m pytest -q tests/test_p.py'),
+            'py_b': (0, 0, -2, -2, 0.35, 3, 'python -B -m pytest -q -p no:cacheprovider tests/test_p.py'),
+        }
+        picked = usefulness_fast.select_routes(routes, budget=30, max_checks=3)
+        self.assertEqual(picked, [
+            'node --test --test-reporter=dot tests/a.test.cjs',
+            'python -B -m pytest -q tests/test_p.py',
+        ])
+
+    def test_recheck_sample_selects_latest_surviving_or_inconclusive_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / 'w1.jsonl'
+            p2 = Path(tmp) / 'w2.jsonl'
+            p1.write_text('\n'.join([
+                json.dumps({'path': 'a.js', 'area': 'js/a', 'ordinal': 1, 'verdict': 'SURVIVED'}),
+                json.dumps({'path': 'a.js', 'area': 'js/a', 'ordinal': 2, 'verdict': 'KILLED'}),
+                json.dumps({'path': 'b.js', 'area': 'js/b', 'ordinal': 3, 'verdict': 'INCONCLUSIVE'}),
+            ]), encoding='utf-8')
+            p2.write_text(json.dumps({'path': 'a.js', 'area': 'js/a', 'ordinal': 1, 'verdict': 'KILLED'}), encoding='utf-8')
+            pool = [
+                {'path': 'a.js', 'area': 'js/a', 'unit': {'ordinal': 1}},
+                {'path': 'a.js', 'area': 'js/a', 'unit': {'ordinal': 2}},
+                {'path': 'b.js', 'area': 'js/b', 'unit': {'ordinal': 3}},
+            ]
+            # Without p2: ordinal 1 (SURVIVED) and ordinal 3 (INCONCLUSIVE) are chosen.
+            self.assertEqual([r['unit']['ordinal'] for r in usefulness_fast.recheck_sample(pool, [p1])], [1, 3])
+            # With p2 overriding ordinal 1 -> KILLED: only ordinal 3 remains.
+            self.assertEqual([r['unit']['ordinal'] for r in usefulness_fast.recheck_sample(pool, [p1, p2])], [3])
+            # Area filter excludes js/b.
+            self.assertEqual(usefulness_fast.recheck_sample(pool, [p1], areas=['js/a']), [pool[0]])
+
 
 if __name__ == '__main__':
     unittest.main()

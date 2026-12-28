@@ -14,6 +14,11 @@ const dexStateSync = require(path.join(NB, 'public', 'dex-state-sync.js'));
 const { createQualificationSupervisorControl } = require(path.join(NB, 'scripts', 'qualification-supervisor.js'));
 const { createServerSchedulerRecovery } = require(path.join(NB, 'dex', 'server-scheduler-recovery.js'));
 const { attachSupervisorHealth } = require(path.join(NB, 'server-supervisor-health.js'));
+const controlBridge = require(path.join(NB, 'extension', 'dex-provider-control-bridge.js'));
+const { routeDoneWatch } = require(path.join(NB, 'dex', 'provider-control-done-watch.js'));
+const { createProviderControlUiFallback } = require(path.join(NB, 'dex', 'provider-control-ui-fallback.js'));
+const { createMachineSpacesProviderControl } = require(path.join(NB, 'machine-spaces', 'provider-control.js'));
+const serviceBridge = require(path.join(NB, 'service-workspace-bridge.js'));
 
 test('dex-human-control clears active expiry timer on disable/relock', () => {
     const cleared = [];
@@ -230,4 +235,184 @@ test('server-supervisor-health ignores probes when disconnected and replies with
     assert.equal(sent[0].sessionId, 'sess-1');
     assert.equal(sent[0].address.port, 9095);
     detach();
+
+    // Missing processRef or server returns safe no-op detach without throwing
+    const noop = attachSupervisorHealth({});
+    assert.equal(typeof noop, 'function');
+    assert.doesNotThrow(() => noop());
+});
+
+test('dex-provider-control-bridge sameTarget, done-watch bad target, ui-fallback finish, service-workspace-bridge send guard, and machine-spaces provider-control grant persist', async () => {
+    // sameTarget rejects mismatched targetClassId or providerId even when targetId matches
+    assert.equal(controlBridge.sameTarget(
+        { targetClassId: 'online-origin', providerId: 'chatgpt', targetId: 1 },
+        { targetClassId: 'local-origin', providerId: 'chatgpt', targetId: 1 }
+    ), false);
+    assert.equal(controlBridge.sameTarget(
+        { targetClassId: 'online-origin', providerId: 'chatgpt', targetId: 1 },
+        { targetClassId: 'online-origin', providerId: 'claude', targetId: 1 }
+    ), false);
+    assert.equal(controlBridge.sameTarget(
+        { targetClassId: 'online-origin', providerId: 'chatgpt', targetId: 1 },
+        { targetClassId: 'online-origin', providerId: 'chatgpt', targetId: 1 }
+    ), true);
+
+    // provider-control-done-watch rejects unknown member reference with DEX_DONE_WATCH_BAD_TARGET
+    const doneFailures = [];
+    const src = { targetClassId: 'online-origin', targetId: 7, providerId: 'chatgpt', url: 'https://chatgpt.com/c/7' };
+    const snap = {
+        rooms: [{
+            id: 'r1',
+            name: 'Dev',
+            members: [{ id: 'm1', name: 'Nova', binding: { ...src } }],
+        }],
+    };
+    routeDoneWatch({
+        action: 'watch_done',
+        source: src,
+        command: { member: 'missing-member' },
+        requestId: 'req-bad-target',
+        ws: {},
+        origin: { roomId: 'r1' },
+    }, {
+        getState: () => snap,
+        saveState: (s) => s,
+        broadcastState() {},
+        commitOriginReceipt: () => null,
+        sendResult() {},
+        fail: (_ws, _req, _src, code) => doneFailures.push(code),
+    });
+    assert.equal(doneFailures.at(-1), 'DEX_DONE_WATCH_BAD_TARGET');
+
+    // provider-control-ui-fallback finish() returns cleanly without throwing when entry was already dropped
+    let capturedTimer = null;
+    const dexSock = { clientKind: 'dex' };
+    const srcSock = { id: 'src-sock' };
+    const uiFallback = createProviderControlUiFallback({
+        uiSockets: new Set([dexSock]),
+        safeSend: () => true,
+        ensureDexClient: async () => true,
+        getDexClient: () => dexSock,
+        getState: () => ({ rooms: [] }),
+        spawnTarget() {},
+        closeTarget() {},
+        recordIncident() {},
+        issueUiAuthorization() {},
+        revokeUiAuthorization() {},
+        now: () => 0,
+        setTimer: (fn) => { capturedTimer = fn; return 1; },
+        clearTimer() {},
+        orchestrationPolicy: {},
+        mutatingActions: new Set(),
+        settledOrchestrationAuthorization: () => null,
+        mutationKey: () => null,
+        pruneRecent() {},
+        recentMutations: new Map(),
+        sendResult() {},
+        commitOriginReceipt: () => null,
+        fail() {},
+    });
+    await uiFallback.route({
+        ws: srcSock,
+        requestId: 'req-drop',
+        source: src,
+        command: { action: 'status' },
+        action: 'status',
+        origin: null,
+        roomId: 'r1',
+    });
+    uiFallback.dropSocket(srcSock);
+    assert.equal(typeof capturedTimer, 'function');
+    assert.doesNotThrow(() => capturedTimer());
+
+    // service-workspace-bridge fails cleanly when host socket lacks .send()
+    serviceBridge._resetForTests();
+    serviceBridge.registerHost({ readyState: 1 }, { workspaceId: 'ws-nosend', targets: ['local:tlo-chat:default'] });
+    await assert.rejects(
+        () => serviceBridge.sendPrompt({
+            requestId: 'req-nosend',
+            text: 'hi',
+            target: { id: 'local:tlo-chat:default', providerName: 'TLO' },
+            timeoutMs: 1000,
+            emit: () => {},
+        }),
+        (err) => /no longer available|disconnected|unavailable|failed|dispatch|send/i.test(`${err.code || ''} ${err.message || ''}`)
+    );
+    serviceBridge._resetForTests();
+
+    // machine-spaces provider-control saves and broadcasts state when auto-grant accepts terminal_exec
+    let saveCalls = 0;
+    let broadcastCalls = 0;
+    const msSnap = {
+        rooms: [{
+            id: 'r1',
+            name: 'Room1',
+            members: [{ id: 'm1', name: 'Nova', engineeringRole: 'middle-agent' }],
+            machineSpaces: {
+                version: 1,
+                spaces: [{
+                    id: 'sp1',
+                    name: 'Space1',
+                    archived: false,
+                    resourceIds: ['t1'],
+                    requests: [],
+                    grant: {
+                        id: 'g1',
+                        policyId: 'eveos-middle-agent-v1',
+                        active: true,
+                        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+                        maxCommands: 5,
+                        usedCommands: 0,
+                        allowedTerminalIds: ['t1'],
+                        approvedByMemberId: 'u1',
+                        approvedByName: 'Drift',
+                    },
+                }],
+            },
+        }],
+    };
+    const msResults = [];
+    const msCtrl = createMachineSpacesProviderControl({
+        getState: () => msSnap,
+        saveState: (s) => { saveCalls += 1; return s; },
+        broadcastState: () => { broadcastCalls += 1; },
+        resolveRoomSpace: (r) => r.machineSpaces.spaces[0],
+        publicRequest: (r) => r,
+        machineError: (code, message) => Object.assign(new Error(message), { code }),
+        now: () => Date.now(),
+        broker: {
+            target: (id) => (id === 't1' ? { id: 't1', title: 'PS', type: 'powershell', cwd: ROOT, busy: false } : null),
+            runCommand: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
+        },
+        approvals: { prepare: () => ({ id: 'ap1' }) },
+        grantRecord: () => ({
+            grantId: 'g1',
+            command: 'echo ok',
+            commandSummary: 'echo ok',
+            commandDigest: 'dig1',
+            approvalMode: 'auto-grant',
+            approvedByMemberId: 'u1',
+            approvedByName: 'Drift',
+            risk: 'low',
+            createdAt: Date.now(),
+        }),
+        execute: async () => {},
+        saveRequest() {},
+        sendRoomSnapshot() {},
+        watchers: new Set(),
+        maxRequests: 20,
+    });
+    msCtrl.route({
+        source: src,
+        command: { action: 'terminal_exec', space: 'sp1', terminal: 't1', command: 'echo ok' },
+        requestId: 'req-grant-1',
+        ws: {},
+        origin: { roomId: 'r1', executorMemberId: 'm1', executorName: 'Nova', agentMessageId: 'am-1' },
+    }, {
+        sendResult: (_t, r) => msResults.push(r),
+        commitOriginReceipt: () => null,
+    });
+    assert.equal(msResults.at(-1).ok, true);
+    assert.equal(saveCalls, 1);
+    assert.equal(broadcastCalls, 1);
 });

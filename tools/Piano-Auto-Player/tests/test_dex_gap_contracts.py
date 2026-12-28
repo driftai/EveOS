@@ -136,6 +136,7 @@ def test_sustain_repair_min_left_duration_and_audio_consensus_non_dict_skip(tmp_
     _long, long_joins = repair_sustain_fragments([(0.0, 200.0, 60, 80), (230.0, 340.0, 60, 78)])
     assert short_joins == 0
     assert long_joins == 1
+    assert len(_long) == 1 and _long[0][1] == 340.0
 
     p = tmp_path / "consensus.json"
     p.write_text(
@@ -203,4 +204,83 @@ def test_youtube_attempts_media_reference_focus_guard_and_hifi_sparse(monkeypatc
     rescued, stats = rescue_sparse_attacks(basic, set(), fused, onsets, config=cfg)
     assert len(rescued) == 2
     assert stats["hifi_sparse_attack_rescues"] == 2
+
+
+def test_wave17_piano_cleanup_engine_neighbors_providers_validation_and_registry(tmp_path) -> None:
+    import dataclasses
+    from pathlib import Path
+    import pytest
+    from app import instagram_source, virtual_target
+    from app.audio_engine import transcribe_audio
+    from app.audio_ghost_filter import _neighbors
+    from app.audio_note_cleanup import basic_pitch_args, preset_for
+    from app.providers.dynshii import DynShiiProvider
+    from app.providers.playpianosheets import PlayPianoSheetsProvider
+    from app.providers.registry import ProviderRegistry
+    from app.providers.roblox_current import _RobloxPageParser
+    from app.sheet_validation import validate_sheet_text
+
+    # audio_note_cleanup: use_melodia=False appends --no-melodia
+    base_preset = preset_for("rhythm_clean")
+    no_mel = dataclasses.replace(base_preset, use_melodia=False)
+    yes_mel = dataclasses.replace(base_preset, use_melodia=True)
+    assert "--no-melodia" in basic_pitch_args(no_mel, "88")
+    assert "--no-melodia" not in basic_pitch_args(yes_mel, "88")
+
+    # audio_engine: fallback basic_pitch path creates temp/midi and parses CSV note events
+    called_dirs: list[str] = []
+
+    def fake_run_checked(cmd: list[str]) -> None:
+        out_dir = Path(cmd[1])
+        called_dirs.append(out_dir.name)
+        (out_dir / "out_notes.csv").write_text(
+            "start_time_s,end_time_s,pitch_midi,velocity\n0.0,0.4,60,80\n",
+            encoding="utf-8",
+        )
+
+    audio_file = tmp_path / "clip.wav"
+    audio_file.write_bytes(b"RIFF")
+    perf, stats = transcribe_audio(fake_run_checked, "python", "basic-pitch", audio_file, tmp_path, base_preset, "88")
+    assert called_dirs == ["midi"]
+    assert len(perf) == 1 and stats["transcription_engine"] == "basic_pitch"
+
+    # audio_ghost_filter._neighbors scans backward from index - 1
+    notes = [(0.0, 100.0, 60, 80), (100.0, 200.0, 62, 80), (200.0, 300.0, 64, 80)]
+    nbrs = _neighbors(notes, 1, 200.0)
+    assert (0.0, 100.0, 60, 80) in nbrs and (200.0, 300.0, 64, 80) in nbrs
+
+    # virtual_target Win32 restype binding (when user32 is present on Windows)
+    if hasattr(virtual_target, "user32") and virtual_target.user32 is not None:
+        from ctypes import wintypes
+        assert virtual_target.user32.GetForegroundWindow.restype is wintypes.HWND
+
+    # roblox_current HTML parser collects stripped button text
+    parser = _RobloxPageParser()
+    parser.feed('<button>  Copy\n Sheet  </button><a href="/s">Open</a>')
+    assert parser.buttons == ["Copy\n Sheet"]
+
+    # Provider host/base constants & instagram default servers
+    assert DynShiiProvider.ALLOWED_HOSTS == {"virtualpianoitzdyn.blogspot.com"}
+    assert PlayPianoSheetsProvider.BASE == "https://playpianosheets.com"
+    assert instagram_source._DEFAULT_SERVERS == ("http://127.0.0.1:8765", "http://localhost:8765")
+
+    # sheet_validation rejects blank candidate
+    with pytest.raises(ValueError, match="Sheet is empty"):
+        validate_sheet_text("   \n\t  ")
+
+    # SheetProviderRegistry.fetch returns result with default interval baseline
+    class FakeProvider:
+        id = "fake"
+        def accepts(self, url: str) -> bool:
+            return url.startswith("https://fake.test/")
+        def fetch(self, _url: str) -> dict:
+            return {"title": "Song", "sheet": "t y u i o p a s d f"}
+
+    reg = ProviderRegistry()
+    reg.providers = [FakeProvider()]
+    reg.by_id = {"fake": reg.providers[0]}
+    fetched = reg.fetch("https://fake.test/1", provider_id="fake")
+    assert fetched["title"] == "Song"
+    assert fetched["recommended_interval_ms"] == 115.0
+
 

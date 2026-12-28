@@ -58,7 +58,10 @@ test('sc-flow fails closed when Unidex API or container missing and sc-cache mat
         CacheManager: {
             wikiCacheStore: {
                 entryResults: {
-                    'example.wiki': { lastUpdate: 123, exactterm: { items: [1] } },
+                    'example.wiki': Object.assign(
+                        Object.create({ protoexact: { items: [1] } }),
+                        { lastUpdate: 123, exactterm: { items: [1] } }
+                    ),
                 },
             },
         },
@@ -79,12 +82,60 @@ test('sc-flow fails closed when Unidex API or container missing and sc-cache mat
     loadFile(ctx, `${SC}/features/search-manager/search-coordinator-components/sc-flow.js`);
 
     assert.equal(win.SearchCoordinatorCache.isEffectivelyCached('example.wiki', 'EXACTTERM'), true);
+    assert.equal(win.SearchCoordinatorCache.isEffectivelyCached('example.wiki', 'PROTOEXACT'), true);
     assert.equal(win.SearchCoordinatorCache.isEffectivelyCached('example.wiki', 'missing-xyz'), false);
 
     // Unidex source with missing EveOS.API.Manager.runUnifiedSearch must reject / surface error cleanly.
     const unidexRes = await win.SearchCoordinatorFlow.performContentSearch('berserk', 'unidex', { layout: 'grid', liveSearch: false }, false);
     assert.equal(Boolean(unidexRes?.success), false);
     assert.ok(errors.some((m) => /Unidex/i.test(String(m))) || unidexRes === undefined || unidexRes?.error);
+
+    // sc-flow API source loadingCallback invokes SearchUIRenderer.showLoading ONLY while requestId matches active container
+    const loadingCalls = [];
+    const apiBox = { dataset: {}, style: {}, innerHTML: '' };
+    win.SearchUIRenderer.showLoading = (show, id, msg) => loadingCalls.push([show, id, msg]);
+    ctx.document.getElementById = (id) => (id === 'results' ? apiBox : null);
+    win.EveOS = {
+        API: {
+            Manager: {
+                runSearch: async (_q, _box, _unused, opts) => {
+                    opts.loadingCallback(true, 'results', 'Loading active');
+                    apiBox.dataset.eveSearchRequestId = 'superseded-req';
+                    opts.loadingCallback(false, 'results', 'Stale ignored');
+                    return { sources: { demo: [] } };
+                },
+            },
+        },
+    };
+    await win.SearchCoordinatorFlow.performContentSearch('berserk', 'api', { layout: 'grid', liveSearch: false }, false);
+    assert.equal(loadingCalls.some(([show, id, msg]) => show === true && id === 'results' && msg === 'Loading active'), true);
+    assert.equal(loadingCalls.some(([, , msg]) => msg === 'Stale ignored'), false);
+});
+
+test('sc-managed delegates searchManagedFandom and be-proxy-manager fails closed without BrowserEmulator', async () => {
+    const errs = [];
+    const fandomCalls = [];
+    const win = {
+        FandomSearch: {
+            searchManagedFandom: async (domains, query) => {
+                fandomCalls.push([domains, query]);
+                return [{ title: 'Hit' }];
+            },
+        },
+    };
+    const ctx = vm.createContext({
+        window: win,
+        FandomSearch: win.FandomSearch,
+        console: { log() {}, warn() {}, error: (...a) => errs.push(a.join(' ')) },
+    });
+    loadFile(ctx, `${SC}/features/search-manager/search-coordinator-components/sc-managed.js`);
+    loadFile(ctx, `${SC}/utils/browser-emulator/be-proxy-manager.js`);
+
+    assert.equal(typeof win.SearchCoordinatorManaged.searchManagedFandom, 'function');
+    const res = await win.SearchCoordinatorManaged.searchManagedFandom(['naruto.fandom.com'], 'naruto', {});
+    assert.equal(res[0].title, 'Hit');
+    assert.deepEqual(fandomCalls, [[['naruto.fandom.com'], 'naruto']]);
+    assert.ok(errs.some((e) => /BrowserEmulator core must be loaded/i.test(e)));
 });
 
 test('rp-proxy recursion guard, cpt-tester missing dep guard, event-bus init, suh-search-control, fandom-discovery, cpm-core, and cors-proxy-manager', async () => {

@@ -3,11 +3,14 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 from queue import Queue
 import random
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -99,16 +102,29 @@ def _py_test_module(probe):
 
 def select_routes(routes, budget, max_checks):
     """Pick highest-signal non-redundant routes within budget; drop static audits and redundant slices."""
-    ranked = sorted(routes.values())
-    runs, spent, single_tests, py_suites, py_case_mods = [], 0.0, set(), set(), set()
+    def sort_key(row):
+        files = _node_test_files(row[-1])
+        return (1 if (files and len(files) > 1) else 0, row)
+
+    ranked = sorted(routes.values(), key=sort_key)
+    runs, spent, single_tests, bundle_sets, py_suites, py_case_mods = [], 0.0, set(), [], set(), set()
     for row in ranked:
         seconds, probe = row[-3], row[-1]
         if any(p in probe for p in NON_BEHAVIORAL_PINNERS):
             continue
         files = _node_test_files(probe)
-        if files and len(files) > 1 and any(f in single_tests for f in files):
-            continue
+        if files:
+            if len(files) == 1 and files[0] in single_tests:
+                continue
+            if len(files) > 1:
+                if any(f in single_tests for f in files):
+                    continue
+                fset = frozenset(files)
+                if any(len(fset & prev) * 2 >= min(len(fset), len(prev)) for prev in bundle_sets):
+                    continue
         py_kind, py_mod = _py_test_module(probe)
+        if py_kind == 'suite' and py_mod in py_suites:
+            continue
         if py_kind == 'case' and (py_mod in py_suites or py_mod in py_case_mods):
             continue
         if spent + seconds > budget:
@@ -117,6 +133,8 @@ def select_routes(routes, budget, max_checks):
         spent += seconds
         if files and len(files) == 1:
             single_tests.add(files[0])
+        elif files and len(files) > 1:
+            bundle_sets.append(frozenset(files))
         elif py_kind == 'suite' and py_mod:
             py_suites.add(py_mod)
         elif py_kind == 'case' and py_mod:
@@ -125,6 +143,28 @@ def select_routes(routes, budget, max_checks):
             break
     runs.sort()
     return [probe for _, probe in runs]
+
+
+def recheck_sample(pool, recheck_files, areas=None):
+    """Select exact surviving/inconclusive (path, ordinal) targets from prior probe JSONL files."""
+    area_set = set(areas) if areas else None
+    latest = {}
+    for raw_path in recheck_files:
+        path = Path(raw_path)
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if area_set and row.get('area') not in area_set:
+                continue
+            latest[(row['path'], int(row['ordinal']))] = row.get('verdict')
+    targets = {key for key, verdict in latest.items() if verdict in ('SURVIVED', 'INCONCLUSIVE')}
+    return sorted(
+        (row for row in pool if (row['path'], int(row['unit']['ordinal'])) in targets),
+        key=lambda r: (r['area'], r['path'], int(r['unit']['ordinal'])),
+    )
 
 
 def adaptive_timeout(base_timeout, baseline_seconds):
@@ -162,6 +202,24 @@ def fast_worktree_add(root, wt):
          'worktree', 'add', '--detach', '--quiet', str(wt), 'HEAD'],
         check=True,
     )
+
+
+def open_auto_worktree(root):
+    wt = Path(tempfile.mkdtemp(prefix='dex-useful-wt-'))
+    fast_worktree_add(root, wt)
+    nm = Path(root) / 'node_modules'
+    if nm.is_dir():
+        (subprocess.run(['cmd', '/c', 'mklink', '/J', str(wt / 'node_modules'), str(nm)], capture_output=True)
+         if os.name == 'nt' else os.symlink(nm, wt / 'node_modules', target_is_directory=True))
+    return str(wt)
+
+
+def close_auto_worktree(root, wt):
+    nm = Path(wt) / 'node_modules'
+    if nm.exists() or nm.is_symlink():
+        (subprocess.run(['cmd', '/c', 'rmdir', str(nm)], capture_output=True) if os.name == 'nt' else nm.unlink())
+    subprocess.run(['git', '-C', root, 'worktree', 'remove', '--force', str(wt)], capture_output=True)
+    shutil.rmtree(wt, ignore_errors=True)
 
 
 def accepted_blobs(root, snap, paths):
