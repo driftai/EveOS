@@ -1,9 +1,12 @@
+import hashlib
 import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 WB_ROOT = ROOT / "tools" / "World-Book"
@@ -187,6 +190,79 @@ class WorldBookRuntimeContractTests(unittest.TestCase):
         self.assertEqual(int_state["integrity"]["intentionalScaffoldingIds"], ["a", "b"])
         self.assertEqual(int_state["integrity"]["preferences"], {})
         self.assertFalse(rt["ensure_integrity_state"](int_state))
+        del int_state["integrity"]["schemaVersion"]
+        self.assertTrue(rt["ensure_integrity_state"](int_state))
+        self.assertEqual(int_state["integrity"]["schemaVersion"], 1)
+        self.assertFalse(rt["ensure_integrity_state"](int_state))
+
+    def test_restored_integration_history_limits_distinct_revisions(self):
+        rt = self.rt
+        limit = rt["MAX_INJECTION_HISTORY"]
+        entries = [{"id": "import", "revision": n, "appliedAt": "fixture"} for n in range(1, limit + 2)]
+        state = {"integrations": {"applied": [entries[0], *entries]}}
+        self.assertTrue(rt["ensure_integration_state"](state))
+        saved = state["integrations"]["applied"]
+        self.assertEqual([item["revision"] for item in saved], list(range(1, limit + 1)))
+        self.assertFalse(rt["ensure_integration_state"](state))
+
+    def test_restored_theme_repairs_only_missing_or_invalid_colors(self):
+        rt = self.rt
+        defaults = rt["DEFAULT_CUSTOM_THEME"]
+        first, second = list(defaults)[:2]
+        custom = {first: "#13af57", second: "invalid"}
+        state = rt["default_state"]()
+        state["ui"]["theme"] = {"mode": "custom", "custom": custom}
+        self.assertTrue(rt["ensure_links_and_theme_state"](state))
+        self.assertEqual(state["ui"]["theme"], {"mode": "custom", "custom": {**defaults, first: "#13af57"}})
+        self.assertFalse(rt["ensure_links_and_theme_state"](state))
+
+    def test_reader_restore_retries_interrupted_cleanup_without_losing_previous_library(self):
+        rt = self.rt
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(rt, {
+            "NARRATION_DOCUMENTS_DIR": Path(tmp) / "documents",
+            "RECOVERY_TEMP_DIR": Path(tmp) / "recovery",
+        }):
+            journal = rt["reader_restore_journal"]()
+            for name in ("previous", "incoming"):
+                directory = journal / name
+                directory.mkdir(parents=True)
+                (directory / "chapter.txt").write_text(name, encoding="utf-8")
+            owner = journal / "owner"
+            owner.write_text(rt["READER_RESTORE_MARKER"], encoding="utf-8")
+            chapter = rt["NARRATION_DOCUMENTS_DIR"] / "chapter.txt"
+            with patch.object(rt["shutil"], "rmtree", side_effect=OSError("busy")):
+                with self.assertRaisesRegex(OSError, "busy"):
+                    rt["reconcile_reader_restore"]()
+            self.assertEqual(chapter.read_text(encoding="utf-8"), "previous")
+            self.assertTrue(owner.is_file())
+            self.assertTrue((journal / "incoming").is_dir())
+            rt["reconcile_reader_restore"]()
+            self.assertFalse(journal.exists())
+            self.assertEqual(chapter.read_text(encoding="utf-8"), "previous")
+
+    def test_recovery_archive_verifies_state_and_rejects_ambiguous_manifests(self):
+        rt = self.rt
+        state = b'{"version":1}'
+        manifest = json.dumps({
+            "format": rt["RECOVERY_FORMAT"], "formatVersion": rt["RECOVERY_FORMAT_VERSION"],
+            "payloads": [{"path": "state/state.json", "size": len(state), "sha256": hashlib.sha256(state).hexdigest()}],
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "backup.zip"
+            for content, valid in ((state, True), (b'{"version":2}', False)):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("notes/manifest.json", "unrelated")
+                    archive.writestr("backup/manifest.json", manifest)
+                    archive.writestr("backup/state/state.json", content)
+                result = rt["inspect_recovery_backup"](path)
+                self.assertEqual(result["prefix"], "backup")
+                self.assertEqual(result["integrityOk"], valid)
+                self.assertEqual(result["verifiedFiles"], 1 if valid else 0)
+                self.assertEqual(result["failures"], [] if valid else ["Hash mismatch: state/state.json"])
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr("another/manifest.json", manifest)
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                rt["inspect_recovery_backup"](path)
 
     def test_foundation_transfer_snapshot_and_narration_document_contracts(self):
         rt = self.rt
