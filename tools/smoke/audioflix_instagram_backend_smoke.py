@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if ROOT not in sys.path:
@@ -12,6 +13,7 @@ if ROOT not in sys.path:
 
 from server_modules import audioflix_instagram as INSTAGRAM
 from server_modules import audioflix_instagram_browser as INSTAGRAM_BROWSER
+from server_modules import audioflix_instagram_browser_auth as BROWSER_AUTH
 from server_modules import audioflix_instagram_metadata as INSTAGRAM_METADATA
 from server_modules import audioflix_instagram_public as INSTAGRAM_PUBLIC
 from server_modules import audioflix_instagram_public_proxy as INSTAGRAM_PUBLIC_PROXY
@@ -241,6 +243,19 @@ bridge_source = Path(ROOT, "server_modules", "audioflix_bridge.py").read_text(en
 check("/api/audioflix/instagram-collection" in bridge_source, "bridge registers Instagram collection metadata")
 check("/api/audioflix/instagram-video" in bridge_source, "bridge registers direct Instagram video")
 
+
+# Disconnect must close the remote session and clear local state even when the bridge is offline.
+with tempfile.TemporaryDirectory(prefix="eveos_ig_disconnect_") as directory:
+    state_file = Path(directory) / "session.json"
+    for error in (None, OSError("offline")):
+        state_file.write_text("{}", encoding="utf-8")
+        with patch.object(BROWSER_AUTH, "_state_path", return_value=state_file), \
+                patch.object(BROWSER_AUTH, "_TAB_ID", "fixture-tab"), \
+                patch.object(BROWSER_AUTH, "_request", side_effect=error) as request:
+            result = BROWSER_AUTH.disconnect()
+            request.assert_called_once_with("DELETE", "/sessions/" + BROWSER_AUTH.auth_user_id(), timeout=15)
+            check(result["ok"] and result["connected"] is False, "disconnect returns a signed-out session")
+            check(BROWSER_AUTH._TAB_ID is None and not state_file.exists(), "disconnect clears tab and state file")
 
 # Verify the user-initiated browser session connector stores only Instagram cookies.
 from server_modules import audioflix_instagram_session as INSTAGRAM_SESSION
