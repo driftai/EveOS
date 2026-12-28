@@ -1,9 +1,14 @@
 """Guarded merge tests: synthetic adversarial controls and actual layer/writer qualification."""
 import copy
+import importlib.util
+import json
+import os
 import sys
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import Mock, patch
 from modular_storage_facade_smoke import install_scope, payload
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -31,6 +36,55 @@ class GuardContracts(unittest.TestCase):
         self.base=payload('original');self.scope=dict(layer='card',workspace_id='main',category_name='Fixture')
         self.incoming=project(self.base,**self.scope)
     def call(self,fn=merge):return merge_scoped_state(self.base,self.incoming,**self.scope,extract=project,merge=fn)
+
+    def test_invalid_record_ids_fail_before_merge(self):
+        for invalid in ('', None, 42):
+            with self.subTest(invalid=invalid):
+                self.incoming['bookmarks']['links'][0]['id'] = invalid
+                with self.assertRaisesRegex(ValueError, 'Missing record ID'):
+                    self.call(lambda *args, **kwargs: self.fail('invalid row reached merge'))
+
+    def test_restored_folder_chain_skips_blank_steps(self):
+        from server_modules.eve_state_store_files_workspaces import normalize_library_folder_view
+        view = normalize_library_folder_view({'root': 'folder:one', 'chain': [
+            {'selection': '  '}, {'selection': ' child:two '}, {}, {'selection': 'all'}
+        ]})
+        self.assertEqual(view['root'], 'folder:one')
+        self.assertEqual(view['chain'], [{'selection': 'child:two'}, {'selection': 'all'}])
+
+    def test_ingested_record_follows_renamed_bookmark_file(self):
+        from server_modules.eve_state_store_io_read_ingest import _read_bookmark_payload_record
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / 'legacy.json'
+            original.write_text(json.dumps({'bookmark': {'id': 'abc', 'title': 'Current'}}), encoding='utf8')
+            record = _read_bookmark_payload_record(original, 'main', 'Docs', 'main::Docs', 'nested')
+            current = Path(record['source_path'])
+            self.assertFalse(original.exists())
+            self.assertEqual(current.parent, original.parent)
+            self.assertEqual(json.loads(current.read_text(encoding='utf8'))['bookmark']['id'], 'abc')
+            self.assertEqual(record['mtime_ns'], current.stat().st_mtime_ns)
+            self.assertEqual(record['bookmark']['folderId'], 'nested')
+
+    def test_scoped_knowledge_is_detached_from_live_preferences(self):
+        from server_modules.eve_state_store_layers_knowledge import _normalize_knowledge_state
+        prefs = {'filters': ['saved']}
+        state = _normalize_knowledge_state({'scopedStorage': {'Docs': {'apiSearchPrefs': prefs}}})
+        copy_prefs = state['scopedStorage']['docs']['apiSearchPrefs']
+        self.assertEqual(copy_prefs, prefs)
+        copy_prefs['filters'].append('new')
+        self.assertEqual(prefs, {'filters': ['saved']})
+
+    def test_scoped_export_keeps_only_connections_to_included_entries(self):
+        from server_modules.eve_state_store_layers_summary import _filter_state_for_gemini_scope
+        self.base['library'] = {
+            'categories': {'main::Fixture': {'entries': [{'id': 'included'}]},
+                           'main::Other': {'entries': [{'id': 'excluded'}]}},
+            'connections': [{'id': 'one', 'libraryEntryId': 'included'},
+                            {'id': 'two', 'libraryEntryId': 'excluded'}]
+        }
+        selected = _filter_state_for_gemini_scope(self.base, scope='card', workspace_id='main', category_name='Fixture')
+        self.assertEqual([row['id'] for row in selected['library']['connections']], ['one'])
+
     def test_preserves_global_sections(self):
         self.incoming['bookmarks']['links'][0]['title']='changed';r=self.call()
         self.assertEqual(r['audioflix'],self.base['audioflix']);self.assertEqual(r['knowledge'],self.base['knowledge']);self.assertEqual(r['bookmarks']['config'],self.base['bookmarks']['config']);self.assertEqual(r['bookmarks']['links'][-1]['title'],'changed');self.assertEqual(self.base['bookmarks']['links'][0]['title'],'original')
@@ -73,6 +127,58 @@ class GuardContracts(unittest.TestCase):
         self.scope['layer']='folder';self.assertRaises(ValueError,self.call)
     def test_missing_global_audio_rejected(self):
         del self.base['audioflix'];self.assertRaises(ValueError,self.call)
+
+
+class BackupContracts(unittest.TestCase):
+    def setUp(self):
+        # The legacy facade resolves its settings from cwd at import time.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        self.root = Path.cwd()
+        spec = importlib.util.spec_from_file_location('fixture_store', ROOT / 'server_modules/eve_state_store.py')
+        self.store = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, EVEOS_STORAGE_TRANSACTION_GATE='0'):
+            spec.loader.exec_module(self.store)
+        self.assertEqual(self.store.DATA_ROOT, self.root / 'data')
+        self.active = self.root / 'selected'
+        self.store.set_active_store_root(self.active, create_if_missing=True, persist=False)
+        self.assertEqual(self.store.get_active_store_root(), self.active)
+        self.store.write_modular_state(payload('selected'))
+        self.destination = self.root / 'backups'
+        self.destination.mkdir()
+        self.marker = self.destination / 'existing.txt'
+        self.marker.write_text('keep', encoding='utf8')
+
+    def backup(self, **overrides):
+        from server_modules.eve_state_store_api_post import handle_post_request
+        body = json.dumps({'layer': 'store', 'destinationPath': str(self.destination)}).encode()
+        handler = Mock(headers={'Content-Length': str(len(body))}, rfile=BytesIO(body), wfile=BytesIO())
+        deps = dict(self.store._build_api_deps(), logger=Mock(), **overrides)
+        self.assertTrue(handle_post_request(handler, '/api/eve-state/modular/backup-layer', deps))
+        self.assertEqual(self.store.get_active_store_root(), self.active)
+        self.assertEqual(self.marker.read_text(encoding='utf8'), 'keep')
+        return handler.send_response.call_args.args[0], json.loads(handler.wfile.getvalue())
+
+    def test_backup_reads_selected_store_and_keeps_existing_destination(self):
+        code, result = self.backup()
+        self.assertEqual(code, 200, result)
+        saved = Path(result['destinationPath'])
+        self.assertEqual(saved.parent, self.destination)
+        restored = self.store._read_state_from_root(saved)
+        self.assertEqual({row['id'] for row in restored['bookmarks']['links']}, {'selected-a', 'selected-b'})
+        self.assertEqual(self.store.get_active_store_root(), self.active)
+
+    def test_failed_backup_removes_only_its_partial_child(self):
+        def fail_write(state, target, **kwargs):
+            (target / 'partial').write_text('incomplete', encoding='utf8')
+            raise OSError('fixture write failed')
+
+        code, result = self.backup(write_state_to_root=fail_write)
+        self.assertEqual(code, 400)
+        self.assertIn('fixture write failed', result['error'])
+        self.assertEqual(list(self.destination.iterdir()), [self.marker])
 
 
 class ActualContracts(unittest.TestCase):
