@@ -24,6 +24,36 @@ function fixture({reserve,defaults,maintain=true,readWork}={}){
  return {mode,cmd,select,enable,s,sample,quiet,audit,calls,advance:ms=>{now+=ms;},now:()=>now};
 }
 
+test('a stopped ticket can cancel its pending request without authorizing another gesture',async()=>{
+ let current=true,cancelled=0,samples=0,delivery;
+ const monitor={automaticBinding:()=>binding,automaticDelivery:()=>delivery,
+   automaticCancel(grant,{requestId}){
+     const cancel=id=>bridge.authorize(new URLSearchParams({phase:'cancel',request:id,id:grant.id}),grant.token);
+     a.equal(cancel(delivery.id),null);
+     a.equal(cancel(requestId),grant);
+     cancelled++;
+   },
+   async automaticRequest(action,grant,{requestId}){
+     if(action==='preflight')return {ready:true,...binding,turnId:'before'};
+     delivery={id:requestId};
+     const gesture=()=>bridge.authorize(new URLSearchParams({phase:'gesture',request:requestId,id:grant.id}),grant.token);
+     a.equal(gesture(),grant);
+     a.equal(gesture(),null);
+     a.equal(samples,1);
+     current=false;
+     bridge.cancel();
+     return null;
+   }};
+ const bridge=createRecurringBridge({monitor,current:()=>current,clock:()=>1000,enabled:true,evidence:()=>{
+   samples++;
+   return {binding,monitoring:true,providerClear:true,approvalPending:false,usageLimited:false,
+     ownerMissionHold:false,draftClear:true,pendingDelivery:false,positive:false,quietSample:{available:true}};
+ }});
+ a.equal(await bridge.reserveExact({key:'fixture',binding,expires:60000,message:'test'},()=>true),null);
+ bridge.cancel();
+ a.equal(cancelled,1);
+});
+
 test('final automatic text samples resources after preflight, before exact submission',async()=>{
  let now=1000,delivery;
  const s={binding,monitoring:true,providerClear:true,approvalPending:false,usageLimited:false,
@@ -121,6 +151,24 @@ test('expired uncertain mission retains both the spent attempt and no-retry fenc
  a.equal(expired.phase,'expired');a.equal(expired.deliveryDisposition,'unresolved');a.equal(expired.attemptsUsed,1);
  a.equal(expired.missionState,'unfinished');a.equal(expired.resources.extensionOpen,false);
  a.throws(()=>f.cmd('start-mission',{mission:'new',settings:{},confirmSilentWorkRisk:true},key,{...f.s,transportReady:true}),/reconcile/);
+});
+
+test('expiry during the last attempt takes precedence over retry and unresolved receipt handling',async()=>{
+ for(const unclicked of [true,false]){
+   const f=fixture({defaults:{durationMinutes:3,thresholdSeconds:30,attemptLimit:1},reserve:async(ticket,gate)=>{
+     if(!unclicked)a.equal(gate(f.s),true);
+     f.advance(180000);
+     return unclicked?{key:ticket.key,outcome:'not-submitted',gestureAttempted:false,code:'staged-send-not-clicked'}:null;
+   }});
+   f.select();f.enable();await f.quiet(2);
+   const before=f.mode.snapshot();
+   const expired=await f.sample();
+   a.equal(expired.phase,'expired');
+   a.equal(expired.scopeVersion,before.scopeVersion+1);
+   a.equal(expired.deliveryDisposition,unclicked?'not-submitted':'unresolved');
+   a.equal(expired.attemptsUsed,1);
+   a.equal(expired.deliveryInFlight,false);
+ }
 });
 
 test('expiry during a reservation blocks new starts until its original exact receipt returns',async()=>{

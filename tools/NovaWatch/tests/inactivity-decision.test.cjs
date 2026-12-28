@@ -27,6 +27,11 @@ test('review clock advances only on fresh exact web observations',()=>{
  let epoch=1;
  const sample=(patch={},e=evidence,mode='review')=>policy.read({...base,
    inactivitySeconds:150,exactObservationAt:at,exactObservationEpoch:epoch,exactObservation:{busy:false},...patch},e,mode);
+ for(const invalid of [undefined,null,1.5,Number.MAX_SAFE_INTEGER+1]){
+   const rejected=sample({exactObservationEpoch:invalid});
+   assert.equal(rejected.review,false);
+   assert.equal(rejected.quietMs,null);
+ }
  assert.equal(sample().quietMs,0);
  now+=14000;
  assert.equal(sample().quietMs,0,'a repeated sample is not fresh progress');

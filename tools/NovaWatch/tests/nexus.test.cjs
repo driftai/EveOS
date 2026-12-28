@@ -157,6 +157,25 @@ test('website cue is cleared on Nexus session change and ignores a stale prior r
  } finally { x.monitor.stop(); }
 });
 
+scenario('a replacement document in the same tab cannot inherit monitoring',x=>{
+  x.receive({type:'server_session',id:'pinned',novawatchExactInspect:true});
+  x.tabs();
+  const reply=documentId=>{
+    const request=x.sent.filter(m=>m.type==='novawatch_exact_inspect').at(-1);
+    x.receive({type:'novawatch_exact_observation',requestId:request.requestId,tabId:42,url:NOVA,documentId,
+      result:{verified:true,state:'unknown',browserTool:'present'}});
+    return request.requestId;
+  };
+  const first=reply('first');
+  assert.equal(x.monitor.status().webBrowserCue.state,'present');
+  x.advance(10000);x.monitor.probeDocument();
+  assert.notEqual(reply('replacement'),first);
+  assert.equal(x.monitor.status().targetLocked,false);
+  assert.equal(x.monitor.status().exactObservation,null);
+  x.tabs();
+  assert.equal(x.monitor.status().exactTargetSelected,false);
+});
+
 scenario('exact web samples use request cadence, not the delayed reply cadence',x=>{
   x.receive({type:'server_session',id:'probe-cadence',novawatchExactInspect:true}); x.tabs();
   const probes=()=>x.sent.filter(m=>m.type==='novawatch_exact_inspect');

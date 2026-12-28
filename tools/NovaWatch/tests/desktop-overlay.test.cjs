@@ -40,6 +40,25 @@ test('an old read cannot re-arm the sensor after a monitoring restart',async()=>
  assert.deepEqual(sensor.status(),{state:'unavailable'});
 });
 
+test('reset clears preview history and stops a moved-window retry during remeasurement',async()=>{
+ const app={processName:'ChatGPT',title:'ChatGPT',className:'Chrome_WidgetWin_1',hwnd:2,processId:5,width:480,height:765};
+ let reads=0,captures=0;
+ const sensor=createDesktopOverlay({active:()=>true,runJson:async args=>args[3]==='ChatGPT'?result(app):result(),
+   inspect:async()=>null,measureContent:async()=>{
+     if(++reads===3)sensor.reset();
+     return [10,20,90,20];
+   },
+   inspectApp:async()=>++captures===1?{pen:'present',preview:{actual:[10,20,90,20]}}:
+     {preview:{reason:'app window moved or resized during sampling'}}});
+ await sensor.probe();
+ assert.equal(sensor.recent().length,1);
+ await sensor.probe();
+ assert.equal(reads,3);
+ assert.equal(captures,2);
+ assert.deepEqual(sensor.recent(),[]);
+ assert.deepEqual(sensor.status(),{state:'unavailable'});
+});
+
 
 test('pen observation is separate from generic overlay and loses certainty when pixels are unavailable',async()=>{
  let now=50, parts={ghost:'present',nameplate:'present',pen:'present'};
@@ -111,6 +130,9 @@ test('bounded history excludes pixels and logs reason changes without preview',a
  assert.equal(sensor.status().indicators.pen.state,'unavailable');
  assert.deepEqual(losses,['OCCLUDED','NAME_NOT_MATCHED']);
  sensor.reset();assert.deepEqual(sensor.recent(),[]);
+ await sensor.probe();
+ assert.deepEqual(losses,['OCCLUDED','NAME_NOT_MATCHED','NAME_NOT_MATCHED'],
+   'the first loss of a new session must be reported even when its cause is unchanged');
 });
 test('one movement retry samples new geometry without keeping old positive',async()=>{
  const app={processName:'ChatGPT',title:'ChatGPT',className:'Chrome_WidgetWin_1',hwnd:2,processId:5,width:480,height:765};
