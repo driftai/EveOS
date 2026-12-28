@@ -10,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CAP = 450
 CODE_SUFFIXES = {".py", ".js", ".css", ".html", ".part"}
+# Vendored third-party code (GPL Orogen), matching LINE_LIMIT_EXEMPT_PREFIXES in tools/audit/eveos-repo-audit.js.
+VENDORED_PREFIXES = ("tools/World-Portal/outer/orogen/",)
 
 
 def line_count(path: Path) -> int:
@@ -22,6 +24,8 @@ def check_line_cap() -> list[str]:
         if not path.is_file() or "__pycache__" in path.parts:
             continue
         if path.suffix not in CODE_SUFFIXES and not path.name.endswith(".js.part"):
+            continue
+        if path.relative_to(ROOT).as_posix().startswith(VENDORED_PREFIXES):
             continue
         count = line_count(path)
         if count > CAP:
@@ -107,7 +111,7 @@ def main() -> int:
             print(f"- {failure}")
         return 1
     print("CODEBASE CHECK PASSED")
-    print(f"All maintained code files are at or below {CAP} lines.")
+    print(f"All maintained code files are at or below {CAP} lines (vendored Orogen excluded).")
     return 0
 
 
