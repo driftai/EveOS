@@ -23,7 +23,8 @@ def publication_scripts(gates, *, full=False):
     return ['test:guardrails:shared', *(name for name in feature_checks if name in selected)]
 
 
-SHELL_META = re.compile(r'[|;><$`*?()~%]|(?<!&)&(?!&)')
+SHELL_META = re.compile(r'[|;><$`()~%]|(?<!&)&(?!&)')
+UNSAFE_GLOB = re.compile(r'[*?]')
 DIRECT_RUNNERS = frozenset(('node', 'python', 'python3'))
 
 
@@ -44,6 +45,8 @@ def _direct_parts(command):
             return None
         head = tokens[0]
         if head in ('npm', 'npm.cmd') and len(tokens) >= 3 and tokens[1] == 'run':
+            if UNSAFE_GLOB.search(chunk):
+                return None
             sub = next((t for t in tokens[2:] if not t.startswith('-')), None)
             if not sub:
                 return None
@@ -53,6 +56,12 @@ def _direct_parts(command):
             return None
         if head == 'python3':
             tokens[0] = 'python'
+        # Only allow glob patterns when handled natively in-process by `node --test` or `unittest discover`.
+        if UNSAFE_GLOB.search(chunk):
+            is_node_test = tokens[0] == 'node' and '--test' in tokens[1:3]
+            is_py_discover = tokens[0] == 'python' and 'unittest' in tokens and 'discover' in tokens
+            if not (is_node_test or is_py_discover):
+                return None
         parts.append(('argv', tokens))
     return parts or None
 

@@ -153,8 +153,11 @@ class DexGatePassesTests(unittest.TestCase):
         self.assertTrue(all(argv[0] in ('node', 'python') for _, argv in expanded))
         self.assertIsNone(pub._direct_parts('node a.js | grep ok'))
         self.assertIsNone(pub._direct_parts('FOO=1 node a.js'))
+        self.assertIsNone(pub._direct_parts('node tools/smoke/*.js'))
         self.assertEqual(pub._direct_parts('python3 -B a.py && node b.js'),
                          [('argv', ['python', '-B', 'a.py']), ('argv', ['node', 'b.js'])])
+        self.assertEqual(pub._direct_parts('node --test "tests/*_contracts.test.cjs"'),
+                         [('argv', ['node', '--test', 'tests/*_contracts.test.cjs'])])
         with patch.dict(os.environ, {}, clear=False):
             for key in ('DEX_FULL', 'EVEOS_PUSH_FULL_GUARDRAILS', 'DEX_OBSERVE'):
                 os.environ.pop(key, None)
