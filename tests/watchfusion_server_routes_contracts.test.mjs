@@ -2,12 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
+import dns from 'node:dns/promises';
 
 import {
   safeRoomId,
   safeRoomAlias,
   clampName,
   createRoom,
+  deleteRoom,
+  broadcast,
   joinMember,
   projectedPosition,
   publicState,
@@ -76,6 +81,50 @@ function fakeReq(method, bodyObj = null, extra = {}) {
   req.socket = extra.socket || { remoteAddress: '127.0.0.1' };
   return req;
 }
+
+test('room events reach the joined socket only until it disconnects', async t => {
+  const previous = globalThis.watchPartyRealtime;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.watchPartyRealtime;
+    else globalThis.watchPartyRealtime = previous;
+  });
+  const { attachRealtime } = await import('../tools/WatchFusion/src/server/realtime.js');
+  const { room } = createRoom('EVENTS');
+  t.after(() => deleteRoom(room.id, room));
+  const { session } = joinMember(room, { name: 'Guest', accountId: 'fixture' });
+  const heartbeat = t.mock.method(globalThis, 'setInterval', () => ({ unref() {} }));
+  const sockets = attachRealtime(new EventEmitter());
+  heartbeat.mock.restore();
+  t.after(() => sockets.close());
+  const received = [];
+  const socket = Object.assign(new EventEmitter(), { readyState: 1, send: raw => received.push(JSON.parse(raw)) });
+  t.after(() => socket.emit('close'));
+  sockets.emit('connection', socket);
+  socket.emit('message', JSON.stringify({ type: 'join', roomId: room.id, memberId: session.memberId }));
+  assert.equal(received.shift().type, 'state');
+  const event = { type: 'chat', text: 'hello' };
+  broadcast(room, event);
+  socket.emit('close');
+  broadcast(room, { type: 'chat', text: 'late' });
+  assert.deepEqual(received, [event]);
+});
+
+test('an addon timeout ends the upstream request and reports one gateway timeout', async t => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  const upstream = new EventEmitter();
+  upstream.end = () => {};
+  upstream.destroy = error => upstream.emit('error', error);
+  const request = t.mock.method(https, 'request', () => upstream);
+  const res = fakeRes();
+  const end = t.mock.method(res, 'end');
+  await handleNuvioAddonProxy(fakeReq('GET'), res, 'https://slow-addon.invalid/manifest.json');
+  assert.equal(request.mock.calls[0].arguments[1].timeout, 4000);
+  upstream.emit('timeout');
+  assert.equal(res.status, 504);
+  assert.equal(JSON.parse(res.body).error, 'Addon API proxy timeout');
+  upstream.emit('error', new Error('late failure'));
+  assert.equal(end.mock.callCount(), 1);
+});
 
 test('WatchFusion room-store validates IDs, manages joins/host handover, projects playback, and cancels pending leaves', () => {
   assert.equal(safeRoomId('abc_12'), 'ABC_12');

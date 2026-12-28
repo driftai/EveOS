@@ -51,6 +51,65 @@ test('a stalled source suppresses repeat updates and emits one diagnostic per st
     assert.deepEqual(events, [['source-stall-held', 2500], ['source-stall-held', 3500]]);
 });
 
+function loadPlaybackScript(ctx, name) {
+    const filename = path.resolve(__dirname, '../tools/WatchFusion/public', name + '.js');
+    vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+}
+
+test('viewer drift evidence becomes stable across samples and resets on a source change', () => {
+    const { ctx, room, advance } = client('viewer-timing-math');
+    const playback = { position: 30, projectedAt: ctx.Date.now(), rate: 1, paused: false };
+    const state = { hostId: 'host', playback, source: { videoId: 'AAAAAAAAAAA' }, presentationEpoch: 1 };
+    room('room', { memberId: 'viewer' }, state);
+    ctx.render = () => {};
+    ctx.setStatus = () => {};
+    ctx.requestViewerPlayback = () => {};
+    ctx.player = { getPlayerState: () => 1, getDuration: () => 600, getPlaybackRate: () => 1,
+        getCurrentTime: () => 29.92 + (ctx.Date.now() - playback.projectedAt) / 1000 };
+    vm.runInContext('ytPlayer = player; ytPlayerReady = true;', ctx);
+    loadPlaybackScript(ctx, 'playback-sync');
+    for (let i = 0; i < 5; i++) {
+        ctx.applyAdaptiveViewerSync();
+        advance(250);
+    }
+    const stable = ctx.watchFusionSyncDiagnostics();
+    assert.equal(stable.sampleCount, 5);
+    assert.equal(stable.stable, true);
+    assert.ok(Math.abs(stable.filteredDriftSec - 0.08) < 1e-6);
+    state.source.videoId = 'BBBBBBBBBBB';
+    ctx.applyAdaptiveViewerSync();
+    const next = ctx.watchFusionSyncDiagnostics();
+    assert.equal(next.sampleCount, 1);
+    assert.equal(next.stable, false);
+});
+
+test('solo sync distinguishes fine correction from larger drift and never commands the source', () => {
+    for (const [delay, reason] of [[0.035, 'solo-zero-walk'], [0.30, 'solo-rate-refining']]) {
+        const { ctx, room, advance } = client('linked-playback-sync');
+        const source = 'AAAAAAAAAAA', intervals = [], controls = [], rates = [];
+        room(null, null, { source: { videoId: source } });
+        const position = () => 30 + (ctx.Date.now() - 100000) / 1000;
+        ctx.setInterval = fn => intervals.push(fn);
+        ctx.parseYoutubeInput = () => source;
+        ctx.watchFusionLinkedTab = { active: () => true, applying: () => false,
+            control: (...args) => controls.push(args),
+            metadata: () => ({ pageUrl: 'https://example.invalid/view', paused: false,
+                sampledAt: ctx.Date.now(), currentTime: position(), rate: 1 }) };
+        ctx.player = { getPlayerState: () => 1, getVideoData: () => ({ video_id: source }),
+            getCurrentTime: () => position() - delay, getPlaybackRate: () => 1,
+            getAvailablePlaybackRates: () => [1, 1.25], setPlaybackRate: rate => rates.push(rate) };
+        vm.runInContext('ytPlayer = player; ytPlayerReady = true;', ctx);
+        loadPlaybackScript(ctx, 'client/solo-link-sync');
+        for (let i = 0; i < 16 && !rates.length; i++) {
+            advance(250);
+            intervals[0]();
+        }
+        assert.equal(ctx.WatchFusionSoloLinkSync.diagnostics().reason, reason);
+        assert.deepEqual(rates, [1.25]);
+        assert.deepEqual(controls, []);
+    }
+});
+
 function client(...files) {
     const elements = {}, peers = [], requests = [], actions = [], timers = new Map();
     const el = id => elements[id] ??= element();
@@ -87,8 +146,7 @@ function client(...files) {
     });
     ctx.window = ctx;
     for (const name of ['core', ...files]) {
-        const filename = path.resolve(__dirname, '../tools/WatchFusion/public/client', name + '.js');
-        vm.runInContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+        loadPlaybackScript(ctx, 'client/' + name);
     }
     return {
         ctx, el, peers, requests, actions,
