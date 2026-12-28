@@ -196,6 +196,161 @@ class DexSurvivorContracts(unittest.TestCase):
         self.assertIn((1, 'res-1'), captured['verified_retirements'])
         self.assertEqual(summary['commit'], 'm' * 40)
 
+    def test_ledger_genesis_restoration_proofs_rejects_unwitnessed_earlier_introduction(self):
+        ret_commit = '1' * 40
+        ret_parent = '0' * 40
+        base_commit = '2' * 40
+        step_commit = '3' * 40
+        restored_commit = '4' * 40
+        oid = 'a' * 40
+        base = {
+            'commit': base_commit,
+            'tree': 't0' * 20,
+            'records': [{'id': 'c1', 'path': 'old.py', 'mode': '100644', 'oid': oid, 'state': 'retired', 'retired': ret_commit}],
+        }
+        left = {
+            'commit': restored_commit,
+            'tree': 't2' * 20,
+            'records': [{'id': 'c1', 'path': 'old.py', 'mode': '100644', 'oid': oid, 'state': 'active'}],
+        }
+        right = {'commit': base_commit, 'tree': 't0' * 20, 'records': list(base['records'])}
+        draft = {
+            'commit': restored_commit,
+            'tree': 't2' * 20,
+            'records': [{'id': 'c1', 'path': 'old.py', 'mode': '100644', 'oid': oid, 'state': 'active'}],
+        }
+
+        def fake_git(_repo, *args):
+            if args[:3] == ('log', '--reverse', '--format=%H %P'):
+                return f'{step_commit} {base_commit}\n{restored_commit} {step_commit}\n'.encode()
+            if args[:2] == ('rev-parse', restored_commit + '^{tree}'):
+                return b't2' * 20 + b'\n'
+            if args[:2] == ('merge-base', ret_commit):
+                return (ret_commit + '\n').encode()
+            if args[:4] == ('rev-list', '--parents', '-n', '1'):
+                return f'{ret_commit} {ret_parent}\n'.encode()
+            if args[:3] == ('log', '--reverse', '--full-history'):
+                return (step_commit + '\n').encode()
+            raise AssertionError(f'unexpected git args: {args}')
+
+        def fake_path_object(_repo, commit, _path):
+            if commit in (ret_parent, step_commit, restored_commit):
+                return ('100644', oid)
+            return None
+
+        with patch('cell_review_policy.read_json', return_value=draft), \
+                patch.object(ledger_genesis, 'validate', side_effect=lambda x: x), \
+                patch.object(ledger_genesis, 'git', side_effect=fake_git), \
+                patch.object(ledger_genesis, 'path_object', side_effect=fake_path_object):
+            with self.assertRaisesRegex(ValueError, 'Earlier exact-object introduction needs explicit restoration lineage'):
+                ledger_genesis.restoration_proofs(
+                    str(ROOT), base, [left, right], [('left', 'c1', 'old.py', 'draft.json', 'd' * 64)]
+                )
+
+    def test_clause_bounds_run_rejects_snapshot_commit_mismatch(self):
+        import clause_bounds
+
+        fake_bundles = [
+            ({'commit': 'a' * 40, 'tree': 't' * 40}, {}, []),
+            ({'commit': 'a' * 40, 'tree': 't' * 40}, {}, []),
+            ({'commit': 'a' * 40, 'tree': 't' * 40}, {}, []),
+        ]
+        with patch.object(clause_bounds, 'read_bundle', side_effect=fake_bundles), \
+                patch.object(clause_bounds, 'snapshot', return_value=('b' * 40, 't' * 40, [])):
+            with self.assertRaisesRegex(ValueError, 'Snapshot'):
+                clause_bounds.run(str(ROOT), Path('c'), Path('r'), Path('f'), Path('out'))
+
+    def test_cohort_admission_worksheet_lists_evidence_source_objects_and_remaining_note(self):
+        import cohort_admission
+        from cell_review_policy import canonical, sha
+
+        native_scope = {
+            'id': 'cell-1',
+            'kind': 'dead-code',
+            'dependencies': {
+                'js/a.js': {'oid': 'oid-a'},
+                'js/b.js': {'oid': 'oid-b'},
+            },
+        }
+        fp = sha(canonical(native_scope))
+        packet = {
+            'commit': 'c' * 40,
+            'tree': 't' * 40,
+            'scopeSha256': 's' * 64,
+            'releaseSha256': 'r' * 64,
+            'producer': 'test-producer',
+            'cells': [{
+                'id': 'cell-1',
+                'path': 'js/a.js',
+                'revision': 'rev1',
+                'role': 'runtime',
+                'criticality': 'standard',
+                'clauses': {
+                    'dead-code': {
+                        'scopeFingerprint': fp,
+                        'disposition': 'REVIEW',
+                        'applicability': 'APPLICABLE',
+                        'units': ['u1'],
+                        'denominator': '1 unit',
+                        'counterevidence': 'none',
+                        'observations': {'u1': {'result': 'PASS', 'reason': 'ok'}},
+                        'evidence': ['js/a.js'],
+                    }
+                },
+            }],
+        }
+        scope = {'scopes': [native_scope]}
+
+        def fake_git(_repo, *args):
+            if args[:2] == ('cat-file', '-s'):
+                return b'12'
+            return b'const x = 1;\n'
+
+        with patch.object(cohort_admission, 'git', side_effect=fake_git):
+            md = cohort_admission.worksheet(str(ROOT), packet, scope, 'd' * 64, clauses=('dead-code',))
+        self.assertIn('Evidence source objects', md)
+        self.assertIn('`js/a.js` · `oid-a`', md)
+        self.assertIn('remaining exact source objects', md)
+
+    def test_clause_evidence_cohort_reassessment_inputs_tracks_held_and_rejects_overlap(self):
+        import clause_evidence
+
+        packet = {
+            'cells': [
+                {'id': 'c1', 'clauses': {'dead-code': {'scopeFingerprint': 'fp1', 'observations': {}}}},
+                {'id': 'c2', 'clauses': {'dead-code': {'scopeFingerprint': 'fp2', 'observations': {}}}},
+            ]
+        }
+        scope = {'scopes': [{'id': 'c1', 'kind': 'dead-code', 'dependencies': {'a.js': {}}}]}
+        out = clause_evidence.cohort_reassessment_inputs(
+            packet, scope, [], held={('c2', 'dead-code'): ['b.js']}
+        )
+        self.assertEqual(out[('c2', 'dead-code')]['provenance'], 'HELD_PRODUCER_ONLY')
+        self.assertEqual(out[('c2', 'dead-code')]['producerScopeFingerprint'], 'fp2')
+        self.assertEqual(out[('c2', 'dead-code')]['assessmentPaths'], ['b.js'])
+        with self.assertRaisesRegex(ValueError, 'Held producer evidence overlaps'):
+            clause_evidence.cohort_reassessment_inputs(
+                packet, scope, [], held={('c1', 'dead-code'): ['a.js']}
+            )
+
+    def test_registry_build_and_report_summarizes_counts_and_duplicate_blobs(self):
+        import registry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / 'reg.sqlite'
+            rows = [
+                ('id1', 'a.js', 'oid-dup', '100644', 50, 'js', 'source-candidate', 'local', 'active', 'tree', 5, 'not-assessed'),
+                ('id2', 'b.js', 'oid-dup', '100644', 50, 'js', 'source-candidate', 'local', 'active', 'tree', 5, 'not-assessed'),
+                ('id3', 'README.md', 'oid-doc', '100644', 20, 'docs', 'documentation', 'local', 'active', 'tree', 2, 'not-assessed'),
+            ]
+            registry.build(db_path, 'c' * 40, 't' * 40, rows)
+            rep = registry.report(db_path)
+        self.assertEqual(rep['commit'], 'c' * 40)
+        self.assertEqual(rep['inventoryCount'], 3)
+        self.assertEqual(rep['categories'], {'source-candidate': 2, 'documentation': 1})
+        self.assertEqual(rep['identityStates'], {'active': 3})
+        self.assertEqual(rep['exactSourceBlobDuplicateCandidates'][0]['paths'], ['a.js', 'b.js'])
+
 
 if __name__ == '__main__':
     unittest.main()

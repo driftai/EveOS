@@ -84,3 +84,123 @@ def test_window_focus_helpers_return_safe_values() -> None:
 
     assert ensure_interactive_desktop() is None
     assert isinstance(foreground_window(), int)
+
+
+def test_performance_notation_and_provider_allowlists() -> None:
+    from app.performance_notation import performance_to_sheet
+    from app.providers.gamepianosheets import GamePianoSheetsProvider
+    from app.providers.myvirtualpiano import MyVirtualPianoSheetsProvider
+
+    assert performance_to_sheet([]) == ""
+    assert performance_to_sheet([{"key": "a"}, {"key": ""}, {"key": "ab"}, {"key": "c"}], events_per_line=2) == "a [ab]\nc"
+    assert MyVirtualPianoSheetsProvider.ALLOWED_HOSTS == {"myvirtualpianosheets.com", "www.myvirtualpianosheets.com"}
+    assert GamePianoSheetsProvider.ALLOWED_HOSTS == {"gamepianosheets.com", "www.gamepianosheets.com"}
+
+
+def test_onlinesequencer_fetch_and_toonkeys_catalog_normalization(monkeypatch) -> None:
+    import struct
+    from app.providers import onlinesequencer as os_mod
+    from app.providers import toonkeys as tk_mod
+
+    fetched_urls: list[str] = []
+
+    def fake_os_html(url: str, timeout: int = 15):
+        fetched_urls.append(url)
+        return ("<html><title>Test Piece - Online Sequencer</title></html>", url)
+
+    note = bytes([0x08, 60, 0x15]) + struct.pack("<f", 0.0) + bytes([0x1D]) + struct.pack("<f", 1.0)
+    proto_blob = bytes([(2 << 3) | 2, len(note)]) + note
+    monkeypatch.setattr(os_mod, "get_html", fake_os_html)
+    monkeypatch.setattr(os_mod, "get_bytes", lambda url, **_kw: (proto_blob, url))
+    out = os_mod.OnlineSequencerProvider().fetch("https://onlinesequencer.net/98765")
+    assert fetched_urls == ["https://onlinesequencer.net/98765"]
+    assert out["performance"] and len(out["performance"]) == 1
+
+    tk_html = (
+        '<table><tr><td>  Blue\n\t  Bird   Sheet </td>'
+        '<td><a href="/sheet/1">Sheet</a> <a href="/m.mid">MIDI</a></td></tr></table>'
+    )
+    monkeypatch.setattr(tk_mod, "get_html", lambda url, timeout=12: (tk_html, url))
+    rows = tk_mod.ToonKeysProvider()._catalog()
+    assert rows and rows[0]["title"] == "Blue Bird"
+    assert rows[0]["midi_url"].endswith("/m.mid")
+
+
+def test_sustain_repair_min_left_duration_and_audio_consensus_non_dict_skip(tmp_path) -> None:
+    import json
+    from app.audio_consensus import load_consensus_notes
+    from app.audio_sustain_repair import SustainRepairConfig, repair_sustain_fragments
+
+    assert SustainRepairConfig().min_left_duration_ms == 170.0
+    _short, short_joins = repair_sustain_fragments([(0.0, 120.0, 60, 80), (150.0, 260.0, 60, 78)])
+    _long, long_joins = repair_sustain_fragments([(0.0, 200.0, 60, 80), (230.0, 340.0, 60, 78)])
+    assert short_joins == 0
+    assert long_joins == 1
+
+    p = tmp_path / "consensus.json"
+    p.write_text(
+        json.dumps({
+            "passes": [
+                "non-dict-sentinel",
+                {"name": "p1", "notes": [[0.0, 250.0, 60, 80, 0.9, 0.9]]},
+                {"name": "p2", "notes": [[5.0, 255.0, 60, 82, 0.9, 0.9]]},
+            ]
+        }),
+        encoding="utf-8",
+    )
+    notes, _stats = load_consensus_notes(p)
+    assert len(notes) >= 1
+
+
+def test_youtube_attempts_media_reference_focus_guard_and_hifi_sparse(monkeypatch) -> None:
+    import time
+    from app import youtube_access
+    from app.focus_guard import TargetFocusGuard, TargetFocusState
+    from app.hifi_sparse import SparseFidelityConfig, rescue_sparse_attacks
+    from app.media_reference import MediaReferenceResolver
+
+    monkeypatch.setattr(youtube_access, "browser_cookie_specs", lambda _b: ["chrome"])
+    attempts = youtube_access.youtube_attempts("chrome")
+    assert len(attempts) == 3
+    assert "Safari-HLS" in attempts[0][0]
+    assert "youtube:player_client=web_safari" in attempts[0][1]
+
+    queries = MediaReferenceResolver.reference_queries("Main Theme (Alternate Subtitle)")
+    assert "Alternate Subtitle" in queries
+
+    guard = TargetFocusGuard(
+        target_hwnd=1234,
+        on_lost=lambda: None,
+        on_regained=lambda: None,
+        interval_ms=10,
+        transient_ms=20,
+    )
+    guard.arm()
+    guard.disarm()
+    assert guard._stop.is_set() is True
+    guard.arm()
+    try:
+        assert guard.state is TargetFocusState.ARMED
+        assert guard._stop.is_set() is False
+        time.sleep(0.03)
+        assert guard._thread is not None and guard._thread.is_alive()
+    finally:
+        guard.disarm()
+
+    cfg = SparseFidelityConfig(
+        rescue_min_velocity=50,
+        rescue_min_duration_ms=80.0,
+        rescue_onset_clearance_ms=-1.0,
+        rescue_spacing_ms=0.0,
+        rescue_acoustic_window_ms=30.0,
+        rescue_min_peak_strength=0.4,
+        rescue_neighbor_window_ms=300.0,
+        rescue_max_interval=5,
+    )
+    fused = [(350.0, 480.0, 62, 90), (500.0, 700.0, 80, 90)]
+    basic = [(500.0, 700.0, 62, 90), (650.0, 850.0, 60, 90)]
+    onsets = [(500.0, 0.9), (650.0, 0.9)]
+    rescued, stats = rescue_sparse_attacks(basic, set(), fused, onsets, config=cfg)
+    assert len(rescued) == 2
+    assert stats["hifi_sparse_attack_rescues"] == 2
+

@@ -1,0 +1,167 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const SC = 'js/modules/features/scraper';
+
+function loadFile(ctx, rel) {
+    const abs = path.join(ROOT, rel);
+    vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
+}
+
+test('cw-sync returns 0 on empty entries and cpm-state sorts Google-capable working proxies first', async () => {
+    const calls = [];
+    const win = {
+        WikiManager: { wikiEntries: [], reloadWikiStatus: async () => { calls.push('reload'); } },
+        SearchManager: { _fetchLiveWikipediaEntryData: async () => { calls.push('fetch'); return null; } },
+        localStorage: { getItem: () => null, setItem() {} },
+    };
+    const ctx = vm.createContext({
+        window: win,
+        WikiManager: win.WikiManager,
+        SearchManager: win.SearchManager,
+        localStorage: win.localStorage,
+        console: { log() {}, warn() {}, error() {} },
+    });
+    loadFile(ctx, `${SC}/storage/cache-wikipedia-components/cw-sync.js`);
+    loadFile(ctx, `${SC}/utils/cors-proxy/components/cpm-state.js`);
+
+    assert.equal(await win.CWSync.updateAllWikiEntries(async () => calls.push('cb')), 0);
+    assert.deepEqual(calls, []);
+
+    win.CPMState._proxies = [
+        { url: 'https://broken.test', working: false, canAccessGoogle: false, priority: 1, responseTime: 10 },
+        { url: 'https://plain-working.test', working: true, canAccessGoogle: false, priority: 1, responseTime: 10 },
+        { url: 'https://google-working.test', working: true, canAccessGoogle: true, priority: 5, responseTime: 90 },
+    ];
+    win.CPMState.sortProxies();
+    assert.deepEqual(win.CPMState._proxies.map((p) => p.url), [
+        'https://google-working.test',
+        'https://plain-working.test',
+        'https://broken.test',
+    ]);
+});
+
+test('sc-flow fails closed when Unidex API or container missing and sc-cache matches exact entry key', async () => {
+    const errors = [];
+    const win = {
+        SearchManager: { _lastQueryOptions: {}, _lastSearchTimestamp: 0 },
+        SearchOptions: { getOptions: () => ({ layout: 'grid', liveSearch: false }) },
+        SearchUIRenderer: {
+            showLoading() {},
+            showError: (_id, msg) => errors.push(msg),
+            displayError: (_id, msg) => errors.push(msg),
+        },
+        CacheManager: {
+            wikiCacheStore: {
+                entryResults: {
+                    'example.wiki': { lastUpdate: 123, exactterm: { items: [1] } },
+                },
+            },
+        },
+        localStorage: { getItem: () => null },
+    };
+    const ctx = vm.createContext({
+        window: win,
+        document: { getElementById: () => null },
+        SearchManager: win.SearchManager,
+        SearchOptions: win.SearchOptions,
+        SearchUIRenderer: win.SearchUIRenderer,
+        CacheManager: win.CacheManager,
+        localStorage: win.localStorage,
+        Date,
+        console: { log() {}, warn() {}, error() {} },
+    });
+    loadFile(ctx, `${SC}/features/search-manager/search-coordinator-components/sc-cache.js`);
+    loadFile(ctx, `${SC}/features/search-manager/search-coordinator-components/sc-flow.js`);
+
+    assert.equal(win.SearchCoordinatorCache.isEffectivelyCached('example.wiki', 'EXACTTERM'), true);
+    assert.equal(win.SearchCoordinatorCache.isEffectivelyCached('example.wiki', 'missing-xyz'), false);
+
+    // Unidex source with missing EveOS.API.Manager.runUnifiedSearch must reject / surface error cleanly.
+    const unidexRes = await win.SearchCoordinatorFlow.performContentSearch('berserk', 'unidex', { layout: 'grid', liveSearch: false }, false);
+    assert.equal(Boolean(unidexRes?.success), false);
+    assert.ok(errors.some((m) => /Unidex/i.test(String(m))) || unidexRes === undefined || unidexRes?.error);
+});
+
+test('rp-proxy recursion guard, cpt-tester missing dep guard, event-bus init, suh-search-control, fandom-discovery, cpm-core, and cors-proxy-manager', async () => {
+    const warns = [];
+    const errs = [];
+    const searches = [];
+    const searchInput = { value: '' };
+    const win = { FandomDiscovery: {} };
+    const ctx = vm.createContext({
+        window: win,
+        document: {
+            readyState: 'complete',
+            getElementById: (id) => (id === 'search-input' ? searchInput : null),
+        },
+        SearchManager: { search: (q, t) => searches.push([q, t]) },
+        Date,
+        Proxy,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        console: {
+            log() {},
+            warn: (...a) => warns.push(a.join(' ')),
+            error: (...a) => errs.push(a.join(' ')),
+        },
+    });
+    win.SearchManager = ctx.SearchManager;
+
+    loadFile(ctx, `${SC}/core/registry-protection-components/rp-proxy.js`);
+    loadFile(ctx, `${SC}/utils/cors-proxy-tester-components/cpt-tester.js`);
+    loadFile(ctx, `${SC}/utils/event-bus.js`);
+    win.EventBus = win.EventBus || vm.runInContext('EventBus', ctx);
+    ctx.EventBus = win.EventBus;
+    loadFile(ctx, `${SC}/search/search-ui-handler-components/suh-search-control.js`);
+    loadFile(ctx, `${SC}/discovery/fandom-discovery/search-coordinator.js`);
+    loadFile(ctx, `${SC}/utils/cors-proxy/cors-proxy-manager.js`);
+    const cpm = win.CORSProxyManager || vm.runInContext('CORSProxyManager', ctx);
+
+    // RPProxy recursive register fallback when call depth > 3
+    const inner = { register: () => { throw new Error('should not recurse'); } };
+    const wrapped = new Proxy({ _inner: inner }, win.RPProxy.createProxyHandler());
+    win._registryMethodCalls = { register: 4 };
+    const mod = { version: '2.0.0', _initialized: true };
+    assert.equal(wrapped.register('DemoMod', mod), mod);
+    assert.equal(inner._modules.DemoMod.instance, mod);
+    assert.ok(warns.some((w) => /recursive call to register/i.test(w)));
+
+    // CPTTester fails closed when CPTCommon is absent
+    const missingDep = await win.CPTTester.testGoogleAccess('https://p.test/?u=');
+    assert.equal(missingDep.accessible, false);
+    assert.equal(missingDep.error, 'Missing dependencies');
+
+    // EventBus.init returns this for chaining + SUHSearchControl subscribes to ui:searchRequested
+    assert.equal(ctx.EventBus.init(), ctx.EventBus);
+    assert.equal(ctx.EventBus._initialized, true);
+    win.SUHSearchControl.setupEventBus();
+    ctx.EventBus.publish('ui:searchRequested', { query: 'chainsaw', type: 'wiki' });
+    assert.equal(searchInput.value, 'chainsaw');
+    assert.deepEqual(searches, [['chainsaw', 'wiki']]);
+
+    // FandomDiscovery empty query returns [] and warns
+    const warnBefore = warns.length;
+    const emptyRes = await win.FandomDiscovery.searchFandom('');
+    assert.equal(Array.isArray(emptyRes), true);
+    assert.equal(emptyRes.length, 0);
+    assert.ok(warns.length > warnBefore);
+
+    // CORSProxyManager.init returns false and logs error when CPMCore is absent
+    const errBefore = errs.length;
+    assert.equal(cpm.init(), false);
+    assert.ok(errs.length > errBefore);
+
+    // CPMCore.init short-circuits when already initialized
+    loadFile(ctx, `${SC}/utils/cors-proxy/components/cpm-core.js`);
+    let logCount = 0;
+    ctx.console.log = () => { logCount += 1; };
+    assert.equal(win.CPMCore.init(), true);
+    assert.equal(logCount, 1);
+    assert.equal(win.CPMCore.init(), true);
+    assert.equal(logCount, 1);
+});
