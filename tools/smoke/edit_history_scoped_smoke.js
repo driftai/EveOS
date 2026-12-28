@@ -197,7 +197,7 @@ async function main() {
     await Promise.resolve();
 
     const before = createSnapshot();
-    const after = createSnapshot({ readingUrl: 'https://example.test/new', readingNotes: 'new note' });
+    const after = createSnapshot({ readingUrl: 'https://example.test/new?a=1&b=2', readingNotes: 'new note' });
     const delta = context.buildCoreDataDelta(before, after);
     const api = context.window.EveEditHistory;
 
@@ -211,6 +211,9 @@ async function main() {
     assert(!api.getEntries({ layer: 'card' }).some((entry) => entry.scope.key === 'main::Other'), 'Unchanged cards should not receive card history.');
     assert(api.renderPanel(), 'Edit history UI should render into the settings panel target.');
     assert(context.__elements.get('editHistoryResults').innerHTML.includes('Restore This Layer'), 'Rendered edit history UI should expose restore controls.');
+    const rendered = context.__elements.get('editHistoryResults').innerHTML;
+    assert(rendered.includes('Contents: Reading Bookmark · https://example.test/new?a=1&amp;b=2'),
+        'The visible bookmark snapshot must show the new URL with query parameters escaped.');
 
     for (let index = 0; index < 6; index += 1) {
         const prev = createSnapshot({ readingUrl: `https://example.test/${index}` });
