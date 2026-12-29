@@ -162,6 +162,11 @@ test('staged dashboard serves recurring controls and authenticates audited owner
  clockOffset=120001;
  a.equal((await get()).recurring.pendingOwner,false);
  a.equal(closed,2);
+ // A clock correction cannot make a request that already expired actionable again.
+ clockOffset=0;
+ a.equal((await request('/api/recurring/pending',null)).code,404);
+ a.equal((await get()).recurring.pendingOwner,false);
+ clockOffset=120001;
  draft=true;
  a.equal((await request(url,{action:'open-owner-dialog'},null)).code,409);
  a.equal((await request(url,{action:'approve-start',requestId:expiring.id})).code,409);
