@@ -151,6 +151,149 @@ class CamofoxServerContracts(unittest.TestCase):
 
 
 class NovaWatchOverlayIconContracts(unittest.TestCase):
+    def _sample_app(self, fault='', *, preview=False):
+        # Exercise the actual CLI with inert handles. Never touch a desktop or bitmap.
+        import ctypes
+        import ctypes.wintypes
+        import runpy
+        dll = mock.MagicMock()
+        user, gdi = dll.user32, dll.gdi32
+        def copied():
+            return gdi.BitBlt.called
+
+        user.GetClassNameW.side_effect = lambda h, out, n: setattr(out, 'value', 'Chrome_WidgetWin_1')
+        user.GetWindowTextW.side_effect = lambda h, out, n: setattr(out, 'value', 'Other' if fault == 'title' else 'ChatGPT')
+        user.GetWindowThreadProcessId.side_effect = lambda h, out: setattr(
+            out._obj, 'value', 99 if fault == 'owner' and copied() else 77)
+
+        def rect(h, out):
+            r = out._obj
+            r.left, r.top, r.right, r.bottom = 100, 50, 1100 + int(fault == 'resize' and copied()), 850
+            return True
+
+        def monitor(h, out):
+            m = out._obj.monitor
+            m.right, m.bottom = (410 if fault == 'edge' else 1920), 1080
+            return True
+
+        def affinity(h, out):
+            out._obj.value = int(fault == 'protected' or (fault == 'permission' and copied()))
+            return True
+
+        user.GetWindowRect.side_effect = rect
+        user.GetMonitorInfoW.side_effect = monitor
+        user.GetWindowDisplayAffinity.side_effect = affinity
+        user.GetDpiForWindow.side_effect = lambda h: 144 if fault == 'scale' and copied() else 96
+        user.IsWindowVisible.return_value = True
+        user.IsIconic.return_value = fault == 'minimized'
+        dll.dwmapi.DwmGetWindowAttribute.return_value = 0
+        user.MonitorFromPoint.return_value = 9
+        user.WindowFromPoint.side_effect = lambda p: 2 if (
+            fault == 'covered' or (fault == 'obscured' and copied()) or (fault == 'strip' and p.y < 90)
+        ) else 1
+        user.GetAncestor.side_effect = lambda h, kind: h
+        user.GetDC.return_value = 20
+        gdi.CreateCompatibleDC.return_value = 30
+        gdi.CreateDIBSection.return_value = 40
+        gdi.SelectObject.return_value = 50
+        gdi.BitBlt.return_value = fault != 'copy'
+        np, cv = mock.MagicMock(), mock.MagicMock()
+        np.load.return_value.__enter__.return_value.files = []
+        # No pixels or classifier predictions. The classifier rejects non-2D input.
+        cv.cvtColor.side_effect = lambda *_: types.SimpleNamespace(shape=gdi.BitBlt.call_args.args[3:5][::-1], ndim=0)
+        cv.imencode.return_value = (True, b'fixture')
+        script = ROOT / 'tools/NovaWatch/overlay-icon.py'
+        argv = [str(script), '1', '77', '--app-region', '--contentRect=300,725,200,40',
+                '--preview' if preview else '--scores-only']
+        modules = {'numpy': np, 'cv2': cv, 'PIL': types.SimpleNamespace(Image=mock.Mock())}
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(ctypes, 'windll', dll, create=True), \
+             mock.patch.object(ctypes, 'string_at', return_value=b'') as read, mock.patch.object(ctypes, 'memset'), \
+             mock.patch.object(sys, 'argv', argv), mock.patch.object(sys, 'stdout', io.StringIO()) as out, \
+             self.assertRaises(SystemExit) as exit_status:
+            runpy.run_path(str(script), run_name='__main__')
+        self.assertEqual(exit_status.exception.code, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual([result[k] for k in ('ghost', 'nameplate', 'pen')], ['unavailable'] * 3)
+        if copied():
+            user.ReleaseDC.assert_called_once_with(None, 20)
+            self.assertEqual(gdi.SelectObject.call_args_list, [mock.call(30, 40), mock.call(30, 50)])
+            gdi.DeleteObject.assert_called_once_with(40)
+            gdi.DeleteDC.assert_called_once_with(30)
+        return result, gdi.BitBlt, read, cv.imencode
+
+    def test_overlay_rejects_invalid_handles_and_rechecks_after_copy_before_decoding(self):
+        cases = {'title': 'identity changed', 'minimized': 'hidden or minimized', 'protected': 'protects',
+                 'edge': 'monitor bounds', 'covered': 'visibility check', 'copy': 'capture failed',
+                 'owner': 'ownership changed', 'resize': 'moved or resized', 'scale': 'moved or resized',
+                 'permission': 'permissions changed', 'obscured': 'visibility check'}
+        for fault, reason in cases.items():
+            with self.subTest(fault=fault):
+                result, copy, read, encode = self._sample_app(fault, preview=True)
+                self.assertEqual(copy.called, fault in {'copy', 'owner', 'resize', 'scale', 'permission', 'obscured'})
+                read.assert_not_called()
+                encode.assert_not_called()
+                self.assertIn(reason, result['preview']['reason'])
+                self.assertNotIn('image', result['preview'])
+
+    def test_native_overlay_releases_partial_allocations_and_never_decodes_failed_prints(self):
+        import ctypes
+        import ctypes.wintypes
+        import runpy
+        script = ROOT / 'tools/NovaWatch/overlay-icon.py'
+        for failure in ('dc', 'bitmap', 'selection', 'print'):
+            with self.subTest(failure=failure):
+                dll = mock.MagicMock()
+                user, gdi = dll.user32, dll.gdi32
+                user.GetClassNameW.side_effect = lambda h, out, n: setattr(out, 'value', 'CodexComputerUseCursorOverlay')
+                user.GetWindowTextW.side_effect = lambda h, out, n: setattr(out, 'value', 'Codex Computer Use Cursor Overlay')
+                user.GetWindowThreadProcessId.side_effect = lambda h, out: setattr(out._obj, 'value', 77)
+                def rect(h, out):
+                    out._obj.right, out._obj.bottom = 800, 600
+                    return True
+                user.GetWindowRect.side_effect = rect
+                user.GetDpiForWindow.return_value = 96
+                user.IsIconic.return_value = False
+                user.PrintWindow.return_value = 0
+                dll.dwmapi.DwmGetWindowAttribute.return_value = 0
+                gdi.CreateCompatibleDC.return_value = None if failure == 'dc' else 12
+                gdi.CreateDIBSection.return_value = None if failure == 'bitmap' else 13
+                gdi.SelectObject.return_value = None if failure == 'selection' else 14
+                np = mock.MagicMock()
+                np.load.return_value.__enter__.return_value.files = []
+                modules = {'numpy': np, 'cv2': mock.MagicMock(), 'PIL': types.SimpleNamespace(Image=mock.Mock())}
+                with mock.patch.dict(sys.modules, modules), mock.patch.object(ctypes, 'windll', dll, create=True), \
+                     mock.patch.object(ctypes, 'string_at', side_effect=AssertionError('read failed print')), \
+                     mock.patch.object(ctypes, 'memset'), mock.patch.object(sys, 'stdout', io.StringIO()) as out, \
+                     mock.patch.object(sys, 'argv', [str(script), '1', '77', '--scores-only']), self.assertRaises(SystemExit):
+                    runpy.run_path(str(script), run_name='__main__')
+                result = json.loads(out.getvalue())
+                self.assertEqual(result['pen'], 'unavailable')
+                reason = {'selection': 'could not be selected', 'print': 'PrintWindow failed'}.get(failure, 'could not be allocated')
+                self.assertIn(reason, result['preview']['reason'])
+                self.assertEqual(gdi.CreateDIBSection.call_count, int(failure != 'dc'))
+                self.assertEqual(gdi.DeleteDC.call_args_list, [] if failure == 'dc' else [mock.call(12)])
+                self.assertEqual(gdi.DeleteObject.call_args_list, [mock.call(13)] if failure in ('print', 'selection') else [])
+                if failure != 'print':
+                    user.PrintWindow.assert_not_called()
+                if failure == 'print':
+                    self.assertEqual(gdi.SelectObject.call_args_list, [mock.call(12, 13), mock.call(12, 14)])
+
+    def test_overlay_scores_only_and_visible_band_keep_pixels_inside_the_authorized_strip(self):
+        result, copy, read, encode = self._sample_app()
+        self.assertEqual(result['source'], 'desktop-app-region')
+        self.assertEqual(result['preview']['actual'], [330, 72, 470, 288])
+        self.assertEqual(result['preview']['contentRect'], [300, 725, 200, 40])
+        copy.assert_called_once_with(30, 0, 0, 140, 216, 20, 330, 72, 0x40CC0020)
+        self.assertEqual(read.call_args.args[1], 140 * 216 * 4)
+        encode.assert_not_called()
+        self.assertNotIn('image', result['preview'])
+        narrowed, copy, read, _ = self._sample_app('strip')
+        self.assertEqual(narrowed['preview']['expected'], [330, 72, 470, 288])
+        self.assertEqual(narrowed['preview']['actual'], [330, 88, 470, 288])
+        self.assertEqual(narrowed['preview']['method'], 'ChatGPT app visible band')
+        self.assertEqual(read.call_args.args[1], 140 * 200 * 4)
+        copy.assert_called_once_with(30, 0, 0, 140, 200, 20, 330, 88, 0x40CC0020)
+
     @staticmethod
     def _load_overlay_module():
         # Load pure geometry/classifier helpers offline with stubbed cv2/numpy if absent.

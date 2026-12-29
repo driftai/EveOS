@@ -241,20 +241,22 @@ if __name__=='__main__':
             if dc:g.DeleteDC(dc)
         finish(result)
     dc=g.CreateCompatibleDC(None)
+    if not dc: finish(reason='native overlay bitmap could not be allocated')
     bits=c.c_void_p(); x,y=size
     bi=BI(c.sizeof(BI),x,-y,1,32,0,0,0,0,0,0)
-    bmp=g.CreateDIBSection(dc,c.byref(bi),0,c.byref(bits),None,0)
-    if not dc or not bmp: finish(reason='native overlay bitmap could not be allocated')
-    old=g.SelectObject(dc,bmp)
+    bmp=old=None
     try:
+     bmp=g.CreateDIBSection(dc,c.byref(bi),0,c.byref(bits),None,0)
+     if not bmp: finish(reason='native overlay bitmap could not be allocated')
+     old=g.SelectObject(dc,bmp)
+     if not old: finish(reason='native overlay bitmap could not be selected')
      c.memset(bits,0,x*y*4)
-     ok=u.PrintWindow(h,dc,2)
+     if not u.PrintWindow(h,dc,2):finish(reason='native overlay PrintWindow failed')
      im=Image.frombytes('RGBA',size,c.string_at(bits,x*y*4),'raw','BGRA')
     
      gray=cv2.cvtColor(np.asarray(im),cv2.COLOR_RGBA2GRAY)
      ys,xs=np.where(gray>55)
      unavailable={'ghost':'unavailable','nameplate':'unavailable','pen':'unavailable'}
-     if not ok:finish(reason='native overlay PrintWindow failed')
      if not len(xs):finish(reason='no rendered anchor in the native overlay')
      if xs.max()-xs.min()>300 or ys.max()-ys.min()>270:finish(reason='rendered native overlay region exceeds the allowed crop')
      # Do not search the display or retain a shot: limit matching to the small
@@ -315,4 +317,6 @@ if __name__=='__main__':
          if small:g.DeleteObject(small)
      finish(result)
     finally:
-     g.SelectObject(dc,old);g.DeleteObject(bmp);g.DeleteDC(dc)
+     if old:g.SelectObject(dc,old)
+     if bmp:g.DeleteObject(bmp)
+     g.DeleteDC(dc)
