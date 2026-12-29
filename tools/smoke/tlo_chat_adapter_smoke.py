@@ -158,8 +158,15 @@ def backend_auth_contract():
         "historySha256": hashlib.sha256(json.dumps(history, separators=(",", ":")).encode()).hexdigest()}
     payload["backendAuth"] = envelope
     signature = hmac.new(secret.encode(), canonical(envelope).encode(), hashlib.sha256).hexdigest()
+    # A replay check must not mask missing signature validation on a fresh request.
+    for headers in ({}, {AUTH_HEADER: "0" * 64}):
+        try:
+            authorizer.authorize(headers, payload)
+            raise AssertionError("Unsigned or incorrectly signed backend request was accepted")
+        except BackendTransportAuthError as error:
+            require("signature" in str(error).lower(), "A fresh request failed for the wrong reason")
     require(authorizer.authorize({AUTH_HEADER: signature}, payload)["requestId"] == payload["requestId"],
-            "Exact backend request was not authorized")
+            "Rejected signatures must not consume the valid request's nonce")
     for headers, candidate in (({AUTH_HEADER: signature}, payload), ({"Authorization": "Bearer local-ui"}, payload)):
         try:
             authorizer.authorize(headers, candidate)

@@ -317,6 +317,23 @@ def main():
     assert_true(any(folder["id"] == "fa" for folder in card_tree["folders"]), "card folder state missing")
     assert_true(not any(item["scopedKey"] == "child::Beta" for item in card["structuredScope"]["cardTrees"]), "child card leaked into card scope")
 
+    # A repeated card name in another workspace must not enter the count or take a sample slot.
+    crowded = build_state()
+    links = crowded["bookmarks"]["links"]
+    links.insert(0, {"id": "foreign", "workspace": "other", "category": "Alpha", "done": True,
+                     "title": "Other Alpha", "url": "https://example.test/other-alpha"})
+    links.extend({"id": f"extra-{i}", "workspace": "main", "category": "Alpha", "done": True,
+                  "title": f"Extra {i}", "url": f"https://example.test/extra-{i}"} for i in range(12))
+    for limit, expected_size in ((25, 10), (6, 6)):
+        scoped = build_gemini_context_from_state(
+            crowded, mode="full", sample_limit=limit, scope="card", workspace_id="main", category_name="Alpha",
+        )["payload"]["structuredScope"]
+        done = scoped["systemViews"]["done"]
+        assert_true(done["count"] == 13, "done count should include every selected match before sampling")
+        assert_true([item["id"] for item in done["samples"]] == ["m2"] + [f"extra-{i}" for i in range(expected_size - 1)],
+                    "done samples lost their order, exceeded the budget or crossed the workspace boundary")
+        assert_true(all(item["card"] == "main::Alpha" for item in done["samples"]), "wrong card locator")
+
     all_scope = build_gemini_context_from_state(
         state,
         mode="summary",
