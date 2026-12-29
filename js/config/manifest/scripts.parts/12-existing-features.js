@@ -60,7 +60,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/search-advanced/sa-ui.results.vectors.js?v=3455979917bd",
     "js/modules/features/search-advanced/sa-ui.helpers.js?v=239579f128e9",
     "js/modules/features/search-advanced/sa-ui.monitor.js?v=62a39f0a9b85",
-    "js/modules/features/search-advanced/sa-ui.commands.js?v=374e33387a07",
+    "js/modules/features/search-advanced/sa-ui.commands.js?v=ff0652aba05e",
     "js/modules/features/search-advanced/sa-ui.js?v=9fd096c352dd",
     "js/modules/features/bookmark-identifiers.core.js?v=870e6cfdfe46",
     "js/modules/features/bookmark-identifiers.settings.js?v=f7ca38f846d4",

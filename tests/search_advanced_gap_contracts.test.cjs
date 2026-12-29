@@ -34,6 +34,62 @@ function loadSearchAdvanced(extra) {
     return ctx;
 }
 
+test('exact search follows folder descendants only inside the requested card and current snapshot', () => {
+    const ctx = loadSearchAdvanced();
+    const { Index, IndexShared: { state } } = ctx.EveOS.SearchAdvanced;
+    const scope = { workspaceId: 'WORK', categoryName: 'Reading', folderId: 'root' };
+    const card = { workspaceId: 'work', categoryName: 'reading' };
+    const child = { ...card, type: 'folder', path: { folderId: 'sub' }, provenance: { parentFolderId: 'root' } };
+    const book = { ...card, type: 'bookmark', title: 'Stored', path: { folderId: 'sub', linkId: 'a' } };
+    state.snapshot = { builtAt: 1, records: [
+        child, { ...child, path: { folderId: 'root' }, parentFolderId: 'sub' }, book, book,
+        { ...card, type: 'bookmark', parentFolderId: 'root', sourceIdentity: { linkId: 'b' } },
+        { ...book, workspaceId: 'home', path: { folderId: 'sub', linkId: 'other-tab' } },
+        { ...book, categoryName: 'notes', path: { folderId: 'root', linkId: 'other-card' } },
+        { ...book, path: { folderId: 'sibling', linkId: 'c' } }
+    ] };
+    state.dirty = false;
+    assert.deepEqual(Array.from(Index.getExactBookmarkLinkIds(scope)), ['b', 'a']);
+    assert.deepEqual(Array.from(Index.getExactBookmarkLinkIds({ ...scope, folderId: '' })), ['a', 'b', 'c']);
+    assert.equal(Index.resolveBookmarkLink('a').title, 'Stored');
+    state.dirty = true;
+    state.lastReason = 'bookmark-deleted';
+    assert.deepEqual(Array.from(Index.getExactBookmarkLinkIds(scope)), []);
+    assert.equal(Index.resolveBookmarkLink('a'), null);
+    const live = { id: 'a', title: 'Edited' };
+    ctx.getLiveLinks = () => [live];
+    assert.equal(Index.resolveBookmarkLink('a'), live);
+    state.snapshot = { builtAt: 2, records: [{ ...book, path: { folderId: 'root', linkId: 'new' } }] };
+    state.dirty = false;
+    assert.deepEqual(Array.from(Index.getExactBookmarkLinkIds(scope)), ['new']);
+    assert.equal(Index.getIndexedBookmarkRecordByLinkId('a'), null);
+});
+
+test('card commands keep names and unmatched queries literal while opening only a matching card', async () => {
+    const ctx = loadSearchAdvanced();
+    const ns = ctx.EveOS.SearchAdvanced;
+    const results = {}, meta = { classList: { toggle() {} } };
+    ctx.document.getElementById = id => ({ esResults: results, esMeta: meta })[id] || null;
+    const ui = ns.Modules.createUiHelpers({});
+    const execute = ns.UICommands.create({ byId: ui.byId, getUiHelpers: () => ui });
+    const scope = { workspaceId: 'work', categoryName: 'Reading' };
+    const card = { type: 'card', title: 'Books <draft> &amp; Notes' };
+    const opened = [];
+    ns.Navigation = { openCard: target => opened.push(target) };
+    ns.Index.search = async (query, selected, options) => {
+        assert.equal(selected, scope);
+        assert.equal(options.activeVectors.google, false);
+        return { records: query === 'books' ? [{ type: 'bookmark' }, card] : [] };
+    };
+    assert.equal(await execute('> Open Card Books', ui, scope), true);
+    assert.deepEqual(opened, [card]);
+    assert.match(results.innerHTML, /Books &lt;draft&gt; &amp;amp; Notes/);
+    assert.equal(meta.textContent, 'Opened card "' + card.title + '".');
+    assert.equal(await execute('> open card <draft> & notes', ui, scope), true);
+    assert.match(results.innerHTML, /&lt;draft&gt; &amp; notes/);
+    assert.deepEqual(opened, [card]);
+});
+
 test('the datapack card editor explains an empty scope', () => {
     const ns = loadSearchAdvanced().EveOS.SearchAdvanced;
     const html = ns._DatapackViewGateway.renderCardEditor([]);

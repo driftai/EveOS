@@ -321,6 +321,11 @@ async function runSmoke(page) {
   await waitForText(page, '#esResults', 'Source Inspection');
   await waitForText(page, '#esResults', 'Lives in another tab');
 
+  const missingCard = 'zzmissing <draft> &amp; notes';
+  await runSearch(page, '> open card ' + missingCard);
+  await waitForText(page, '#esResults', 'No card match');
+  await waitForText(page, '#esResults', 'No matching card was found for "' + missingCard + '".');
+
   await runSearch(page, '> reindex nexus');
   await waitForText(page, '#esResults', 'Nexus index rebuilt');
   const reindexTrace = await page.locator('#loadingIndicator #nexusTrace').textContent();

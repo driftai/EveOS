@@ -14,7 +14,7 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
         if (!results) return;
         results.innerHTML = '<div class="nx-empty" style="padding:24px 18px;">'
             + '<div style="font-size:0.92rem; color:rgba(196,226,250,0.92); margin-bottom:6px;">' + title + '</div>'
-            + (detail ? '<div style="font-size:0.78rem; color:rgba(140,170,205,0.7);">' + detail + '</div>' : '')
+            + (detail ? '<div style="font-size:0.78rem; color:rgba(140,170,205,0.7);">' + uiHelpers.escapeHtml(detail) + '</div>' : '')
             + '</div>';
     }
 
@@ -25,7 +25,7 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
             + '<div style="font-size:0.92rem; color:rgba(196,226,250,0.92); margin-bottom:10px;">' + title + '</div>'
             + (safeLines.length
                 ? '<div style="display:grid; gap:6px;">' + safeLines.map(function (line) {
-                    return '<div style="font-size:0.78rem; color:rgba(193,212,235,0.82);">' + (uiHelpers?.escapeHtml ? uiHelpers.escapeHtml(line) : line) + '</div>';
+                    return '<div style="font-size:0.78rem; color:rgba(193,212,235,0.82);">' + uiHelpers.escapeHtml(line) + '</div>';
                 }).join('') + '</div>'
                 : '<div style="font-size:0.78rem; color:rgba(140,170,205,0.7);">No details available.</div>')
             + '</div>';
