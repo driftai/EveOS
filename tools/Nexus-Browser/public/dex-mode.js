@@ -11,7 +11,8 @@
   const roomViewApi = globalThis.BrowserAiBridgeDexRoomView;
   const hostAccessUiApi = globalThis.BrowserAiBridgeHostAccessUi;
   const relayTimingApi = globalThis.BrowserAiBridgeDexRelayTiming;
-  if (!protocol || !memberApi || !controlApi || !stateSyncApi || !runtimeApi || !socketApi || !sessionPolicyApi || !humanInputApi || !roomViewApi || !hostAccessUiApi || !relayTimingApi) {
+  const providerHealth = globalThis.BrowserAiBridgeDexProviderHealth;
+  if (!protocol || !memberApi || !controlApi || !stateSyncApi || !runtimeApi || !socketApi || !sessionPolicyApi || !humanInputApi || !roomViewApi || !hostAccessUiApi || !relayTimingApi || !providerHealth) {
     throw new Error('Dex helpers must load before Dex Mode.');
   }
   const STORAGE_KEY = 'browser-ai-bridge.dex.rooms.v1';
@@ -82,11 +83,15 @@
     el.dexDiagnostics.textContent = `[${stamp}] ${message}\n${current}`.slice(0, 12000);
   }
 
-  function roomMessage(room, senderKind, senderId, senderName, text, persistNow = true) {
-    const message = {
+  function makeMessage(senderKind, senderId, senderName, text) {
+    return {
       id: uid('msg'), senderKind, senderId, senderName,
       text: protocol.cleanText(text), at: now()
     };
+  }
+
+  function roomMessage(room, senderKind, senderId, senderName, text, persistNow = true) {
+    const message = makeMessage(senderKind, senderId, senderName, text);
     room.messages.push(message);
     room.updatedAt = now();
     if (persistNow) persist();
@@ -135,13 +140,7 @@
     return sessionPolicy.observe(id, assetRevision).kind === 'asset-change';
   }
 
-  function updateHealth(msg) {
-    const tabId = Number(msg?.tabId);
-    const target = state.tabs.find((tab) => Number(tab.id) === tabId && tab.providerId === msg.providerId);
-    if (target) target.health = msg.health || null;
-    if (state.onlineTarget && Number(state.onlineTarget.id) === tabId) state.onlineTarget.health = msg.health || null;
-    renderAll();
-  }
+  const onlineTarget = target => target?.appMirror === true ? null : (target || null);
 
   function hostAccessUiMessage(msg) {
     return hostAccessUiApi.message(msg, { retryAction: 'retry the Dex relay' });
@@ -196,11 +195,11 @@
       send({ type: 'provider_control_result', requestId: msg.requestId, source: msg.source, result });
       return;
     }
-    if (msg.type === 'provider_health_update') { updateHealth(msg); return; }
+    if (msg.type === 'provider_health_update') { providerHealth.applyEvent(state, msg, { renderAll }); return; }
     if (msg.type === 'tabs_update') {
       state.tabs = Array.isArray(msg.tabs) ? msg.tabs.filter((tab) => tab.appMirror !== true) : [];
       if (Array.isArray(msg.providers)) state.providers = msg.providers;
-      if ('target' in msg) state.onlineTarget = msg.target?.appMirror === true ? null : (msg.target || null);
+      if ('target' in msg) state.onlineTarget = onlineTarget(msg.target);
       memberController.renderBuilder();
       return;
     }
@@ -221,7 +220,7 @@
       return;
     }
     if (msg.type === 'target_selected') {
-      state.onlineTarget = msg.target || null;
+      state.onlineTarget = onlineTarget(msg.target);
       return;
     }
     if (msg.type === 'response_final') {
@@ -390,9 +389,12 @@
     const text = protocol.cleanText(el.dexPrompt.value);
     if (!room || state.runtimeRole !== 'controller' || state.uiConnectionPhase !== 'connected'
         || !room.members.length || !text || controlApi.roomBusy(state, room) || memberController.isEditing()) return;
-    const message = roomMessage(room, 'user', 'user', room.userName, text, false);
+    const message = makeMessage('user', 'user', room.userName, text);
+    const sent = runtime.startRelay(room, message, room.settings.autoRelay ? room.settings.maxTurns : 1);
+    if (!sent) return;
+    room.messages.push(message);
+    room.updatedAt = message.at;
     el.dexPrompt.value = '';
-    runtime.startRelay(room, message, room.settings.autoRelay ? room.settings.maxTurns : 1);
   });
   el.dexPrompt.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {

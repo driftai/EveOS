@@ -53,3 +53,13 @@ test('non-blocking health updates render through the same view-only path', () =>
   }, { renderAll() { rendered += 1; } }), true);
   assert.equal(rendered, 1);
 });
+
+test('a provider update cannot overwrite a different provider after tab reuse', () => {
+  const onlineTarget = { id: 5, providerId: 'gemini', health: { state: 'ready' } };
+  const state = { tabs: [{ ...onlineTarget }], onlineTarget };
+  assert.equal(health.applyEvent(state, {
+    tabId: '5', providerId: 'chatgpt', health: { state: 'rate_limited' }
+  }), false);
+  assert.equal(state.tabs[0].health.state, 'ready');
+  assert.equal(onlineTarget.health.state, 'ready');
+});

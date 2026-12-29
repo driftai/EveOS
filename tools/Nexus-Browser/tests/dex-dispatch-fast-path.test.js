@@ -18,11 +18,11 @@ test('Dex UI dispatches relay start via runtime client on user send', () => {
 test('initial user send batches transcript persistence into relay enqueue and avoids duplicate render', () => {
   assert.match(
     dexMode,
-    /roomMessage\(room, 'user', 'user', room\.userName, text, false\)/
+    /const message = makeMessage\('user', 'user', room\.userName, text\);\s*const sent = runtime\.startRelay/
   );
   assert.match(
     dexMode,
-    /el\.dexPrompt\.value = '';\s*runtime\.startRelay/
+    /runtime\.startRelay\(room, message, [^;]+\);\s*if \(!sent\) return;\s*room\.messages\.push\(message\);\s*room\.updatedAt = message\.at;\s*el\.dexPrompt\.value = '';/
   );
 });
 

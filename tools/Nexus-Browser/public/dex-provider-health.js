@@ -62,9 +62,10 @@
 
   function applyEvent(state, msg, { renderAll } = {}) {
     const tabId = Number(msg?.tabId);
-    const target = (state?.tabs || []).find((tab) => Number(tab.id) === tabId && tab.providerId === msg.providerId);
+    const matches = tab => Number(tab.id) === tabId && tab.providerId === msg.providerId;
+    const target = (state?.tabs || []).find(matches);
     if (target) target.health = msg.health || null;
-    if (state?.onlineTarget && Number(state.onlineTarget.id) === tabId) state.onlineTarget.health = msg.health || null;
+    if (state?.onlineTarget && matches(state.onlineTarget)) state.onlineTarget.health = msg.health || null;
     renderAll?.();
     return !!target;
   }

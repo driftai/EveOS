@@ -168,19 +168,45 @@ test('supervised jobs filter snapshots by space and preserve read-only output ac
     assert.ok(sent.every(m => ['hello', 'machine_supervised_jobs', 'machine_output_page'].includes(m.type)));
 });
 
-test('Dex restores a draft once and requires a fresh scheduler snapshot after reconnect', () => {
+function dexBrowser() {
     const { ctx, el, sent, sockets, load } = browser();
+    const timers = [];
+    let state, accepting = true;
+    ctx.setTimeout = (fn, delay) => timers.push({ fn, delay });
+    const client = ctx.BrowserAiBridgeUiSocket.createClient;
+    ctx.BrowserAiBridgeUiSocket.createClient = options => {
+        const socket = client(options);
+        return { ...socket, send: msg => accepting && socket.send(msg) };
+    };
+    el('dexSend').click = () => el('dexSend').events.click();
     const key = 'browser-ai-bridge.dex.viewer-state.v1';
     ctx.sessionStorage.setItem(key, JSON.stringify({ draft: 'unsent', mode: 'external', scrollTop: 80 }));
     ctx.localStorage.setItem('browser-ai-bridge.dex.rooms.v1', JSON.stringify([{
         id: 'r', name: 'Example', createdAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-02T00:00:00Z',
         members: [{ id: 'author', name: 'Member' }], settings: { maxTurns: -1 }
     }]));
-    ctx.BrowserAiBridgeDexMembers = { createController: () => ({ render() {}, clear() {}, isEditing: () => false }) };
+    ctx.BrowserAiBridgeDexMembers = { createController(options) {
+        state = options.state;
+        return { render() {}, renderBuilder() {}, clear() {}, isEditing: () => false };
+    } };
     ctx.BrowserAiBridgeDexRoomView = { createView: () => ({ renderRooms() {}, renderTranscript() {} }) };
     load('host-access-ui', 'dex-protocol', 'dex-room-admin', 'dex-agent-continuity',
         'dex-provider-participants', 'dex-done-watch', 'dex-provider-control', 'dex-state-sync', 'dex-runtime-client',
-        'dex-session-policy', 'dex-human-control', 'dex-relay-timing', 'dex-mode');
+        'dex-session-policy', 'dex-human-control', 'dex-relay-timing', 'dex-provider-health', 'dex-mode');
+    const socket = sockets[0];
+    function connect() {
+        socket.onOpen();
+        socket.onMessage({ type: 'dex_runtime_role', role: 'controller' });
+        socket.onMessage({ type: 'dex_state_snapshot', snapshot: {
+            version: 1, rooms: JSON.parse(ctx.localStorage.getItem('browser-ai-bridge.dex.rooms.v1'))
+        } });
+        assert.deepEqual(sent.splice(0).map(m => m.type), ['request_tabs', 'request_local_targets', 'request_app_targets']);
+    }
+    return { ctx, el, sent, state, socket, timers, key, connect, accept: value => { accepting = value; } };
+}
+
+test('Dex restores a draft once and requires a fresh scheduler snapshot after reconnect', () => {
+    const { ctx, el, sent, socket, key } = dexBrowser();
     assert.equal(ctx.sessionStorage.getItem(key), null);
     assert.equal(el('dexPrompt').value, 'unsent');
     assert.equal(el('dexTranscript').scrollTop, 80);
@@ -188,7 +214,6 @@ test('Dex restores a draft once and requires a fresh scheduler snapshot after re
     el('dexModeTab').events.click();
     assert.equal(el('dexModePanel').hidden, false);
     assert.equal(el('dexMaxTurns').value, 1);
-    const socket = sockets[0];
     socket.onOpen();
     socket.onMessage({ type: 'dex_runtime_role', role: 'controller' });
     assert.equal(el('dexSend').disabled, true);
@@ -236,4 +261,135 @@ test('Gemini Link routes only PCM, deinterleaves stereo and schedules consecutiv
     assert.deepEqual(starts, [2.015, 2.015 + 2 / 8000]);
     assert.equal(_replies.get('reply').chunks.length, 2);
     assert.equal(handle({ ...msg, type: 'response_final' }), false);
+});
+
+test('Dex keeps a refused draft out of history until an explicit retry reaches the socket', () => {
+    const { el, sent, state, connect, accept } = dexBrowser();
+    connect();
+    const room = state.rooms[0], saved = room.updatedAt;
+    const prompt = el('dexPrompt');
+    room.settings.autoRelay = false;
+    room.settings.maxTurns = 7;
+    prompt.value = '  draft text  ';
+    let prevented = 0;
+    const enter = shiftKey => prompt.events.keydown({ key: 'Enter', shiftKey, preventDefault() { prevented++; } });
+    enter(true);
+    assert.equal(prevented, 0);
+    assert.equal(sent.length, 0);
+    accept(false);
+    enter(false);
+    assert.equal(prevented, 1);
+    assert.equal(prompt.value, '  draft text  ');
+    assert.equal(room.messages.length, 0);
+    assert.equal(room.updatedAt, saved);
+    accept(true);
+    connect();
+    assert.equal(prompt.value, '  draft text  ');
+    assert.equal(state.rooms[0].messages.length, 0);
+    enter(false);
+    assert.equal(prompt.value, '');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].type, 'dex_relay_start');
+    assert.equal(sent[0].budget, 1);
+    assert.equal(sent[0].roomId, 'r');
+    assert.equal(sent[0].sourceMessage.text, 'draft text');
+    assert.equal(sent[0].sourceMessage.senderKind, 'user');
+    assert.equal(state.rooms[0].messages.length, 1);
+    assert.equal(state.rooms[0].messages[0].id, sent[0].sourceMessageId);
+});
+
+test('Dex resyncs targets on restart and saves the current view only once across asset changes', () => {
+    const { ctx, el, socket, sent, timers, key } = dexBrowser();
+    let reloads = 0;
+    ctx.location = { reload() { reloads++; } };
+    const session = (id, assetRevision) => socket.onMessage({ type: 'server_session', id, assetRevision });
+    session('one', 'A');
+    assert.equal(sent.length, 0);
+    session('two', 'A');
+    assert.deepEqual(sent.map(m => m.type), ['request_tabs', 'request_local_targets', 'request_app_targets']);
+    assert.equal(ctx.sessionStorage.getItem(key), null);
+    el('dexModeTab').events.click();
+    el('dexPrompt').value = 'unfinished';
+    el('dexTranscript').scrollTop = 417;
+    session('two', 'B');
+    session('two', 'C');
+    assert.deepEqual(JSON.parse(ctx.sessionStorage.getItem(key)), {
+        activeRoomId: 'r', mode: 'dex', draft: 'unfinished', scrollTop: 417
+    });
+    assert.equal(timers.length, 1);
+    timers[0].fn();
+    assert.equal(reloads, 1);
+});
+
+function enableRoomEdits({ el, sent, socket }) {
+    el('dexHumanToggle').events.click();
+    const request = sent.pop();
+    assert.equal(request.type, 'dex_human_input_request');
+    assert.equal(request.roomId, 'r');
+    const lease = { roomId: 'r', token: 'room-grant', actorId: 'operator', generation: 1, serverEpoch: 3,
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        operations: ['state:edit', 'relay:continue', 'relay:stop', 'room:delete'] };
+    socket.onMessage({ type: 'dex_human_input_status', status: 'active', requestId: request.requestId, lease });
+}
+
+test('Dex saves one budget revision, scopes edits to the room and relocks on disconnect', () => {
+    const ui = dexBrowser();
+    const { el, sent, socket, state, timers } = ui;
+    ui.connect();
+    const room = state.rooms[0];
+    const click = id => el(id).events.click();
+    el('dexRoomName').value = 'locked';
+    click('dexSaveRoom');
+    assert.equal(room.name, 'Example');
+    enableRoomEdits(ui);
+    el('dexRoomName').value = '  Design  ';
+    el('dexUserName').value = 'Editor';
+    el('dexMaxTurns').value = '6';
+    el('dexMiddleAgent').value = 'author';
+    el('dexAutoRelay').checked = true;
+    click('dexSaveRoom');
+    click('dexSaveRoom');
+    assert.equal(room.name, 'Design');
+    assert.equal(room.settings.budgetRevision, 1);
+    assert.equal(room.settings.middleAgentMode, 'manual');
+    assert.equal(room.settings.middleAgentMemberId, 'author');
+    timers.find(t => t.delay < 1000).fn();
+    click('dexSend');
+    assert.equal(sent[1].budget, 6);
+    assert.equal(sent[1].sourceMessage.senderName, 'Editor');
+    assert.equal(sent[1].authorization, undefined);
+    click('dexContinueRelay');
+    click('dexStopRelay');
+    assert.deepEqual(sent.map(m => m.type), ['dex_state_put', 'dex_relay_start', 'dex_relay_continue', 'dex_relay_stop']);
+    assert.equal(sent[2].budget, 6);
+    for (const m of [sent[0], sent[2], sent[3]]) {
+        assert.equal(m.roomId, 'r');
+        assert.equal(m.authorization.token, 'room-grant');
+    }
+    socket.onPhase({ phase: 'reconnecting' });
+    click('dexStopRelay');
+    click('dexContinueRelay');
+    assert.equal(sent.length, 4);
+    assert.equal(el('dexSaveRoom').disabled, true);
+});
+
+test('Dex excludes app mirrors from both target events and ignores stale provider health', () => {
+    const { socket, state, sent } = dexBrowser();
+    const target = { id: 8, providerId: 'gemini' };
+    const mirror = { id: 9, providerId: 'chatgpt', appMirror: true };
+    const post = socket.onMessage;
+    post({ type: 'tabs_update', tabs: [mirror, target], target: mirror });
+    assert.deepEqual(state.tabs, [target]);
+    assert.equal(state.onlineTarget, null);
+    post({ type: 'target_selected', target: mirror });
+    assert.equal(state.onlineTarget, null);
+    post({ type: 'target_selected', target: { ...target } });
+    const update = { type: 'provider_health_update', tabId: '8', providerId: 'gemini', health: { state: 'ready' } };
+    post(update);
+    post({ ...update, providerId: 'chatgpt', health: { state: 'offline' } });
+    assert.equal(state.onlineTarget.health.state, 'ready');
+    assert.equal(state.tabs[0].health.state, 'ready');
+    post({ type: 'target_selected', target: null });
+    assert.equal(state.onlineTarget, null);
+    assert.equal(sent.length, 0);
 });
