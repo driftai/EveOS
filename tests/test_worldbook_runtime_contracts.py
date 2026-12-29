@@ -329,6 +329,46 @@ class WorldBookRuntimeContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rt["extract_narration_text"](bad_file)
 
+    def test_narration_documents_get_route_and_world_portal_stop_kills_listeners(self):
+        rt = self.rt
+        sent = []
+
+        class FakeHandler:
+            def send_json(self, payload, status=200):
+                sent.append((status, payload))
+
+        # 73_narration_routes.py:56 -> GET /api/narration/documents returns document list
+        orig_list = rt["list_narration_documents"]
+        try:
+            rt["list_narration_documents"] = lambda: [{"id": "doc-1", "title": "Intro"}]
+            handled = rt["handle_narration_get"](FakeHandler(), SimpleNamespace(path="/api/narration/documents"), {})
+            self.assertTrue(handled)
+            self.assertEqual(sent[-1][1], {"ok": True, "documents": [{"id": "doc-1", "title": "Intro"}]})
+        finally:
+            rt["list_narration_documents"] = orig_list
+
+        # 74_world_portal.py:126 -> stop_world_portal kills listener PIDs when verified on nt
+        health_calls = iter([{"ok": True}, None])
+        orig_health = rt["world_portal_health"]
+        orig_pids = rt["world_portal_listener_pids"]
+        orig_status = rt["world_portal_status"]
+        orig_proc = rt["WORLD_PORTAL_PROCESS"]
+        killed_cmds = []
+        try:
+            rt["world_portal_health"] = lambda: next(health_calls, None)
+            rt["world_portal_listener_pids"] = lambda: [4242]
+            rt["world_portal_status"] = lambda msg="": {"ok": True, "running": False, "message": msg}
+            rt["WORLD_PORTAL_PROCESS"] = None
+            with patch("subprocess.run", side_effect=lambda cmd, **kw: killed_cmds.append(cmd)):
+                res = rt["stop_world_portal"](persist=False)
+            self.assertTrue(res["ok"])
+            self.assertTrue(any("4242" in cmd for cmd in killed_cmds))
+        finally:
+            rt["world_portal_health"] = orig_health
+            rt["world_portal_listener_pids"] = orig_pids
+            rt["world_portal_status"] = orig_status
+            rt["WORLD_PORTAL_PROCESS"] = orig_proc
+
 
 if __name__ == "__main__":
     unittest.main()
