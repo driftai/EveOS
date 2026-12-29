@@ -160,9 +160,12 @@ test('World-Portal refinement binds Orogen returns to the exported baseline and 
                     return { session, layers };
                 },
                 engine: {
-                    analyze: () => ({}),
+                    async analyze(layer) {
+                        return layer.id === 'returned' ? { anomalyFlags: ['uncertain coastline'] } : { relief: 42 };
+                    },
                     compareAnalysis: (a, b) => {
                         assert.deepEqual([a.id, b.id], ['mask', 'returned']);
+                        assert.deepEqual([a.analysis.relief, b.analysis.anomalyFlags], [42, ['uncertain coastline']]);
                         return { intersectionOverUnion: 0.75, pixelAgreement: 0.9 };
                     },
                 },
@@ -201,7 +204,10 @@ test('World-Portal refinement binds Orogen returns to the exported baseline and 
         assert.deepEqual([opts.missionId, opts.missionPassId, opts.expectedBaselineId], [active.id, pass.id, 'sent-height']);
         assert.deepEqual(opts.expectedBaseline, { maskSha256: 'mask-digest', heightmapSha256: 'height-digest', width: 12, height: 8 });
         assert.equal(session.status, 'needs-review');
-        assert.match(pass.comparison.anomalies[0].issue, /dimensions/);
+        assert.deepEqual(pass.comparison.anomalies[0], {
+            layerId: 'returned', layerName: 'returned', issue: 'uncertain coastline',
+        });
+        assert.match(pass.comparison.anomalies[1].issue, /dimensions/);
         assert.deepEqual(pass.importedSessionIds, [session.id]);
         assert.deepEqual(selections, [{ layerAId: 'mask', layerBId: 'returned', coastlineMaskLayerId: 'mask' }]);
         await mission.askEve();
@@ -307,6 +313,9 @@ test('World-Portal resumes candidate review without regenerating or exporting an
     assert.equal(active.selectedCandidateId, null);
     const candidateId = review.candidateIds[1];
     await orchestrator.selectCandidate({ missionId, candidateId });
+        assert.equal(active.pendingDecision.candidateSetId, review.candidateSetId);
+        assert.equal(active.pendingDecision.selectedCandidateId, candidateId);
+        assert.ok(Number.isFinite(Date.parse(active.pendingDecision.resolvedAt)));
     const preview = await orchestrator.prepareNextOrogenInput({ ...run, dryRun: true });
     assert.deepEqual([preview.selectedMaskLayerId, preview.selectedHeightmapLayerId], ['m2', 'h2']);
     assert.deepEqual([finalized.length, exports.length], [0, 0]);
