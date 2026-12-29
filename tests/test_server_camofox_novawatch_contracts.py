@@ -171,6 +171,43 @@ class NovaWatchOverlayIconContracts(unittest.TestCase):
                 spec.loader.exec_module(mod)
             return mod, False
 
+    def test_overlay_diagnostic_pen_cannot_override_name_alignment_or_anchor(self):
+        mod, _ = self._load_overlay_module()
+        image = types.SimpleNamespace(ndim=2, size=40000, shape=(200, 200))
+        templates = {"ghost": ["ghost"], "name": ["name"], "pen": ["pen"]}
+        ghost = (0.96, (80, 16, 40, 24), 1.0)
+        pen = (0.99, (94, 65, 12, 12), 1.0)
+        for name_score, left, anchor, expected, candidate, reason in [
+            (0.76, 80, None, (100, 20), pen, "nameplate did not meet the threshold"),
+            (0.91, 60, None, (100, 20), pen, "ghost missing or not aligned with nameplate"),
+            (0.91, 80, (15, 42), (100, 20), pen, "nameplate outside its expected region"),
+            (0.91, 80, None, (145, 20), pen, "nameplate outside its expected region"),
+            (0.91, 80, None, (100, 20), (-1, None, 1.0), "pen search region too small"),
+            (0.91, 80, None, (100, 20), (0.72, pen[1], 1.0), "pen did not meet the threshold"),
+        ]:
+            with self.subTest(reason=reason, anchor=anchor):
+                name = (name_score, (left, 42, 40, 12), 1.0)
+                diagnostics = {}
+                with mock.patch.object(mod, "best", side_effect=[ghost, name, pen, candidate]):
+                    result = mod.check(image, templates, require_ghost=True, anchor=anchor,
+                                       expected_name=expected, diagnostics=diagnostics)
+                self.assertEqual(diagnostics["scores"]["penNearGhost"], 0.99)
+                self.assertEqual(result["pen"], "unavailable")
+                self.assertEqual(diagnostics["reason"], reason)
+
+    def test_match_clips_search_before_scaling_and_returns_screen_coordinates(self):
+        mod, _ = self._load_overlay_module()
+        image = mock.MagicMock(shape=(100, 160))
+        template = types.SimpleNamespace(shape=(12, 16))
+        with mock.patch.object(mod.cv2, "resize") as resize, \
+             mock.patch.object(mod.cv2, "matchTemplate"), \
+             mock.patch.object(mod.cv2, "minMaxLoc", return_value=(0, 0.85, (0, 0), (3, 5))):
+            self.assertEqual(mod.match(image, template, 1.5, (140, 0, 180, 40)), (-1, None))
+            resize.assert_not_called()
+            score, box = mod.match(image, template, 1.5, (45, 40, 180, 110))
+            image.__getitem__.assert_called_once_with((slice(40, 100), slice(45, 160)))
+            self.assertEqual((score, box), (0.85, (48, 45, 24, 18)))
+
     def test_clip_region_app_anchor_visible_band_and_check(self):
         mod, has_real_cv2 = self._load_overlay_module()
 
