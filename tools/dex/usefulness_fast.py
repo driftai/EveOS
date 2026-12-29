@@ -256,18 +256,23 @@ def stage_validated_probes(staged, neutral_fn, bytes_fn, fallback_valid):
     return out
 
 
+_WT_LOCK = threading.Lock()
+
+
 def fast_worktree_add(root, wt):
-    """Create a detached worktree using parallel checkout and Windows filesystem caching."""
-    subprocess.run(
-        ['git', '-C', str(root), '-c', 'checkout.workers=0', '-c', 'core.fscache=true',
-         'worktree', 'add', '--detach', '--quiet', str(wt), 'HEAD'],
-        check=True,
-    )
+    """Register detached worktree serially (avoids git commondir race), then checkout in parallel."""
+    with _WT_LOCK:
+        subprocess.run(['git', '-C', str(root), 'worktree', 'add', '--detach', '--no-checkout', '--quiet', str(wt), 'HEAD'], check=True)
+    subprocess.run(['git', '-C', str(wt), '-c', 'checkout.workers=0', '-c', 'core.fscache=true', 'checkout', '--quiet', '--force', 'HEAD'], check=True)
 
 
 def open_auto_worktree(root):
     wt = Path(tempfile.mkdtemp(prefix='dex-useful-wt-'))
-    fast_worktree_add(root, wt)
+    try:
+        fast_worktree_add(root, wt)
+    except Exception:
+        close_auto_worktree(root, wt)
+        raise
     nm = Path(root) / 'node_modules'
     if nm.is_dir():
         (subprocess.run(['cmd', '/c', 'mklink', '/J', str(wt / 'node_modules'), str(nm)], capture_output=True)
@@ -279,7 +284,8 @@ def close_auto_worktree(root, wt):
     nm = Path(wt) / 'node_modules'
     if nm.exists() or nm.is_symlink():
         (subprocess.run(['cmd', '/c', 'rmdir', str(nm)], capture_output=True) if os.name == 'nt' else nm.unlink())
-    subprocess.run(['git', '-C', root, 'worktree', 'remove', '--force', str(wt)], capture_output=True)
+    with _WT_LOCK:
+        subprocess.run(['git', '-C', str(root), 'worktree', 'remove', '--force', str(wt)], capture_output=True)
     shutil.rmtree(wt, ignore_errors=True)
 
 
@@ -420,7 +426,9 @@ def run_probe_groups(root, primary_wt, args, env, origin, out, ready, started,
     extra_wts = []
     try:
         with ThreadPoolExecutor(max_workers=worker_count - 1) as opener:
-            extra_wts = list(opener.map(lambda _: open_wt(root), range(worker_count - 1)))
+            open_futs = [opener.submit(open_wt, root) for _ in range(worker_count - 1)]
+            for fut in open_futs:
+                extra_wts.append(fut.result())
         worktrees = [primary_wt, *extra_wts]
         with ThreadPoolExecutor(max_workers=len(worktrees)) as pool:
             futures = [pool.submit(run_on, wt, queue) for wt in worktrees]
