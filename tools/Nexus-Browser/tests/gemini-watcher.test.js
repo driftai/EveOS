@@ -63,7 +63,7 @@ test('Gemini waits for framework state to enable the send control after text ins
 
 function adapterFixture() {
   const filename = require.resolve('../extension/content/gemini.js');
-  let now = 5000, bridge;
+  let now = 5000, bridge, listener;
   const timers = new Set(), messages = [], events = [];
   const composer = { text: '', dispatchEvent(event) { events.push(event.type); } };
   const state = { generating: false, rows: ['old answer'], control: null };
@@ -77,10 +77,10 @@ function adapterFixture() {
   const context = {
     window: {}, document: { body: {} }, Date: { now: () => now },
     KeyboardEvent: class { constructor(type) { this.type = type; } },
-    chrome: { runtime: { sendMessage(msg) { messages.push(msg); } } },
+    chrome: { runtime: { sendMessage(msg) { messages.push(msg); }, onMessage: { addListener(fn) { listener = fn; } } } },
     BrowserAiBridgeGeminiInput: input,
-    BrowserAiBridgeGeminiAnswer: { assistantNodes: () => state.rows, getTurnAssistantText: rows => rows.at(-1) },
-    BrowserAiBridgeProviderContentHelpers: { attachStandardBridgeListener(api) { bridge = api; } },
+    BrowserAiBridgeGeminiAnswer: { assistantNodes: () => state.rows, getTurnAssistantText: rows => rows.at(-1),
+      latestAssistantText: () => state.rows.at(-1) },
     MutationObserver: class {
       constructor(fn) { this.fn = fn; }
       observe() { observers.add(this.fn); }
@@ -89,9 +89,18 @@ function adapterFixture() {
     setInterval(fn) { timers.add(fn); return fn; }, clearInterval: fn => timers.delete(fn),
     setTimeout(fn, delay) { now += delay; fn(); }, clearTimeout() {}
   };
-  require('node:vm').runInNewContext(require('node:fs').readFileSync(filename, 'utf8'), context, { filename });
+  const load = file => require('node:vm').runInNewContext(require('node:fs').readFileSync(file, 'utf8'), context, { filename: file });
+  load(require.resolve('../extension/content/provider-content-helpers.js'));
+  const helpers = context.BrowserAiBridgeProviderContentHelpers;
+  const attach = helpers.attachStandardBridgeListener;
+  helpers.attachStandardBridgeListener = api => { bridge = api; attach(api); };
+  load(filename);
   return {
-    state, composer, messages, events, input, bridge,
+    state, composer, messages, events, input, bridge, helpers,
+    request(msg) { return new Promise(resolve => {
+      const pending = listener(msg, {}, resolve);
+      if (msg.type === 'send_prompt') assert.equal(pending, true);
+    }); },
     tick(ms) { now += ms; for (const fn of timers) fn(); },
     live() { return [timers.size, observers.size]; },
     submit(id) { return bridge.submitPrompt(id, 'offline fixture', { qualification: { exactOnce: true } }); }
@@ -156,5 +165,67 @@ test('only the latest Gemini request can finalize when no generating indicator a
   assert.deepEqual(f.messages.map(m => m.type), ['response_partial']);
   f.tick(1);
   assert.deepEqual(f.messages.map(m => [m.requestId, m.type]), [['second', 'response_partial'], ['second', 'response_final']]);
+  assert.deepEqual(f.live(), [0, 0]);
+});
+
+test('the shared bridge preserves Gemini qualification, propagates rejection and reports capture state', async () => {
+  const f = adapterFixture();
+  assert.equal((await f.request({ type: 'bridge_ping' })).adapter, 'gemini');
+  f.state.generating = true;
+  const active = await f.request({ type: 'capture_latest' });
+  assert.deepEqual([active.text, active.generationState, active.completenessHint], ['old answer', 'active', 'unknown']);
+  f.state.generating = false;
+  const idle = await f.request({ type: 'capture_latest' });
+  assert.deepEqual([idle.isGenerating, idle.completenessHint], [false, 'settled']);
+  const prompt = { type: 'send_prompt', requestId: 'blocked', text: 'fixture', qualification: { exactOnce: true } };
+  f.input.frontendFromUrl = () => 'aistudio';
+  let clicks = 0;
+  f.state.control = { click() { clicks++; } };
+  const denied = await f.request(prompt);
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /excluded from exact-once/);
+  assert.deepEqual(f.messages.map(m => [m.type, m.code, m.requestId, m.message]),
+    [['adapter_error', 'PROMPT_SEND_FAILED', 'blocked', denied.error]]);
+  assert.equal(clicks, 0);
+  assert.deepEqual(f.live(), [0, 0]);
+
+  let users = 2;
+  f.input.aiStudioUserTurnCount = () => users;
+  f.state.control.click = () => { clicks++; users++; };
+  const submitted = await f.request({ ...prompt, requestId: 'studio', qualification: null });
+  assert.equal(submitted.ok, true);
+  assert.equal(clicks, 1);
+  assert.deepEqual(f.events, []);
+  f.state.rows.push('studio answer');
+  f.input.submissionReady = () => true;
+  f.tick(1);
+  f.tick(1500);
+  assert.equal(f.messages.at(-1).type, 'response_final');
+  assert.equal(f.messages.at(-1).requestId, 'studio');
+  assert.deepEqual(f.live(), [0, 0]);
+});
+
+test('shared provider activity ignores baseline turns, deduplicates updates and releases superseded observers', () => {
+  const f = adapterFixture();
+  const rows = ['old'];
+  const sessions = f.helpers.attachActivitySessionRuntime({
+    assistantTurns: () => rows,
+    snapshot: baseline => ({ events: rows.filter(row => !baseline.has(row)) }),
+    pingType: 'activity_ping', adapterName: 'fixture'
+  });
+  sessions.startSession('old');
+  f.tick(500);
+  assert.deepEqual(f.messages, []);
+  rows.push('intermediate');
+  f.tick(500); f.tick(500);
+  sessions.startSession('new');
+  assert.deepEqual(f.live(), [1, 1]);
+  rows.push('complete');
+  f.tick(500);
+  sessions.stopSession('new');
+  sessions.stopSession('new');
+  assert.deepEqual(f.messages.map(m => [m.requestId, m.final, m.activity.events]), [
+    ['old', false, ['intermediate']], ['new', false, ['complete']], ['new', true, ['complete']]
+  ]);
   assert.deepEqual(f.live(), [0, 0]);
 });
