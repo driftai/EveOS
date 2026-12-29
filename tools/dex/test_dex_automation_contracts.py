@@ -140,6 +140,40 @@ class DexAutomationContracts(unittest.TestCase):
         self.assertIn('pytest', cycle.command_for_test('tools/Piano-Auto-Player/tests/test_dex_gap_contracts.py'))
         self.assertIn('discover', cycle.command_for_test('tools/dex/test_demo_contracts.py'))
 
+    def test_quiet_efficient_defaults_in_repo_configs_and_usefulness_report(self):
+        import io
+        from contextlib import redirect_stdout
+
+        repo = HERE.parents[1]
+        npmrc = (repo / '.npmrc').read_text(encoding='utf-8')
+        self.assertIn('loglevel=silent', npmrc)
+        pytest_ini = (repo / 'tools/Piano-Auto-Player/pytest.ini').read_text(encoding='utf-8')
+        self.assertIn('-q', pytest_ini)
+        self.assertIn('-p no:cacheprovider', pytest_ini)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            probe_file = Path(tmp) / 'probes.jsonl'
+            rows = [
+                json.dumps({
+                    'path': f'js/a/f{i}.js', 'area': 'js/a', 'ordinal': i, 'line': i + 1,
+                    'verdict': 'SURVIVED', 'blob': 'b', 'origin': {'sourceWitness': 'w'},
+                    'ran': ['node --test ' + ('x' * 110)],
+                })
+                for i in range(12)
+            ]
+            probe_file.write_text('\n'.join(rows) + '\n', encoding='utf-8')
+            quiet_buf = io.StringIO()
+            with redirect_stdout(quiet_buf):
+                usefulness.report(probe_file)
+            quiet_out = quiet_buf.getvalue()
+            self.assertEqual(quiet_out.count('DEX_USEFUL survivor '), 8)
+            self.assertIn('+4 more survivors omitted', quiet_out)
+
+            verb_buf = io.StringIO()
+            with redirect_stdout(verb_buf):
+                usefulness.report(probe_file, verbose=True)
+            self.assertEqual(verb_buf.getvalue().count('DEX_USEFUL survivor '), 12)
+
 
 if __name__ == '__main__':
     unittest.main()

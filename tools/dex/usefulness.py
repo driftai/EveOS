@@ -240,18 +240,15 @@ def restore(worktree):
 
 
 def open_auto_worktree(root):
-    from usefulness_fast import open_auto_worktree as _open
-    return _open(root)
-
+    from usefulness_fast import open_auto_worktree as _open; return _open(root)
 def close_auto_worktree(root, wt):
-    from usefulness_fast import close_auto_worktree as _close
-    return _close(root, wt)
+    from usefulness_fast import close_auto_worktree as _close; return _close(root, wt)
 
 def cli(args):
     root = os.path.realpath(args.repo)
     sys.path.insert(0, str(HERE))
     if args.report_only:
-        return report(args.out)
+        return report(args.out, verbose=bool(getattr(args, 'verbose', False)))
     auto_wt = None if args.worktree else open_auto_worktree(root)
     worktree = args.worktree or auto_wt
     try:
@@ -312,7 +309,7 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
     jobs = (min(4, max(1, len(ready))) if req_jobs == 0 else max(1, req_jobs)) if auto_managed else 1
     run_probe_groups(root, worktree, args, env, origin, out, ready, started,
                      open_auto_worktree, close_auto_worktree, run_check, restore, probe_group, jobs=jobs)
-    report(out) if out.exists() else print('DEX_USEFUL no eligible probes completed; no rate established')
+    report(out, verbose=bool(getattr(args, 'verbose', False))) if out.exists() else print('DEX_USEFUL no eligible probes completed; no rate established')
 
 
 def record(ctx, probe, checks, verdict, caught=None, pinned=()):
@@ -399,7 +396,7 @@ def probe_one(ctx, checks, probe):
     record(ctx, probe, checks, verdict, caught, pinned)
 
 
-def report(out):
+def report(out, *, verbose=False):
     with Path(out).open(encoding='utf-8') as handle:
         rows = [json.loads(line) for line in handle]
     areas = {}
@@ -413,8 +410,13 @@ def report(out):
     total = [k for v in areas.values() for k in v]
     for name, kills in sorted(areas.items()) + [('ALL', total)]:
         print(f"DEX_USEFUL {name}: killed {sum(kills)}/{len(kills)} interval {wilson(sum(kills), len(kills))}")
-    for r in [r for r in rows if r['verdict'] == 'SURVIVED' and r.get('ran')][:20]:  # Extend a check that already runs it.
-        print(f"DEX_USEFUL survivor {r['path']}:{r.get('line')} extend: {', '.join(r['ran'])}")
+    surv = [r for r in rows if r['verdict'] == 'SURVIVED' and r.get('ran')]
+    limit = 20 if verbose else 8
+    for r in surv[:limit]:  # Extend a check that already runs it.
+        hints = [c if verbose else (c if len(c) <= 90 else c[:87] + '...') for c in r['ran'][:(3 if verbose else 2)]]
+        print(f"DEX_USEFUL survivor {r['path']}:{r.get('line')} extend: {', '.join(hints)}")
+    if len(surv) > limit:
+        print(f"DEX_USEFUL +{len(surv) - limit} more survivors omitted (pass --verbose or run `dex.py brief`)")
 
 def arguments(sub):
     p = sub.add_parser('useful', help='sampled statement-removal probes: observed vs verified')
@@ -431,5 +433,6 @@ def arguments(sub):
     p.add_argument('--criticality', choices=('CRITICAL', 'HIGH', 'STANDARD', 'LOW'), help='focus probes on one criticality tier')
     p.add_argument('--area', action='append', help='focus probes on one or more subsystem areas (repeatable)')
     p.add_argument('--recheck-survivors', action='append', help='recheck exact surviving/inconclusive (path, ordinal) probes from prior JSONL(s)')
+    p.add_argument('--verbose', '-v', action='store_true', help='show up to 20 full survivor commands (default: compact 8)')
 
 COMMAND = 'useful'

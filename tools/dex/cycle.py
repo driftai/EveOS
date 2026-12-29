@@ -104,6 +104,7 @@ def arguments(sub):
     p.add_argument('--no-prune', action='store_true', help='skip footprints.json pruning')
     p.add_argument('--no-cells', action='store_true', help='skip refreshing dex:cells scoreboard')
     p.add_argument('--no-guards', action='store_true', help='skip genesis/repin/file-growth/file-size checks')
+    p.add_argument('--verbose', '-v', action='store_true', help='print per-test and per-guard details (default: compact summary)')
 
 
 def cli(args):
@@ -128,6 +129,9 @@ def cli(args):
             results = list(pool.map(lambda p: _run_test_fast(root, p, env), tests))
         failed = [r for r in results if r['code'] != 0]
         print(f"DEX_CYCLE_TESTS ok={len(results) - len(failed)}/{len(results)} elapsed={time.monotonic() - t0:.2f}s")
+        if getattr(args, 'verbose', False):
+            for item in results:
+                print(f"  {'OK  ' if item['code'] == 0 else 'FAIL'} ({item['seconds']}s) {item['path']}")
         if failed:
             for item in failed:
                 print(f"FAIL ({item['code']}) {item['path']} ({item['seconds']}s):\n{_tail(item['output'])}")
@@ -154,7 +158,8 @@ def cli(args):
 
     if not args.no_prune:
         pruned = prune_footprints(root)
-        print(f"DEX_CYCLE_PRUNE before={pruned['before']} removed={pruned['removed']} after={pruned['after']}")
+        if pruned['removed'] or getattr(args, 'verbose', False):
+            print(f"DEX_CYCLE_PRUNE before={pruned['before']} removed={pruned['removed']} after={pruned['after']}")
 
     if args.recheck:
         recheck_areas = args.area or touched_areas

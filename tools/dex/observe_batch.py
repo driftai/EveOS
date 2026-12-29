@@ -288,7 +288,8 @@ def register_batch_args(cmd):
     cmd.add_argument('--jobs', type=int, default=0, help='parallel workers for --cmd/--batch-file (0 = auto up to 8)')
     cmd.add_argument('--verbose', '-v', action='store_true', help='print every passing item line (default: failures + 1-line summary)')
     cmd.add_argument('--quiet', '-q', action='store_true', help='accepted for compatibility (quiet summary is already the default)')
-    cmd.add_argument('--prune', action='store_true', help='prune dead/duplicate entries and superseded multi-file bundles from footprints.json')
+    cmd.add_argument('--prune', action='store_true', help='prune dead/duplicate entries from footprints.json (now default after batch observe; standalone supported)')
+    cmd.add_argument('--no-prune', action='store_true', help='skip automatic footprints.json pruning after batch observation')
 
 
 def cli_batch(args):
@@ -327,8 +328,9 @@ def cli_batch(args):
     print(f"DEX_OBSERVE_BATCH ok={ok_count}/{len(runs)} jobs={jobs} files={result['files']} "
           f"newlyObserved={result['newlyObserved']} retainedBlobs={result['retainedBlobs']} "
           f"saved={result['saved']} elapsed={time.monotonic() - t0:.2f}s")
-    if getattr(args, 'prune', False):
+    if not getattr(args, 'no_prune', False):
         from usefulness_fast import prune_footprints
         res = prune_footprints(root)
-        print(f"DEX_FOOTPRINTS_PRUNE before={res['before']} removed={res['removed']} after={res['after']}")
+        if res['removed'] or verbose:
+            print(f"DEX_FOOTPRINTS_PRUNE before={res['before']} removed={res['removed']} after={res['after']}")
     sys.exit(first_fail)

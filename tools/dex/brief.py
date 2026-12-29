@@ -201,18 +201,22 @@ def arguments(sub):
     p = sub.add_parser(COMMAND, help='Compact ROI, active survivor context + exports, and unrun file leads')
     p.add_argument('--repo', default='.')
     p.add_argument('--area', action='append', help='filter to one or more areas (repeatable)')
-    p.add_argument('--top', type=int, default=12, help='max survivors or unrun files to display (default 12)')
-    p.add_argument('--context', type=int, default=3, help='source context lines around each survivor (default 3)')
+    p.add_argument('--top', type=int, default=None, help='max survivors or unrun files to display (default 8; 20 with --verbose)')
+    p.add_argument('--context', type=int, default=None, help='source context lines around each survivor (default 2; 4 with --verbose)')
     p.add_argument('--unrun', action='store_true', help='show top low-ran% high-site product files instead of survivors')
     p.add_argument('--max-ran', type=float, default=25.0, help='max ran%% threshold for --unrun (default 25)')
+    p.add_argument('--verbose', '-v', action='store_true', help='expand survivor count and source context lines')
     p.add_argument('--json', action='store_true', help='emit structured JSON')
 
 
 def cli(args):
     root = Path(args.repo).resolve()
+    verbose = bool(getattr(args, 'verbose', False))
+    top = args.top if args.top is not None else (20 if verbose else 8)
+    context = args.context if args.context is not None else (4 if verbose else 2)
     roi, _, total_sites = load_roi(root, areas=args.area)
     if args.unrun:
-        items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=args.top)
+        items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=top)
         if args.json:
             print(json.dumps(dict(totalSites=total_sites, roi=roi[:10], unrun=items), indent=2))
             return
@@ -228,14 +232,14 @@ def cli(args):
 
     survivors, sources = active_survivors(root, areas=args.area)
     enriched = []
-    for row in survivors[:args.top]:
+    for row in survivors[:top]:
         fp = root / row['path']
         enriched.append(dict(
             path=row['path'], area=row['area'], line=row.get('line'), ordinal=row.get('ordinal'),
             kind=row.get('kind'), verdict=row.get('verdict'), sourceFile=row.get('sourceFile'),
             checks=(row.get('ran') or [])[:2],
             exports=extract_exports(fp, limit=8),
-            snippet=_snippet(fp, int(row.get('line') or 0), radius=args.context),
+            snippet=_snippet(fp, int(row.get('line') or 0), radius=context),
         ))
     if args.json:
         print(json.dumps(dict(totalSites=total_sites, roi=roi[:10], totalSurvivors=len(survivors),

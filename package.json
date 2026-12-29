@@ -272,6 +272,7 @@
     "dex:brief": "python -B tools/dex/dex.py brief",
     "dex:brief:unrun": "python -B tools/dex/dex.py brief --unrun",
     "dex:cycle": "python -B tools/dex/dex.py cycle",
+    "dex:cycle:recheck": "python -B tools/dex/dex.py cycle --recheck",
     "dex:leads": "python -B tools/dex/dex.py leads",
     "dex:find": "python -B tools/dex/dex.py find",
     "dex:useful": "python -B tools/dex/dex.py useful",
