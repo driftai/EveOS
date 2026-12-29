@@ -278,3 +278,86 @@ test('local qualification waiting does not extend grant or override owner stop',
  held.select();held.enable();held.cmd('pause');await held.sample(150000);
  a.equal(held.mode.snapshot().phase,'owner-paused');a.equal(held.calls.length,0);
 });
+
+test('legacy recovery rereads changed evidence and binds a settlement to the original arm and exact receipt',async()=>{
+ const path=require('node:path'),fs=require('node:fs'),vm=require('node:vm');
+ const filename=require.resolve('../legacy-recovery.cjs');
+ const files=new Map(),reads=[],module={exports:{}};
+ let revision=0;
+ const write=(name,value)=>{files.set(name,Buffer.from(typeof value==='string'?value:JSON.stringify(value)));revision++;};
+ const stat=name=>files.get(path.basename(name));
+ const disk={
+  existsSync:name=>!!stat(name),
+  statSync(name){
+   const bytes=stat(name);
+   return bytes&&{size:bytes.length,mtimeMs:revision,isFile:()=>true};
+  },
+  readFileSync(name,encoding){
+   const bytes=stat(name);
+   if(!bytes)throw Error('no such fixture');
+   reads.push(path.basename(name));
+   return encoding?bytes.toString(encoding):bytes;
+  }
+ };
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{
+  module,Buffer,AbortSignal,require(name){
+   if(name==='node:fs')return disk;
+   if(name===path.join('offline','runtime-config'))return {dataDir:()=>'offline',servicePort:()=>32123};
+   if(['node:path','node:crypto'].includes(name))return require(name);
+   throw Error('unexpected dependency '+name);
+  }
+ },{filename});
+ const sha=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+ const start=Date.parse('2026-01-01T00:00:00Z'),at=start+10000,expires=start+3600000;
+ const iso=ms=>new Date(ms).toISOString();
+ const message='Continue fixture';
+ const text=message+' [NovaWatch mission status] unfinished; automatic continuation attempt. '+
+  'Authorization remaining: 0h 59m 50s. Expires: '+iso(expires)+' (UTC). Continuation attempts remaining after this send: 2 / 3. '+
+  'Mission elapsed: 0h 0m 10s. Continue useful authorized work without stopping at intermediate milestones. Exhaustion does not mean completion.';
+ const armId='offline-arm',requestId='offline-request',id='user-row',roomId='offline-room';
+ const checkpoint={schema:'novawatch-legacy-recovery-checkpoint-v1',ownerPaused:false,missionState:'unfinished',
+  lockedUrl:binding.url,mission:'fixture',expires,allocatedAttempts:3,attemptsUsed:1,remainingAttempts:2,
+  configuredMessageLength:message.length,configuredMessageNormalizedSha256:sha(message),deliveredLength:text.length,
+  approvalAudit:{at:iso(start),armId},durableClaim:{at:iso(at),requestId,targetId:binding.tabId},
+  transportHold:{id:'pending'},chatHistoryWitness:{roomId,complete:true,userRow:{id,sent:iso(at+1)},
+   before:{sent:iso(start)},after:{sent:iso(at+30000)}}};
+ const audit='continuation-control-audit.jsonl',proof='legacy-recovery-evidence.json';
+ const evidence={checkpointHash:sha(JSON.stringify(checkpoint)),message,auditHash:sha('audit'),
+  row:{id,roomId,text,at:at+1,role:'user'}};
+ const read=module.exports.createRecoveryReader({directory:'offline',nexusRoot:'offline',clock:()=>at+40000,
+  fetcher:async()=>{throw Error('read-only fixture must not dispatch');}});
+ a.equal(read(),null);
+ write('legacy-recovery-checkpoint.json',checkpoint);
+ write(proof,'x'.repeat(131073));
+ a.equal(read(),null);a.equal(reads.length,0);
+ write(audit,'audit');
+ write(proof,{...evidence,row:{...evidence.row,text:text+' edited'}});
+ a.equal(read(),null);
+ write(proof,evidence);
+ const recovery=read(),mission={...checkpoint};
+ a.ok(recovery);a.equal(read(),recovery);
+ a.equal(recovery.shape({...binding,tabId:99}),null);
+ const restored=recovery.shape(binding);
+ a.equal(restored.settings.message,message);
+ a.equal(recovery.verifyRecovery(restored),true);
+ a.equal(recovery.verifyRecovery({...restored,allocatedAttempts:30}),false);
+ const preview=recovery.preview({binding,mission});
+ a.equal(preview.holdId,'pending');a.equal(preview.remaining,2);
+ a.equal(recovery.preview({binding,mission:{...mission,ownerPaused:true}}),null);
+ a.equal(await recovery.settle({binding,mission,approved:preview,approvalDeadline:at+40000}),null);
+ const grant='manual-qualification.json',ledger='dex-turn-ledger.jsonl';
+ const accepted={recurring:{grantId:armId},requestId,state:'accepted',recurringReceipt:sha(id)};
+ write(grant,{url:binding.url,pending:{id:'pending'}});write(ledger,accepted);
+ a.equal(recovery.settledFor(binding),null);
+ write(grant,{url:binding.url});write(ledger,{...accepted,recurringReceipt:sha('another-row')});
+ a.equal(recovery.settledFor(binding),null);
+ write(ledger,accepted);
+ const settled=recovery.settledFor(binding);
+ a.deepEqual([settled.requestId,settled.messageId],[requestId,id]);
+ a.equal(recovery.preview({binding,mission}),null);
+ write(audit,'replaced');
+ a.equal(recovery.verifyRecovery(restored),false);
+ a.equal(recovery.settledFor(binding),null);
+ write(proof,{...evidence,checkpointHash:'stale'});
+ a.equal(read(),null);
+});
