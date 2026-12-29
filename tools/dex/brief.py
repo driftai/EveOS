@@ -12,6 +12,7 @@ import csv
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +26,12 @@ JS_GLOBAL_RE = re.compile(r'\b(?:window|globalThis)\.([A-Z][A-Za-z0-9_$]{2,})\s*
 JS_EXPORTS_RE = re.compile(r'module\.exports\s*=\s*\{([^}]{1,400})\}', re.S)
 JS_ASSIGN_NS_RE = re.compile(r'Object\.assign\s*\(\s*(?:ns|window\.[A-Za-z0-9_$]+)\s*,\s*\{([^}]{1,400})\}', re.S)
 JS_FUNC_RE = re.compile(r'^\s*(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]{0,80})\)', re.M)
+DOM_ID_RE = re.compile(r"""(?:getElementById|getElement)\s*\(\s*['"]([A-Za-z0-9_:-]{2,64})['"]""")
+QUERY_SEL_RE = re.compile(r"""querySelector(?:All)?\s*\(\s*['"]([^'"]{2,80})['"]""")
+EVENT_RE = re.compile(r"""(?:addEventListener|new\s+CustomEvent)\s*\(\s*['"]([A-Za-z0-9_.:-]{2,64})['"]""")
+STORAGE_RE = re.compile(r"""localStorage\.(?:getItem|setItem|removeItem)\s*\(\s*['"]([A-Za-z0-9_.:-]{2,64})['"]""")
+FETCH_RE = re.compile(r"""fetch\s*\(\s*['"`]([^'"`\n]{2,90})['"`]""")
+WIN_READ_RE = re.compile(r'\b(?:window|globalThis)\.([A-Z][A-Za-z0-9_$]{2,40})\b')
 
 
 def extract_exports(file_path, limit=12):
@@ -197,13 +204,101 @@ def _snippet(file_path, line_no, radius=3):
     return [f"{'>>' if i == line_no else '  '}{i:4d}: {lines[i - 1][:118]}" for i in range(lo, hi + 1)]
 
 
+def _uniq(seq, limit=10):
+    out, seen = [], set()
+    for item in seq:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def inspect_file(root, rel_path):
+    """Build a compact ~12-line deterministic test-authoring card (saves reading full 400-line files)."""
+    base = Path(root).resolve()
+    norm = rel_path.replace('\\', '/').lstrip('./')
+    fp = base / norm
+    if not fp.is_file():
+        raise FileNotFoundError(f'File not found: {norm}')
+    text = fp.read_text(encoding='utf-8', errors='replace')
+    lines = text.splitlines()
+    cell_row = None
+    csv_path = base / 'data/runtime/dex-cells/cells.csv'
+    if csv_path.is_file():
+        with csv_path.open(encoding='utf-8') as fh:
+            for row in csv.DictReader(fh):
+                if row.get('cell') == norm:
+                    cell_row = row
+                    break
+    checks = []
+    fp_path = base / 'data/runtime/dex-observations/footprints.json'
+    if fp_path.is_file():
+        try:
+            data = json.loads(fp_path.read_text(encoding='utf-8')).get('checks', {})
+            hits = [(float(e.get('seconds') or 99), k) for k, e in data.items()
+                    if ' :: ' not in k and e.get('exit') == 0 and norm in (e.get('files') or {})]
+            hits.sort()
+            checks = [k for _, k in hits[:3]]
+        except (OSError, ValueError):
+            pass
+    return dict(
+        path=norm, area=area_of(norm), lines=len(lines),
+        sites=int(cell_row['sites']) if cell_row and cell_row.get('sites') else None,
+        ranPct=float(cell_row['ran_pct']) if cell_row and cell_row.get('ran_pct') else None,
+        guardedPct=float(cell_row['guarded_pct']) if cell_row and cell_row.get('guarded_pct') else None,
+        band=cell_row.get('band') if cell_row else None,
+        exports=extract_exports(fp, limit=14),
+        domIds=_uniq((m.group(1) for m in DOM_ID_RE.finditer(text)), 12),
+        selectors=_uniq((m.group(1) for m in QUERY_SEL_RE.finditer(text)), 10),
+        events=_uniq((m.group(1) for m in EVENT_RE.finditer(text)), 10),
+        storageKeys=_uniq((m.group(1) for m in STORAGE_RE.finditer(text)), 8),
+        fetchPaths=_uniq((m.group(1) for m in FETCH_RE.finditer(text)), 8),
+        globals=_uniq((m.group(1) for m in WIN_READ_RE.finditer(text)), 10),
+        checks=checks,
+    )
+
+
+def health_alerts(root):
+    """Return actionable self-catching alerts (overlap candidates, stale reviews/docs, orphan worktrees)."""
+    base = Path(root).resolve()
+    alerts = []
+    meta_path = base / 'data/runtime/dex-cells/cells.json'
+    if meta_path.is_file():
+        try:
+            summary = json.loads(meta_path.read_text(encoding='utf-8')).get('summary') or {}
+            ov = summary.get('overlapEvidence') or {}
+            states = ov.get('currentStates') or {}
+            cand = int(states.get('CANDIDATE') or 0)
+            unk = int(states.get('HISTORY_UNKNOWN') or 0) + int(states.get('REASSESS') or 0)
+            pend = len(ov.get('pendingHistoricalReviews') or ())
+            if cand: alerts.append(f'newDuplicateCandidates={cand}')
+            if unk or pend: alerts.append(f'staleOverlapReviews={unk + pend}')
+            stale_docs = int((summary.get('docEvidence') or {}).get('staleReferences') or 0)
+            if stale_docs: alerts.append(f'staleDocRefs={stale_docs}')
+        except (OSError, ValueError):
+            pass
+    try:
+        proc = subprocess.run(['git', '-C', str(base), 'worktree', 'list', '--porcelain'],
+                              capture_output=True, text=True, timeout=5)
+        if proc.returncode == 0:
+            orphans = sum(1 for ln in proc.stdout.splitlines()
+                          if ln.startswith('worktree ') and 'dex-useful-wt-' in Path(ln[9:].strip()).name)
+            if orphans: alerts.append(f'orphanWorktrees={orphans}')
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return alerts
+
+
 def arguments(sub):
-    p = sub.add_parser(COMMAND, help='Compact ROI, active survivor context + exports, and unrun file leads')
+    p = sub.add_parser(COMMAND, help='Compact ROI, active survivor context + exports, unrun leads, and --inspect cards')
     p.add_argument('--repo', default='.')
     p.add_argument('--area', action='append', help='filter to one or more areas (repeatable)')
     p.add_argument('--top', type=int, default=None, help='max survivors or unrun files to display (default 8; 20 with --verbose)')
     p.add_argument('--context', type=int, default=None, help='source context lines around each survivor (default 2; 4 with --verbose)')
     p.add_argument('--unrun', action='store_true', help='show top low-ran% high-site product files instead of survivors')
+    p.add_argument('--inspect', action='append', metavar='PATH', help='emit compact test-authoring card(s) without reading full source')
     p.add_argument('--max-ran', type=float, default=25.0, help='max ran%% threshold for --unrun (default 25)')
     p.add_argument('--verbose', '-v', action='store_true', help='expand survivor count and source context lines')
     p.add_argument('--json', action='store_true', help='emit structured JSON')
@@ -211,6 +306,21 @@ def arguments(sub):
 
 def cli(args):
     root = Path(args.repo).resolve()
+    if getattr(args, 'inspect', None):
+        cards = [inspect_file(root, p) for p in args.inspect]
+        if args.json:
+            print(json.dumps(cards, indent=2))
+            return
+        for c in cards:
+            stat = f"sites={c['sites']} ran={c['ranPct']}% guarded={c['guardedPct']}% band={c['band']}" if c['sites'] is not None else 'unindexed'
+            print(f"DEX_INSPECT {c['path']} [{c['area']}] lines={c['lines']} {stat}")
+            for label, key in (('exports', 'exports'), ('globals', 'globals'), ('domIds', 'domIds'),
+                               ('selectors', 'selectors'), ('events', 'events'),
+                               ('storage', 'storageKeys'), ('fetch', 'fetchPaths'), ('checks', 'checks')):
+                if c[key]:
+                    print(f"  {label}: {', '.join(c[key])}")
+        return
+    alerts = health_alerts(root)
     verbose = bool(getattr(args, 'verbose', False))
     top = args.top if args.top is not None else (20 if verbose else 8)
     context = args.context if args.context is not None else (4 if verbose else 2)
@@ -218,8 +328,10 @@ def cli(args):
     if args.unrun:
         items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=top)
         if args.json:
-            print(json.dumps(dict(totalSites=total_sites, roi=roi[:10], unrun=items), indent=2))
+            print(json.dumps(dict(alerts=alerts, totalSites=total_sites, roi=roi[:10], unrun=items), indent=2))
             return
+        if alerts:
+            print(f"DEX_BRIEF_HEALTH {' '.join(alerts)}")
         print(f"DEX_BRIEF_ROI totalSites={total_sites}")
         for r in roi[:8]:
             c = f"{r['catchKilled']}/{r['catchMeasured']} ({r['catchPct']}%)" if r['catchMeasured'] else 'unprobed'
@@ -242,9 +354,11 @@ def cli(args):
             snippet=_snippet(fp, int(row.get('line') or 0), radius=context),
         ))
     if args.json:
-        print(json.dumps(dict(totalSites=total_sites, roi=roi[:10], totalSurvivors=len(survivors),
+        print(json.dumps(dict(alerts=alerts, totalSites=total_sites, roi=roi[:10], totalSurvivors=len(survivors),
                               sources=sources, survivors=enriched), indent=2))
         return
+    if alerts:
+        print(f"DEX_BRIEF_HEALTH {' '.join(alerts)}")
     print(f"DEX_BRIEF_ROI totalSites={total_sites}")
     for r in roi[:8]:
         c = f"{r['catchKilled']}/{r['catchMeasured']} ({r['catchPct']}%)" if r['catchMeasured'] else 'unprobed'

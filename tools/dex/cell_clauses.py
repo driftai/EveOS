@@ -92,8 +92,14 @@ def _source_consumers(view, path):
                 and view.rows[e['source']]['path'] != path})
 
 
+def _modular_family(path):
+    """Group same-folder dotted modular splits (e.g. foo.js + foo.part.js) as one logical owner."""
+    p = PurePosixPath(path)
+    return (str(p.parent), p.stem.lower().split('.', 1)[0])
+
+
 def fragmentation_leads(snap, view):
-    """Detect subsystems with >=3 non-test cells claiming the same authority role without layered wrapping."""
+    """Detect subsystems with >=3 distinct non-test owners claiming the same authority role without layered wrapping."""
     from usefulness import area
     buckets = defaultdict(list)
     for path in sorted(snap.by_path):
@@ -111,12 +117,19 @@ def fragmentation_leads(snap, view):
         unlinked = [p for p in paths if not any(_connected(view, p, q) for q in paths if q != p)]
         if len(unlinked) < 3:
             continue
-        chosen = sorted(unlinked, key=lambda p: (-_source_consumers(view, p), p))[:4]
+        # Collapse same-directory dotted modular splits (450-line splits) into one representative owner.
+        by_family = {}
+        for p in sorted(unlinked, key=lambda item: (-_source_consumers(view, item), len(item), item)):
+            by_family.setdefault(_modular_family(p), p)
+        owners = list(by_family.values())
+        if len(owners) < 3:
+            continue
+        chosen = sorted(owners, key=lambda p: (-_source_consumers(view, p), p))[:4]
         top_crit = min((criticality(p, 'source-candidate') for p in chosen), key=CRITICALITY_ORDER.__getitem__)
         leads.append(dict(
             kind='fragmentation', paths=chosen, status='CANDIDATE', criticality=top_crit,
-            area=sub, authorityRole=role, competingCount=len(unlinked),
-            signal=f"{len(unlinked)} unlinked '{role}' cells in {sub} claim overlapping authority without shared wrapping.",
+            area=sub, authorityRole=role, competingCount=len(owners),
+            signal=f"{len(owners)} unlinked '{role}' owners in {sub} claim overlapping authority without shared wrapping.",
             nextStep='Verify whether responsibilities are cleanly partitioned or should converge behind one authoritative owner.'))
     return leads
 

@@ -11,6 +11,7 @@ staged cell's ID follows from the commit that adds it (living_identity.py). What
 A check that loses assertions is reported but not blocked: rewrites legitimately move them.
 """
 import json
+import os
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -138,7 +139,53 @@ def cross_system_deletion_problems(repo, rows, retirements):
     return problems, notes
 
 
-def review(repo, lane_check=True, cross_system_check=True):
+def staged_duplicate_notes(repo, rows):
+    """Fast non-blocking advisory note when staged files introduce brand-new duplicate blocks."""
+    if os.environ.get('DEX_ADMIT_NO_DUP') == '1':
+        return []
+    targets = [new for kind, _, new in rows
+               if kind in 'AMR' and PurePosixPath(new).suffix.lower() in CODE_SUFFIXES]
+    if not targets or len(targets) > 30:
+        return []
+    staged_texts = {}
+    for path in targets:
+        text = blob(repo, ':' + path)
+        if text and len(text) <= 65536:
+            staged_texts[path] = text
+    if not staged_texts:
+        return []
+    try:
+        from analyzer_evidence import _dup_blob
+        from dex_blob_cache import staged_new_duplicates
+        findings = staged_new_duplicates(repo, staged_texts, _dup_blob)
+    except Exception:
+        return []
+    if not findings:
+        return []
+    reviewed_pairs = set()
+    try:
+        raw = blob(repo, ':tools/dex/duplicate_reviews.json') or blob(repo, 'HEAD:tools/dex/duplicate_reviews.json')
+        if raw:
+            for item in json.loads(raw).get('reviews', ()):
+                paths = list(item.get('sources') or ())
+                if item.get('replacement'):
+                    paths.append(item['replacement'])
+                for i, a in enumerate(paths):
+                    for b in paths[i + 1:]:
+                        reviewed_pairs.add(tuple(sorted((a, b))))
+    except Exception:
+        pass
+    notes = []
+    for a, b, shared in findings:
+        if tuple(sorted((a, b))) in reviewed_pairs:
+            continue
+        notes.append(f'new-duplicate: {a} <-> {b} ({shared} shared windows) — consider sharing a helper before committing')
+        if len(notes) >= 4:
+            break
+    return notes
+
+
+def review(repo, lane_check=True, cross_system_check=True, dup_check=True):
     problems, notes = [], []
     rows = staged(repo)
     if not rows:
@@ -165,6 +212,8 @@ def review(repo, lane_check=True, cross_system_check=True):
         cs_problems, cs_notes = cross_system_deletion_problems(repo, rows, retirements)
         problems += cs_problems
         notes += cs_notes
+    if dup_check:
+        notes += staged_duplicate_notes(repo, rows)
     if lane_check:
         for path in unlaned(repo, added):
             problems.append(f'{path} is a new check no lane runs; add it to a lane (a package.json check chain or a discovered test directory)')

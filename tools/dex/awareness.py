@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -10,7 +11,8 @@ import sys
 from ledger import validate
 from snapshot import snapshot
 from ledger_genesis import canonical, profiles_from_draft
-from relationships import connected_browser_roles, inspect, literal_browser_roles
+from relationships import GENERIC, LITERAL, connected_browser_roles, inspect, literal_browser_roles, resolve
+import re
 
 SCHEMA = 'eveos.dex.awareness.v1'
 # Graph construction and its identity/classification inputs, not consumers of a built graph.
@@ -52,6 +54,57 @@ def review_entry(row, entries, nodes):
     return entry
 
 
+def _extract_py_raw(text):
+    """Pure AST + literal extraction matching relationships.inspect for .py blobs."""
+    literals = [m[1] for m in LITERAL.finditer(text)]
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return [False, [], [], False, literals]
+    raw_names = {n.name for n in tree.body
+                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not n.name.startswith('_')}
+    keys = sorted({k for name in raw_names if len(k := re.sub(r'[^a-z0-9]', '', name.lower())) >= 6 and k not in GENERIC})
+    imports, dyn = [], False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.append(alias.name.replace('.', '/'))
+        elif isinstance(node, ast.ImportFrom):
+            module = (node.module or '').replace('.', '/')
+            prefix = ('./' + '../' * (node.level - 1)) if node.level else ''
+            if module:
+                imports.append(prefix + module)
+            for alias in node.names:
+                if alias.name != '*':
+                    imports.append(prefix + (module + '/' if module else '') + alias.name)
+        elif isinstance(node, ast.Call):
+            callee = node.func
+            if ((isinstance(callee, ast.Name) and callee.id in {'__import__', 'import_module'})
+                    or (isinstance(callee, ast.Attribute) and callee.attr == 'import_module')):
+                dyn = True
+    return [True, keys, sorted(set(imports)), dyn, literals]
+
+
+def _inspect_py_from_raw(path, raw, paths, category):
+    ok, keys, imports, dyn, literals = raw
+    edges, flags = set(), set()
+    def add(value, kind):
+        found = resolve(paths, path, value, relative=False)
+        if len(found) > 1: flags.add('ambiguous-reference')
+        if not found and value.startswith('.'): flags.add('unresolved-relative-reference')
+        for dest in found: edges.add((dest, kind))
+    if not ok:
+        flags.add('python-parse-unavailable')
+    else:
+        for value in imports: add(value, 'python-import-candidate')
+        if dyn: flags.add('dynamic-module-reference-candidate')
+        flags.add('python-static-only')
+    lit_kind = ('test-reference-candidate' if category == 'test-candidate' else
+                'documentation-reference-candidate' if category == 'documentation' else 'literal-reference-candidate')
+    for value in literals: add(value, lit_kind)
+    return sorted(edges), keys, sorted(flags)
+
+
 def build_graph(root, ref, draft, profiles, *, observe=None):
     commit, tree, entries = snapshot(root,ref)
     validate(draft)
@@ -67,14 +120,15 @@ def build_graph(root, ref, draft, profiles, *, observe=None):
     total=0
     env={k:v for k,v in os.environ.items() if not k.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0',GIT_NO_REPLACE_OBJECTS='1')
+    raw_blobs = []
     with subprocess.Popen(['git','-C',str(root),'cat-file','--batch'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
         try:
             for e in entries:
                 r,p=records[e.path],bypath[e.path]
                 if (r['oid'],r['mode'],r['id'])!=(e.oid,e.mode,p['id']): raise ValueError('Identity/object mismatch')
                 reason=read_reason(e,p)
-                flags=[]
                 if reason is None and total+e.size>BUDGET: reason='aggregate-budget-metadata-only'
+                text=None
                 if reason is None:
                     proc.stdin.write(e.oid.encode('ascii')+b'\n');proc.stdin.flush()
                     header=proc.stdout.readline().decode('ascii').split()
@@ -85,35 +139,46 @@ def build_graph(root, ref, draft, profiles, *, observe=None):
                     try: text=data.decode('utf-8-sig') if b'\0' not in data else None
                     except UnicodeDecodeError: text=None
                     if text is None: reason='nontext-metadata-only'
-                    else:
-                        links,names,flags=inspect(e.path,text,paths,p['category'])
-                        roles = set()
-                        if p['category'] in ('source-candidate', 'test-candidate'):
-                            roles, role_flags = literal_browser_roles(e.path,text)
-                            if p['category']=='test-candidate':
-                                # Fixtures can read a runtime global, not define its owner.
-                                roles = {role for role in roles if role[:2]==('global-function','read')}
-                                role_flags = {'global-function-lexical-candidate'} if roles else set()
-                            flags = sorted(set(flags) | role_flags)
-                            for family,action,name in roles:
-                                key = hashlib.sha256(name.encode()).hexdigest()
-                                browser_roles[family,key][action].add(r['id'])
-                        for target,kind in links: edges.add((r['id'],records[target]['id'],kind))
-                        if p['category']=='source-candidate':
-                            for name in names: keys[hashlib.sha256(name.encode()).hexdigest()].add(r['id'])
-                            if e.size: duplicate[e.oid].append(r['id'])
-                        if observe is not None:
-                            observe(r['id'],e,p,text,roles)
-                        reason='candidate-analysis'
-                nodes.append(dict(id=r['id'],path=e.path,oid=e.oid,mode=e.mode,category=p['category'],
-                                  subsystem=p['subsystem'],coverage=reason,flags=flags))
-                if r.get('parents'):
-                    nodes[-1]['declaredParentLineage'] = [dict(id=parent,recordSha256=hashlib.sha256(canonical(by_id[parent])).hexdigest())
-                                                            for parent in sorted(r['parents'])]
+                raw_blobs.append((e,r,p,reason,text))
             proc.stdin.close()
             if proc.wait()!=0: raise ValueError('Git object reader failed')
         except BaseException:
             proc.kill();raise
+    from dex_blob_cache import cached_browser_roles, cached_py_inspect_raw
+    py_items = [(e.oid, text) for e, _, _, reason, text in raw_blobs if reason is None and e.path.lower().endswith('.py')]
+    py_raw = cached_py_inspect_raw(root, py_items, _extract_py_raw)
+    role_items = [(e.oid, e.path, text) for e, _, p, reason, text in raw_blobs
+                  if reason is None and p['category'] in ('source-candidate', 'test-candidate')]
+    role_map = cached_browser_roles(root, role_items, literal_browser_roles)
+    for e, r, p, reason, text in raw_blobs:
+        flags = []
+        if reason is None:
+            if e.path.lower().endswith('.py'):
+                links, names, flags = _inspect_py_from_raw(e.path, py_raw[e.oid], paths, p['category'])
+            else:
+                links, names, flags = inspect(e.path, text, paths, p['category'])
+            roles = set()
+            if p['category'] in ('source-candidate', 'test-candidate'):
+                roles, role_flags = role_map[f'{e.oid}:{e.path}']
+                if p['category'] == 'test-candidate':
+                    roles = {role for role in roles if role[:2] == ('global-function', 'read')}
+                    role_flags = {'global-function-lexical-candidate'} if roles else set()
+                flags = sorted(set(flags) | role_flags)
+                for family, action, name in roles:
+                    key = hashlib.sha256(name.encode()).hexdigest()
+                    browser_roles[family, key][action].add(r['id'])
+            for target, kind in links: edges.add((r['id'], records[target]['id'], kind))
+            if p['category'] == 'source-candidate':
+                for name in names: keys[hashlib.sha256(name.encode()).hexdigest()].add(r['id'])
+                if e.size: duplicate[e.oid].append(r['id'])
+            if observe is not None:
+                observe(r['id'], e, p, text, roles)
+            reason = 'candidate-analysis'
+        nodes.append(dict(id=r['id'],path=e.path,oid=e.oid,mode=e.mode,category=p['category'],
+                          subsystem=p['subsystem'],coverage=reason,flags=flags))
+        if r.get('parents'):
+            nodes[-1]['declaredParentLineage'] = [dict(id=parent,recordSha256=hashlib.sha256(canonical(by_id[parent])).hexdigest())
+                                                    for parent in sorted(r['parents'])]
     role_edges, omitted_roles = connected_browser_roles(browser_roles)
     edges.update(role_edges)
     for node in nodes:

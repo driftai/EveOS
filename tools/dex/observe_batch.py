@@ -89,9 +89,13 @@ def run_isolated(root, argv, *, log_path=None, env_extra=None, carry_cases=()):
                 row['files'] = sorted(p for p, spans in js_ranges(root, dumps).items() if any(s[2] for s in spans))
                 rf = work / 'reads' / f'reads-node-{pid}.json'
                 row['reads'] = json.loads(rf.read_text(encoding='utf-8')) if rf.exists() else []
+        out_text = ''
+        if log_path is None and proc.returncode != 0:
+            out_text = (((proc.stdout or b'').decode('utf-8', errors='replace') + '\n'
+                         + (proc.stderr or b'').decode('utf-8', errors='replace'))[-4000:])
         return dict(argv=list(argv), label=' '.join(argv), code=proc.returncode, seconds=seconds,
                     py=py, js=js, reads=reads, cases=cases, case_counts=case_counts,
-                    import_ok=import_ok, carry_cases=tuple(carry_cases))
+                    import_ok=import_ok, carry_cases=tuple(carry_cases), output=out_text)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

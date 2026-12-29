@@ -276,8 +276,8 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
     from cell_clauses import CRITICALITY_ORDER
     crit_filter, area_filter = getattr(args, 'criticality', None), getattr(args, 'area', None)
     from usefulness_fast import drop_equivalent, recheck_sample, recheck_target_paths, run_probe_groups, spread_sample, stage_validated_probes
-    recheck = getattr(args, 'recheck_survivors', None)
-    target_paths = recheck_target_paths(recheck, areas=area_filter) if recheck else None
+    recheck, probe_dir = getattr(args, 'recheck_survivors', None), Path(root) / 'data/runtime/dex-useful'
+    target_paths = recheck_target_paths(recheck, areas=area_filter, probe_dir=probe_dir) if recheck else None
     try:
         pool = candidates(root, parser, args.budget, timings, args.max_checks,
                           areas=area_filter, criticality_filter=crit_filter, paths_filter=target_paths)
@@ -285,7 +285,7 @@ def _run_probes(args, root, worktree, *, auto_managed=False):
         pool = candidates(root, parser, args.budget, timings, args.max_checks)
     if crit_filter: pool = [r for r in pool if r.get('criticality') == crit_filter]
     if area_filter: pool = [r for r in pool if r.get('area') in set(area_filter)]
-    sample = recheck_sample(pool, recheck, areas=area_filter) if recheck else spread_sample(drop_equivalent(pool, worktree), args.per_area, args.seed, CRITICALITY_ORDER)
+    sample = recheck_sample(pool, recheck, areas=area_filter, probe_dir=probe_dir) if recheck else spread_sample(drop_equivalent(pool, worktree), args.per_area, args.seed, CRITICALITY_ORDER)
     env = dict(os.environ, DEX_OBSERVE='0', EVEOS_REQUIRE_FRESH_SMOKES='1')
     if configured and not env.get('DEX_TEST_PARSER'):
         p = Path(parser)

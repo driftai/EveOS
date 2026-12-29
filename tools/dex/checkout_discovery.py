@@ -96,14 +96,9 @@ class SourceMentions:
             self.matches[cid] = found
 
     @staticmethod
-    def focus(words):
-        return words-FILLER or words
-
-    def match(self, cid):
-        return self.matches.get(cid, ())
-
-    def bonus(self, cid):
-        return self.bonuses.get(cid, 0)
+    def focus(words): return words - FILLER or words
+    def match(self, cid): return self.matches.get(cid, ())
+    def bonus(self, cid): return self.bonuses.get(cid, 0)
 
 
 def script_parents(commands):
@@ -180,11 +175,14 @@ class CheckoutView:
             facts.setdefault(cid, {}).update(apiLiterals=routes, headings=headings, symbols=symbols,
                               truncated=bool(omitted), commands=[])
 
-        graph = build_graph(repo, self.commit, draft, None, observe=observe)
-        if operations:
-            graph, extra_kinds = loads.include_loads(graph)
-            self.dependency_kinds = KINDS | extra_kinds
-        self.graph, self.test_assets = graph, loads.asset_tests(ids)
+        if not queries and not operations:
+            from dex_blob_cache import cached_checkout_graph
+            graph, self.test_assets = cached_checkout_graph(repo, self.tree, 'plain', lambda: (build_graph(repo, self.commit, draft, None, observe=observe), loads.asset_tests(ids)))
+        else:
+            graph = build_graph(repo, self.commit, draft, None, observe=observe)
+            if operations: graph, extra_kinds = loads.include_loads(graph); self.dependency_kinds = KINDS | extra_kinds
+            self.test_assets = loads.asset_tests(ids)
+        self.graph = graph
         self.contexts, self.memberships, self.context_cells, _ = context_index(build(graph, edge_kinds=self.dependency_kinds))
         for node in graph['nodes']:
             cid = node['id']
@@ -234,12 +232,9 @@ class CheckoutView:
                     candidateCount=len(others), testCount=len(tests), tests=summarize(tests),
                     candidates=summarize(others), qualification=impact['qualification'])
 
-    def scripts(self, path, limit):
-        return sorted(set(self.rows[self.paths[path]]['advisory'].get('commands', [])))[:limit]
-
+    def scripts(self, path, limit): return sorted(set(self.rows[self.paths[path]]['advisory'].get('commands', [])))[:limit]
     def scripts_for(self, path, limit):
-        return dict(registeredScripts=self.scripts(path,limit),
-                    enclosingScripts=self.enclosing.get(self.paths[path],[])[:limit])
+        return dict(registeredScripts=self.scripts(path,limit), enclosingScripts=self.enclosing.get(self.paths[path],[])[:limit])
 
     def script_targets(self, name, limit):
         direct, nested = set(), set()

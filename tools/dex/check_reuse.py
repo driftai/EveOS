@@ -122,7 +122,7 @@ def port_overrides(root):
 def browser_context():
     """Bind browser settings without retaining endpoint credentials or raw paths."""
     settings = {name: value for name, value in os.environ.items()
-                if name.startswith(('PW_', 'PLAYWRIGHT_'))}
+                if name.startswith(('PW_', 'PLAYWRIGHT_')) and name not in ('PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD', 'PLAYWRIGHT_SKIP_BROWSER_GC', 'PLAYWRIGHT_DOWNLOAD_HOST')}
     # The shared browser launcher accepts CDP or browser WebSocket endpoints;
     # even an unchanged localhost endpoint can refer to different browser state.
     attached = any(value and name.endswith(('_CDP_ENDPOINT', '_BROWSER_WS_ENDPOINT'))

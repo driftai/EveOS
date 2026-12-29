@@ -1,18 +1,8 @@
 """Fast batch validation, route pruning, and parallel worktree helpers for `dex useful`."""
-import argparse
+import argparse, atexit, hashlib, json, os, random, re, shutil, subprocess, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
-import json
-import os
 from pathlib import Path
 from queue import Queue
-import random
-import re
-import shutil
-import subprocess
-import tempfile
-import threading
-import time
 
 
 NODE_BATCH_CHECK = (
@@ -41,38 +31,26 @@ def is_esm_source(path, text):
 
 def batch_valid(items, fallback_valid):
     """Validate Python in-process and CommonJS JS in one Node process; fall back cleanly for ESM."""
-    results = [False] * len(items)
-    cjs_indices, cjs_payload = [], []
+    results, cjs_indices, cjs_payload = [False] * len(items), [], []
     for idx, (path, text) in enumerate(items):
         if path.endswith('.py'):
-            try:
-                compile(text, path, 'exec')
-                results[idx] = True
-            except SyntaxError:
-                results[idx] = False
+            try: compile(text, path, 'exec'); results[idx] = True
+            except SyntaxError: results[idx] = False
         elif is_esm_source(path, text):
             results[idx] = fallback_valid(path, text)
         else:
-            cjs_indices.append(idx)
-            cjs_payload.append([path, text])
+            cjs_indices.append(idx); cjs_payload.append([path, text])
     if cjs_payload:
         try:
-            proc = subprocess.run(
-                ['node', '-e', NODE_BATCH_CHECK],
-                input=json.dumps(cjs_payload),
-                text=True,
-                capture_output=True,
-                timeout=60,
-            )
+            proc = subprocess.run(['node', '-e', NODE_BATCH_CHECK], input=json.dumps(cjs_payload),
+                                  text=True, capture_output=True, timeout=60)
             parsed = json.loads(proc.stdout) if proc.returncode == 0 else None
         except (OSError, ValueError, subprocess.SubprocessError):
             parsed = None
         if isinstance(parsed, list) and len(parsed) == len(cjs_indices):
-            for idx, ok in zip(cjs_indices, parsed):
-                results[idx] = bool(ok)
+            for idx, ok in zip(cjs_indices, parsed): results[idx] = bool(ok)
         else:
-            for idx, (path, text) in zip(cjs_indices, cjs_payload):
-                results[idx] = fallback_valid(path, text)
+            for idx, (path, text) in zip(cjs_indices, cjs_payload): results[idx] = fallback_valid(path, text)
     return results
 
 
@@ -102,83 +80,60 @@ def _py_test_module(probe):
 
 def select_routes(routes, budget, max_checks):
     """Pick highest-signal non-redundant routes within budget; drop static audits and redundant slices."""
-    def sort_key(row):
-        files = _node_test_files(row[-1])
-        return (1 if (files and len(files) > 1) else 0, row)
-
-    ranked = sorted(routes.values(), key=sort_key)
+    ranked = sorted(routes.values(), key=lambda r: (1 if ((f := _node_test_files(r[-1])) and len(f) > 1) else 0, r))
     runs, spent, single_tests, bundle_sets, py_suites, py_case_mods = [], 0.0, set(), [], set(), set()
     for row in ranked:
         seconds, probe = row[-3], row[-1]
-        if any(p in probe for p in NON_BEHAVIORAL_PINNERS):
-            continue
+        if any(p in probe for p in NON_BEHAVIORAL_PINNERS): continue
         files = _node_test_files(probe)
         if files:
-            if len(files) == 1 and files[0] in single_tests:
-                continue
+            if len(files) == 1 and files[0] in single_tests: continue
             if len(files) > 1:
-                if any(f in single_tests for f in files):
-                    continue
+                if any(f in single_tests for f in files): continue
                 fset = frozenset(files)
-                if any(len(fset & prev) * 2 >= min(len(fset), len(prev)) for prev in bundle_sets):
-                    continue
+                if any(len(fset & prev) * 2 >= min(len(fset), len(prev)) for prev in bundle_sets): continue
         py_kind, py_mod = _py_test_module(probe)
-        if py_kind == 'suite' and py_mod in py_suites:
+        if (py_kind == 'suite' and py_mod in py_suites) or (py_kind == 'case' and (py_mod in py_suites or py_mod in py_case_mods)):
             continue
-        if py_kind == 'case' and (py_mod in py_suites or py_mod in py_case_mods):
-            continue
-        if spent + seconds > budget:
-            continue
-        runs.append((seconds, probe))
-        spent += seconds
-        if files and len(files) == 1:
-            single_tests.add(files[0])
-        elif files and len(files) > 1:
-            bundle_sets.append(frozenset(files))
-        elif py_kind == 'suite' and py_mod:
-            py_suites.add(py_mod)
-        elif py_kind == 'case' and py_mod:
-            py_case_mods.add(py_mod)
-        if len(runs) >= max_checks:
-            break
+        if spent + seconds > budget: continue
+        runs.append((seconds, probe)); spent += seconds
+        if files and len(files) == 1: single_tests.add(files[0])
+        elif files and len(files) > 1: bundle_sets.append(frozenset(files))
+        elif py_kind == 'suite' and py_mod: py_suites.add(py_mod)
+        elif py_kind == 'case' and py_mod: py_case_mods.add(py_mod)
+        if len(runs) >= max_checks: break
     runs.sort()
     return [probe for _, probe in runs]
 
 
-def recheck_target_paths(recheck_files, areas=None):
-    """Extract the exact set of file paths that still have SURVIVED/INCONCLUSIVE probes."""
+def _recheck_keys(recheck_files, areas=None, probe_dir=None):
+    """Extract still-active SURVIVED/INCONCLUSIVE (path, ordinal) keys, skipping any killed in newer waves."""
     area_set = set(areas) if areas else None
     latest = {}
     for raw_path in recheck_files or ():
         path = Path(raw_path)
-        if not path.is_file():
-            continue
+        if not path.is_file(): continue
         for line in path.read_text(encoding='utf-8').splitlines():
-            if not line.strip():
-                continue
+            if not line.strip(): continue
             row = json.loads(line)
-            if area_set and row.get('area') not in area_set:
-                continue
+            if area_set and row.get('area') not in area_set: continue
             latest[(row['path'], int(row['ordinal']))] = row.get('verdict')
-    return {p for (p, _), verdict in latest.items() if verdict in ('SURVIVED', 'INCONCLUSIVE')}
+    targets = {k for k, v in latest.items() if v in ('SURVIVED', 'INCONCLUSIVE')}
+    if targets and probe_dir and Path(probe_dir).is_dir():
+        from cell_clauses import latest_area_probes
+        killed = {k for k, (_, v) in latest_area_probes(probe_dir).items() if v == 'KILLED'}
+        targets -= killed
+    return targets
 
 
-def recheck_sample(pool, recheck_files, areas=None):
+def recheck_target_paths(recheck_files, areas=None, probe_dir=None):
+    """Extract exact file paths that still have active SURVIVED/INCONCLUSIVE probes."""
+    return {p for p, _ in _recheck_keys(recheck_files, areas=areas, probe_dir=probe_dir)}
+
+
+def recheck_sample(pool, recheck_files, areas=None, probe_dir=None):
     """Select exact surviving/inconclusive (path, ordinal) targets from prior probe JSONL files."""
-    area_set = set(areas) if areas else None
-    latest = {}
-    for raw_path in recheck_files:
-        path = Path(raw_path)
-        if not path.is_file():
-            continue
-        for line in path.read_text(encoding='utf-8').splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            if area_set and row.get('area') not in area_set:
-                continue
-            latest[(row['path'], int(row['ordinal']))] = row.get('verdict')
-    targets = {key for key, verdict in latest.items() if verdict in ('SURVIVED', 'INCONCLUSIVE')}
+    targets = _recheck_keys(recheck_files, areas=areas, probe_dir=probe_dir)
     return sorted(
         (row for row in pool if (row['path'], int(row['unit']['ordinal'])) in targets),
         key=lambda r: (r['area'], r['path'], int(r['unit']['ordinal'])),
@@ -191,48 +146,33 @@ def prune_footprints(root):
     base = Path(root).resolve()
     with check_reuse_store.transaction(root) as (target, store):
         checks = store.get('checks') or {}
-        before = len(checks)
-        single_by_file, drop = {}, set()
+        before, single_by_file, drop = len(checks), {}, set()
         for key, row in checks.items():
-            if ' :: ' in key:
-                continue
+            if ' :: ' in key: continue
             files = _node_test_files(key)
             if files and len(files) == 1:
                 f = files[0]
-                if not (base / f).is_file():
-                    drop.add(key)
-                    continue
-                at = str(row.get('at') or '')
-                prev = single_by_file.get(f)
-                if prev is None:
-                    single_by_file[f] = (key, at)
-                elif at >= prev[1]:
-                    drop.add(prev[0])
-                    single_by_file[f] = (key, at)
-                else:
-                    drop.add(key)
+                if not (base / f).is_file(): drop.add(key); continue
+                at, prev = str(row.get('at') or ''), single_by_file.get(f)
+                if prev is None: single_by_file[f] = (key, at)
+                elif at >= prev[1]: drop.add(prev[0]); single_by_file[f] = (key, at)
+                else: drop.add(key)
         known_singles = set(single_by_file)
         for key in list(checks):
-            if key in drop or ' :: ' in key:
-                continue
+            if key in drop or ' :: ' in key: continue
             files = _node_test_files(key)
             if files and len(files) >= 5:
-                covered = sum(1 for f in files if f in known_singles)
-                missing = sum(1 for f in files if not (base / f).is_file())
-                if missing > 0 or covered * 2 >= len(files):
+                if any(not (base / f).is_file() for f in files) or sum(f in known_singles for f in files) * 2 >= len(files):
                     drop.add(key)
         if drop:
-            for key in drop:
-                checks.pop(key, None)
+            for key in drop: checks.pop(key, None)
             check_reuse_store.write(target, store)
         return dict(before=before, removed=len(drop), after=len(checks))
 
 
 def adaptive_timeout(base_timeout, baseline_seconds):
     """Bound hung mutants on fast unit tests without truncating legitimately slow browser smokes."""
-    if baseline_seconds is None:
-        return base_timeout
-    return min(float(base_timeout), max(12.0, float(baseline_seconds) * 6.0 + 8.0))
+    return base_timeout if baseline_seconds is None else min(float(base_timeout), max(12.0, float(baseline_seconds) * 6.0 + 8.0))
 
 
 def stage_validated_probes(staged, neutral_fn, bytes_fn, fallback_valid):
@@ -257,6 +197,42 @@ def stage_validated_probes(staged, neutral_fn, bytes_fn, fallback_valid):
 
 
 _WT_LOCK = threading.Lock()
+_ACTIVE_WTS = {}
+_PRUNED_ROOTS = set()
+
+
+def _cleanup_active_wts():
+    for wt, root in list(_ACTIVE_WTS.items()):
+        try:
+            close_auto_worktree(root, wt)
+        except Exception:
+            pass
+
+
+atexit.register(_cleanup_active_wts)
+
+
+def prune_stale_worktrees(root):
+    """Safely remove orphaned dex-useful-wt-* worktrees (unlinking NTFS node_modules junctions first)."""
+    removed = []
+    with _WT_LOCK:
+        proc = subprocess.run(['git', '-C', str(root), 'worktree', 'list', '--porcelain'], capture_output=True, text=True)
+        if proc.returncode != 0:
+            return removed
+        active = {os.path.normcase(os.path.realpath(w)) for w in _ACTIVE_WTS}
+        stale = []
+        for line in proc.stdout.splitlines():
+            if not line.startswith('worktree '): continue
+            wt_path = line[len('worktree '):].strip()
+            if 'dex-useful-wt-' in Path(wt_path).name and os.path.normcase(os.path.realpath(wt_path)) not in active:
+                stale.append(wt_path)
+    for wt_path in stale:
+        close_auto_worktree(root, wt_path)
+        removed.append(wt_path)
+    if stale:
+        with _WT_LOCK:
+            subprocess.run(['git', '-C', str(root), 'worktree', 'prune'], capture_output=True)
+    return removed
 
 
 def fast_worktree_add(root, wt):
@@ -267,7 +243,14 @@ def fast_worktree_add(root, wt):
 
 
 def open_auto_worktree(root):
+    norm_root = os.path.realpath(str(root))
+    with _WT_LOCK:
+        should_prune = norm_root not in _PRUNED_ROOTS
+        if should_prune: _PRUNED_ROOTS.add(norm_root)
+    if should_prune:
+        prune_stale_worktrees(norm_root)
     wt = Path(tempfile.mkdtemp(prefix='dex-useful-wt-'))
+    _ACTIVE_WTS[str(wt)] = norm_root
     try:
         fast_worktree_add(root, wt)
     except Exception:
@@ -281,6 +264,7 @@ def open_auto_worktree(root):
 
 
 def close_auto_worktree(root, wt):
+    _ACTIVE_WTS.pop(str(wt), None)
     nm = Path(wt) / 'node_modules'
     if nm.exists() or nm.is_symlink():
         (subprocess.run(['cmd', '/c', 'rmdir', str(nm)], capture_output=True) if os.name == 'nt' else nm.unlink())

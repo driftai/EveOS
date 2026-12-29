@@ -5,6 +5,8 @@ ceremony after writing or editing tests.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -40,8 +42,32 @@ def command_for_test(rel_path):
     return ['node', '--test', '--test-reporter=dot', p]
 
 
+def _helper_consumers(base, helper_paths):
+    """When a test helper under tests/helpers/ changes, find runnable tests referencing it."""
+    names = {Path(h).name for h in helper_paths} | {Path(h).stem for h in helper_paths if len(Path(h).stem) >= 6}
+    if not names:
+        return []
+    found = []
+    tests_dir = base / 'tests'
+    if not tests_dir.is_dir():
+        return []
+    for fp in tests_dir.rglob('*'):
+        if not fp.is_file():
+            continue
+        rel = fp.relative_to(base).as_posix()
+        if not is_runnable_test(rel):
+            continue
+        try:
+            txt = fp.read_text(encoding='utf-8', errors='ignore')
+        except OSError:
+            continue
+        if any(tok in txt for tok in names):
+            found.append(rel)
+    return found
+
+
 def discover_changed_tests(root, *, explicit=(), since=''):
-    """Find changed/untracked tests (or HEAD~1..HEAD when tree is clean)."""
+    """Find changed/untracked tests (and tests referencing changed helpers; HEAD~1..HEAD when tree is clean)."""
     base = Path(root).resolve()
     if explicit:
         return sorted({p.replace('\\', '/') for p in explicit if (base / p).is_file()})
@@ -67,7 +93,12 @@ def discover_changed_tests(root, *, explicit=(), since=''):
                 ['git', '-C', str(base), 'diff', '--name-only', 'HEAD~1..HEAD'], text=True, stderr=subprocess.PIPE
             )
             candidates = [line.strip() for line in out.splitlines() if line.strip()]
-    return sorted({c.replace('\\', '/') for c in candidates if is_runnable_test(c) and (base / c).is_file()})
+    normed = [c.replace('\\', '/') for c in candidates]
+    runnable = {c for c in normed if is_runnable_test(c) and (base / c).is_file()}
+    helpers = [c for c in normed if ('/helpers/' in '/' + c or '/fixtures/' in '/' + c) and (base / c).is_file()]
+    if helpers:
+        runnable.update(_helper_consumers(base, helpers))
+    return sorted(runnable)
 
 
 def _tail(text, max_lines=18):
@@ -124,27 +155,25 @@ def cli(args):
     env_extra = {'DEX_TEST_PARSER': flow} if flow and not os.environ.get('DEX_TEST_PARSER') else None
 
     if tests:
+        # Single-pass parallel run + observe (avoids executing every changed test twice).
         workers = max(1, min(args.jobs, len(tests)))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda p: _run_test_fast(root, p, env), tests))
-        failed = [r for r in results if r['code'] != 0]
-        print(f"DEX_CYCLE_TESTS ok={len(results) - len(failed)}/{len(results)} elapsed={time.monotonic() - t0:.2f}s")
-        if getattr(args, 'verbose', False):
-            for item in results:
-                print(f"  {'OK  ' if item['code'] == 0 else 'FAIL'} ({item['seconds']}s) {item['path']}")
-        if failed:
-            for item in failed:
-                print(f"FAIL ({item['code']}) {item['path']} ({item['seconds']}s):\n{_tail(item['output'])}")
-            sys.exit(failed[0]['code'])
-
-        # Stage 2: batch observe in-process (zero temp batch files)
         witness = check_reuse.source_witness(root)
         argvs = [command_for_test(p) for p in tests]
         with ThreadPoolExecutor(max_workers=workers) as pool:
             runs = list(pool.map(lambda argv: observe_batch.run_isolated(root, argv, env_extra=env_extra), argvs))
+        failed = [(p, r) for p, r in zip(tests, runs) if r['code'] != 0]
+        print(f"DEX_CYCLE_TESTS ok={len(runs) - len(failed)}/{len(runs)} elapsed={time.monotonic() - t0:.2f}s")
+        if getattr(args, 'verbose', False):
+            for p, r in zip(tests, runs):
+                print(f"  {'OK  ' if r['code'] == 0 else 'FAIL'} ({r['seconds']}s) {p}")
+        if failed:
+            for p, r in failed:
+                print(f"FAIL ({r['code']}) {p} ({r['seconds']}s):\n{_tail(r.get('output', ''))}")
+            sys.exit(failed[0][1]['code'])
+
         source_ok = witness is not None and check_reuse.source_witness(root) == witness
         obs = observe_batch.persist_batch(root, runs, source_ok=source_ok, flow_parser=flow)
-        print(f"DEX_CYCLE_OBSERVE ok={sum(r['code'] == 0 for r in runs)}/{len(runs)} "
+        print(f"DEX_CYCLE_OBSERVE ok={len(runs)}/{len(runs)} "
               f"files={obs['files']} newlyObserved={obs['newlyObserved']} saved={obs['saved']}")
         touched_areas = sorted({
             area_of(p)
@@ -185,14 +214,17 @@ def cli(args):
                 sys.exit(proc.returncode)
 
     if not args.no_cells:
-        proc = subprocess.run([sys.executable, '-B', str(HERE / 'dex.py'), 'cells', '--repo', root],
-                              cwd=root, env=env, capture_output=True, text=True)
-        for line in (proc.stdout or '').splitlines():
+        import cell_report
+        buf = io.StringIO()
+        c_args = argparse.Namespace(repo=Path(root), ref='HEAD', flow_parser=Path(flow) if flow else None,
+                                    out=None, cell=None, area=None, worst=None, history=False, json=False)
+        with redirect_stdout(buf):
+            cell_report.cli(c_args)
+        for line in buf.getvalue().splitlines():
             if line.startswith(('DEX_DEXTERITY', 'DEX_CELLS', 'DEX_TREND', 'DEX_PROBE_SAMPLE', 'DEX_CALIBRATION')):
                 print(line)
-        if proc.returncode != 0:
-            print(_tail(proc.stderr))
-            sys.exit(proc.returncode)
+            elif line.startswith('DEX_OVERLAP') and ('CANDIDATE' in line or 'HISTORY_UNKNOWN' in line or 'REASSESS' in line):
+                print(line)
 
     if not args.no_guards:
         guards = [
@@ -201,9 +233,15 @@ def cli(args):
             ('file-growth', ['node', 'tools/smoke/first_party_file_growth_guard.js']),
             ('file-size', ['node', 'tools/smoke/first_party_file_size_smoke.js']),
         ]
-        for label, gcmd in guards:
+        def _run_guard(item):
+            label, gcmd = item
             proc = subprocess.run(gcmd, cwd=root, env=env, capture_output=True, text=True)
-            if proc.returncode != 0:
-                print(f"DEX_CYCLE_GUARD_FAIL {label}:\n{_tail((proc.stdout or '') + '\n' + (proc.stderr or ''))}")
-                sys.exit(proc.returncode)
-        print(f"DEX_CYCLE_GUARDS ok=4/4 elapsed={time.monotonic() - t0:.2f}s")
+            return label, proc.returncode, (proc.stdout or '') + '\n' + (proc.stderr or '')
+        with ThreadPoolExecutor(max_workers=len(guards)) as pool:
+            g_results = list(pool.map(_run_guard, guards))
+        failed_g = [g for g in g_results if g[1] != 0]
+        if failed_g:
+            for label, _, out_txt in failed_g:
+                print(f"DEX_CYCLE_GUARD_FAIL {label}:\n{_tail(out_txt)}")
+            sys.exit(failed_g[0][1])
+        print(f"DEX_CYCLE_GUARDS ok={len(guards)}/{len(guards)} elapsed={time.monotonic() - t0:.2f}s")

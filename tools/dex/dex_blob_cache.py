@@ -14,6 +14,7 @@ from pathlib import Path
 import sqlite3
 import struct
 import sys
+import zlib
 
 CACHE_PATH = Path('data/runtime/dex-cells/blob-cache.sqlite')
 _VERSIONS = {}
@@ -31,9 +32,21 @@ def _ver(kind, *module_names):
     return _VERSIONS[key]
 
 
+def _safe_repo_cache(repo):
+    """Avoid creating untracked data/runtime files inside synthetic git repos lacking .gitignore."""
+    base = Path(repo)
+    if (base / CACHE_PATH).is_file() or (base / 'data' / 'runtime').is_dir():
+        return True
+    gi = base / '.gitignore'
+    try:
+        return gi.is_file() and 'data/runtime' in gi.read_text(encoding='utf-8', errors='ignore')
+    except OSError:
+        return False
+
+
 @contextmanager
-def _connect(repo):
-    if os.environ.get('DEX_NO_BLOB_CACHE') == '1' or not repo:
+def _connect(repo, *, safe_only=False):
+    if os.environ.get('DEX_NO_BLOB_CACHE') == '1' or not repo or (safe_only and not _safe_repo_cache(repo)):
         yield None
         return
     path = Path(repo) / CACHE_PATH
@@ -201,6 +214,121 @@ def cached_tokens(snap, extract_fn):
                     bucket.add(path)
         _store(conn, 'tok', ver, added)
     return occurrences
+
+
+def cached_py_inspect_raw(repo, items, extract_fn):
+    """Cache pure Python AST import/def extraction by blob OID (resolved against paths by caller)."""
+    ver = _ver('pyinsp', 'awareness.py', 'relationships.py')
+    with _connect(repo, safe_only=True) as conn:
+        cached = _load(conn, 'pyinsp', ver)
+        added, out = {}, {}
+        for oid, text in items:
+            raw = cached.get(oid) or added.get(oid)
+            if raw is None:
+                data = extract_fn(text)
+                raw = json.dumps(data, separators=(',', ':')).encode('utf-8')
+                added[oid] = raw
+            out[oid] = json.loads(raw.decode('utf-8'))
+        _store(conn, 'pyinsp', ver, added)
+    return out
+
+
+def cached_browser_roles(repo, items, extract_fn):
+    """Cache pure literal_browser_roles(path, text) by (oid, path)."""
+    ver = _ver('brole', 'awareness.py', 'relationships.py')
+    with _connect(repo, safe_only=True) as conn:
+        cached = _load(conn, 'brole', ver)
+        added, out = {}, {}
+        for oid, path, text in items:
+            key = f'{oid}:{path}'
+            raw = cached.get(key) or added.get(key)
+            if raw is None:
+                roles, flags = extract_fn(path, text)
+                data = [[list(r) for r in sorted(roles)], sorted(flags)]
+                raw = json.dumps(data, separators=(',', ':')).encode('utf-8')
+                added[key] = raw
+            parsed = json.loads(raw.decode('utf-8'))
+            out[key] = ({tuple(r) for r in parsed[0]}, set(parsed[1]))
+        _store(conn, 'brole', ver, added)
+    return out
+
+
+def cached_checkout_graph(repo, tree, ver_tag, build_fn):
+    """Cache exact no-query, no-operations CheckoutView (graph, test_assets) by Git tree OID."""
+    ver = _ver('cgraph:' + ver_tag, 'awareness.py', 'relationships.py', 'checkout_discovery.py')
+    with _connect(repo, safe_only=True) as conn:
+        if conn is not None:
+            try:
+                row = conn.execute('SELECT val FROM blobs WHERE kind = ? AND ver = ? AND oid = ?',
+                                   ('cgraph', ver, tree)).fetchone()
+                if row:
+                    data = json.loads(zlib.decompress(row[0]).decode('utf-8'))
+                    return data['graph'], data['testAssets']
+            except (sqlite3.Error, ValueError, zlib.error):
+                pass
+        graph, test_assets = build_fn()
+        if conn is not None:
+            try:
+                blob = zlib.compress(json.dumps({'graph': graph, 'testAssets': test_assets},
+                                                separators=(',', ':')).encode('utf-8'), level=1)
+                with conn:
+                    conn.execute('DELETE FROM blobs WHERE kind = ? AND oid != ?', ('cgraph', tree))
+                    conn.execute('INSERT OR REPLACE INTO blobs (kind, ver, oid, val) VALUES (?, ?, ?, ?)',
+                                 ('cgraph', ver, tree, blob))
+            except sqlite3.Error:
+                pass
+        return graph, test_assets
+
+
+def staged_new_duplicates(repo, staged_texts, extract_fn, *, window=12, min_shared=8, max_group=6):
+    """Fast advisory check: detect brand-new duplicate window overlaps introduced by staged files."""
+    if not staged_texts:
+        return []
+    ver = _ver('dup', 'analyzer_evidence.py')
+    staged_digests = {}
+    for path, text in staged_texts.items():
+        _, digs = extract_fn(text)
+        if len(digs) >= min_shared:
+            staged_digests[path] = set(digs)
+    if not staged_digests:
+        return []
+    findings = []
+    paths = sorted(staged_digests)
+    for i, a in enumerate(paths):
+        for b in paths[i + 1:]:
+            shared = len(staged_digests[a] & staged_digests[b])
+            if shared >= min_shared:
+                findings.append((a, b, shared))
+    all_staged = set().union(*staged_digests.values())
+    with _connect(repo) as conn:
+        cached = _load(conn, 'dup', ver)
+    if not cached:
+        return findings
+    # Compare staged files against HEAD tracked blobs already in SQLite cache.
+    import subprocess
+    tree_out = subprocess.run(['git', '-C', str(repo), 'ls-tree', '-r', 'HEAD'],
+                              capture_output=True, text=True).stdout.splitlines()
+    for line in tree_out:
+        meta, _, path = line.partition('\t')
+        if not path or path in staged_digests:
+            continue
+        parts = meta.split()
+        if len(parts) < 3:
+            continue
+        raw = cached.get(parts[2])
+        if not raw:
+            continue
+        m = struct.unpack_from('<I', raw, 0)[0]
+        off = 4 + 4 * m
+        peer_digs = {raw[i:i + 16] for i in range(off, len(raw), 16)}
+        if not (peer_digs & all_staged):
+            continue
+        for spath, sdigs in staged_digests.items():
+            shared = len(sdigs & peer_digs)
+            if shared >= min_shared:
+                findings.append((spath, path, shared))
+    findings.sort(key=lambda x: (-x[2], x[0], x[1]))
+    return findings[:12]
 
 
 def cached_python_defs(snap, paths, extract_fn):

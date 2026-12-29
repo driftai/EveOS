@@ -150,7 +150,7 @@ def lane_coverage(snap):
     tracked = set(snap.by_path)
     named = defaultdict(list)
     for path in tracked:
-        named[PurePosixPath(path).name].append(path)
+        named[path.rsplit('/', 1)[-1]].append(path)
     covered = defaultdict(set)
     runners = {}
     for base, owner, command in package_scripts(snap):
@@ -177,10 +177,10 @@ def lane_coverage(snap):
                 if root not in {'.', '..'} and not root.startswith(('../', '/')):
                     # Direct children only: keep this heuristic conservative.
                     for path in tracked:
-                        name = PurePosixPath(path)
-                        if (posixpath.dirname(path) == root and name.suffix == '.py'
-                                and (name.name.startswith('test_') or name.name.endswith('_test.py'))):
-                            covered[path].add('pytest-directory:' + owner)
+                        if path.endswith('.py') and posixpath.dirname(path) == root:
+                            fname = path.rsplit('/', 1)[-1]
+                            if fname.startswith('test_') or fname.endswith('_test.py'):
+                                covered[path].add('pytest-directory:' + owner)
             for directory, pattern in DISCOVER.findall(part):
                 for path in discover_targets(base, directory, pattern, snap):
                     covered[path].add('unittest-discover:' + owner)

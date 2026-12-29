@@ -81,27 +81,28 @@ def token_index(snap):
 
 
 def reference_keys(path):
-    name = PurePosixPath(path).name
-    suffix = PurePosixPath(path).suffix.lower()
-    keys = {name}
-    if suffix in STEM_SUFFIXES:
-        keys.add(name.rsplit('.', 1)[0])
-    return keys
+    name = path.rsplit('/', 1)[-1]
+    dot = name.rfind('.')
+    if dot > 0 and name[dot:].lower() in STEM_SUFFIXES:
+        return {name, name[:dot]}
+    return {name}
 
 
 def references(snap, occurrences):
     """Tracked files naming a cell by basename, stem or dotted-module component."""
-    stems = Counter(name for path in snap.by_path for name in reference_keys(path) - {PurePosixPath(path).name})
+    key_map = {path: reference_keys(path) for path in snap.by_path}
+    stems = Counter(k for path, ks in key_map.items() for k in ks if k != path.rsplit('/', 1)[-1])
+    doc_paths = {p for p in snap.by_path if p.lower().endswith(('.md', '.rst', '.txt'))}
     rows = {}
-    for path in snap.by_path:
-        keys = reference_keys(path)
-        found = set().union(*(occurrences.get(key, set()) for key in keys)) - {path}
-        documents = sorted(p for p in found if PurePosixPath(p).suffix.lower() in ('.md', '.rst', '.txt'))
+    for path, keys in key_map.items():
+        name = path.rsplit('/', 1)[-1]
+        found = set().union(*(occurrences.get(key, ()) for key in keys))
+        found.discard(path)
         snap.referrers[path] = found
-        exact = occurrences.get(PurePosixPath(path).name, set()) - {path}
-        rows[path] = dict(referencingFiles=len(found), byBasename=len(exact), sample=sorted(found)[:3],
-                          documentationFiles=len(documents), keys=sorted(keys), ambiguousStem=any(stems[key] > 1 for key in keys),
-                          basis='TEXT_TOKEN_CANDIDATES')
+        exact = len(occurrences.get(name, ())) - (1 if path in occurrences.get(name, ()) else 0)
+        rows[path] = dict(referencingFiles=len(found), byBasename=exact, sample=sorted(found)[:3],
+                          documentationFiles=len(found & doc_paths), keys=sorted(keys),
+                          ambiguousStem=any(stems[key] > 1 for key in keys), basis='TEXT_TOKEN_CANDIDATES')
     return rows
 
 
