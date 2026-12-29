@@ -71,7 +71,6 @@
         playing: false,
         offset: 0,
         startedAt: 0,
-        pauseRequested: false,
         raf: 0,
         player: null
       };
@@ -134,9 +133,14 @@
     if (state.playing && keepOffset && ctx) {
       state.offset = Math.max(0, Math.min(durationFor(state), ctx.currentTime - state.startedAt));
     }
-    state.pauseRequested = keepOffset;
-    try { state.source?.stop(); } catch {}
+    const source = state.source;
+    finishReplay(state);
+    try { source?.stop(); } catch {}
+  }
+
+  function finishReplay(state) {
     state.source = null;
+    state.analyser = null;
     state.playing = false;
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = 0;
@@ -147,6 +151,7 @@
     }
     const canvas = state.player?.querySelector('canvas');
     if (canvas) drawBars(canvas, idleBars());
+    updatePlayerMetadata(state);
   }
 
   function updateReplayFrame(state) {
@@ -192,22 +197,13 @@
     analyser.connect(ctx.destination);
     state.source = source;
     state.analyser = analyser;
-    state.pauseRequested = false;
     state.playing = true;
     state.startedAt = ctx.currentTime - state.offset;
     source.onended = () => {
-      const paused = state.pauseRequested;
-      state.source = null;
-      state.playing = false;
-      if (!paused) state.offset = 0;
-      state.pauseRequested = false;
-      if (state.raf) cancelAnimationFrame(state.raf);
-      state.raf = 0;
-      const play = state.player?.querySelector('[data-gemini-audio-play]');
-      if (play) play.textContent = '▶';
-      const canvas = state.player?.querySelector('canvas');
-      if (canvas) drawBars(canvas, idleBars());
-      updatePlayerMetadata(state);
+      // A stopped source may finish after a seek or a quick pause/resume.
+      if (state.source !== source) return;
+      state.offset = 0;
+      finishReplay(state);
     };
     source.start(0, state.offset);
 
