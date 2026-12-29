@@ -39,7 +39,7 @@ test('one DIL assistant turn dispatches once despite late content-block reflow',
     },
     BrowserAiBridgeChatGptInput: { generationLooksActive: () => false }
   };
-  vm.runInNewContext(watcherSource, context, { filename: 'dex-provider-control.js' });
+  vm.runInNewContext(watcherSource, context, { filename: require.resolve('../extension/content/dex-provider-control.js') });
   const flush = () => {
     const next = timers.shift();
     assert.ok(next, 'watcher timer is scheduled');
@@ -95,7 +95,7 @@ test('background sends each content action once and injects each result ID once'
     clearTimeout,
     setInterval: () => 0
   };
-  vm.runInNewContext(bridgeSource, context, { filename: 'dex-provider-control-bridge.js' });
+  vm.runInNewContext(bridgeSource, context, { filename: require.resolve('../extension/dex-provider-control-bridge.js') });
   const bridge = context.BrowserAiBridgeDexProviderControlBridge;
   const sender = { tab: { id: 42, url: 'https://chatgpt.com/c/eve' } };
   const command = {
@@ -156,7 +156,7 @@ test('provider negative send acknowledgement is reported rather than mistaken fo
     clearTimeout,
     setInterval: () => 0
   };
-  vm.runInNewContext(bridgeSource, context, { filename: 'dex-provider-control-bridge.js' });
+  vm.runInNewContext(bridgeSource, context, { filename: require.resolve('../extension/dex-provider-control-bridge.js') });
   const bridge = context.BrowserAiBridgeDexProviderControlBridge;
   const run = bridge.handleContentMessage({
     type: 'dex_provider_command', providerId: 'chatgpt',
@@ -209,7 +209,7 @@ test('missing or ambiguous provider submission ACK is not mistaken for a deliver
     fetch: async () => ({ ok: true }),
     WebSocket: Socket, setTimeout, clearTimeout, setInterval: () => 0
   };
-  vm.runInNewContext(bridgeSource, context, { filename: 'dex-provider-control-bridge.js' });
+  vm.runInNewContext(bridgeSource, context, { filename: require.resolve('../extension/dex-provider-control-bridge.js') });
   const bridge = context.BrowserAiBridgeDexProviderControlBridge;
   const run = bridge.handleContentMessage({
     type: 'dex_provider_command', providerId: 'chatgpt',
@@ -236,4 +236,105 @@ test('missing or ambiguous provider submission ACK is not mistaken for a deliver
   bridge.handleServerMessage(response);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(injected.length, 1, 'unknown admission must never cause an automatic replay');
+});
+
+function geminiScanner() {
+  let now = 5000, active = false, listener, disconnected = false;
+  const pending = new Map(), sent = [], replies = [];
+  const node = { id: 'one', innerText: MARKER, getAttribute(key) { return key === 'data-message-id' ? this.id : null; } };
+  const context = {
+    window: {}, document: { body: {} }, Date: { now: () => now },
+    setTimeout(fn, delay) { pending.set(fn, delay); return fn; }, clearTimeout: fn => pending.delete(fn),
+    MutationObserver: class { observe() {} disconnect() { disconnected = true; } },
+    BrowserAiBridgeGeminiAnswer: { assistantNodes: () => [node], latestAssistantText: () => node.innerText },
+    BrowserAiBridgeGeminiInput: { generationLooksActive: () => active },
+    chrome: { runtime: {
+      onMessage: { addListener(fn) { listener = fn; }, removeListener(fn) { if (listener === fn) listener = null; } },
+      sendMessage(msg) {
+        sent.push(msg);
+        return new Promise((resolve, reject) => replies.push({ resolve, reject }));
+      }
+    } }
+  };
+  vm.runInNewContext(watcherSource, context, { filename: require.resolve('../extension/content/dex-provider-control.js') });
+  const api = context.BrowserAiBridgeDexProviderControlContent;
+  function tick(delay) {
+    assert.deepEqual([...pending.values()], [delay]);
+    const [run] = pending.keys();
+    pending.delete(run);
+    now += delay;
+    run();
+  }
+  return { api, node, sent, pending, tick, phase: () => api.diagnostics().phase,
+    generating(value) { active = value; },
+    request: msg => new Promise(resolve => listener(msg, {}, resolve)),
+    async reply(value) {
+      const { resolve, reject } = replies.shift();
+      if (value instanceof Error) reject(value); else resolve(value);
+      await new Promise(done => setImmediate(done));
+    },
+    dispose() {
+      api.dispose();
+      assert.equal(listener, null);
+      assert.equal(disconnected, true);
+      assert.equal(pending.size, 0);
+    }
+  };
+}
+
+test('Gemini scanner retries only confirmed non-dispatch and holds ambiguous deliveries across rescans', async () => {
+  const f = geminiScanner();
+  f.generating(true);
+  f.tick(250); f.tick(450);
+  assert.equal(f.sent.length, 0);
+  f.generating(false);
+  f.tick(500);
+  f.api.sample();
+  assert.equal(f.phase(), 'delivery-pending');
+  assert.equal(f.sent.length, 1);
+  await f.reply({ ok: false, retryable: true, dispatched: false });
+  f.tick(1200); f.tick(450);
+  assert.deepEqual(f.sent.map(m => [m.type, m.providerId, m.clientActionId]), [
+    ['dex_provider_command', 'gemini', 'gemini:message:one'],
+    ['dex_provider_command', 'gemini', 'gemini:message:one']
+  ]);
+  await f.reply({ ok: false, retryable: true, dispatched: true, code: 'RECEIPT_UNKNOWN' });
+  assert.equal(f.phase(), 'delivery-outcome-uncertain');
+  assert.equal(f.api.diagnostics().lastError, 'RECEIPT_UNKNOWN');
+  await f.request({ type: 'dex_provider_control_rescan' });
+  f.tick(25);
+  assert.equal(f.phase(), 'duplicate-suppressed');
+  f.node.id = 'two';
+  f.api.sample(); f.tick(450);
+  await f.reply(Error('relay disconnected'));
+  assert.equal(f.phase(), 'background-delivery-uncertain');
+  f.api.sample();
+  assert.equal(f.phase(), 'duplicate-suppressed');
+  assert.equal(f.sent.length, 3);
+  f.dispose();
+});
+
+test('scanner rejects an old worker epoch and never loops on a malformed repair reply', async () => {
+  const f = geminiScanner();
+  const ping = f.request({ type: 'dex_provider_control_worker_ping', workerEpoch: 'new' });
+  assert.equal(f.sent[0].workerEpoch, 'new');
+  await f.reply({ ok: true, workerEpoch: 'old' });
+  assert.equal((await ping).ok, false);
+  f.node.innerText = '[[DEX:CMD {broken}]]';
+  f.tick(250); f.tick(1800);
+  assert.equal(f.sent[1].type, 'dex_provider_command_malformed');
+  await f.reply({ ok: false, error: 'wrong tab' });
+  assert.equal(f.api.diagnostics().lastError, 'wrong tab');
+  f.node.id = 'repair';
+  f.api.sample(); f.tick(1800);
+  assert.equal(f.phase(), 'repair-followup-suppressed');
+  assert.equal(f.sent.length, 2);
+  f.node.id = 'corrected';
+  f.node.innerText = MARKER;
+  f.api.sample(); f.tick(450);
+  assert.equal(f.sent[2].clientActionId, 'gemini:message:corrected');
+  await f.reply({ ok: true, accepted: true });
+  assert.equal(f.phase(), 'localhost-admitted');
+  await f.request({ type: 'dex_provider_control_rescan' });
+  f.dispose();
 });
