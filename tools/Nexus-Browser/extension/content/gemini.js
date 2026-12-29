@@ -41,13 +41,13 @@
     return frontend === 'aistudio' && !isGenerating && submissionReady && hasResponse && sawGenerating !== false;
   }
 
-  function reportGenerationActivity(watcher, requestId, isGenerating, force = false) {
+  function reportGenerationActivity(watcher, requestId, isGenerating) {
     const stamp = Date.now();
     const state = isGenerating ? 'active' : 'idle';
     if (isGenerating) {
-      if (!force && watcher.lastGenerationState === 'active'
+      if (watcher.lastGenerationState === 'active'
           && stamp - watcher.lastHeartbeatAt < GENERATION_HEARTBEAT_MS) return;
-    } else if (!force && watcher.lastGenerationState !== 'active') {
+    } else if (watcher.lastGenerationState !== 'active') {
       return;
     }
     watcher.lastGenerationState = state;
@@ -95,7 +95,6 @@
         watcher.generatingEndedAt = 0;
       } else if (watcher.sawGenerating && !watcher.generatingEndedAt) {
         watcher.generatingEndedAt = Date.now();
-        reportGenerationActivity(watcher, requestId, false, true);
       }
 
       const { nodes, text } = currentText();
