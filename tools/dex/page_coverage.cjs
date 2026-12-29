@@ -5,9 +5,52 @@ if (OUT) {
   const pages = new WeakMap(); let n = 0;
   const start = (page) => {
     if (pages.has(page) || !page.coverage) return;
-    pages.set(page, page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {}));
+    const ready = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {});
+    const frames = new Map();
+    const observe = frame => {
+      if (!frame.parentFrame() || frames.has(frame) || !localURL(frame.url())) return;
+      const forget = () => frames.delete(frame);
+      frames.set(frame, attachFrame(page, frame, forget).catch(() => { forget(); return null; }));
+    };
+    page.on('framenavigated', observe);
+    pages.set(page, { ready, frames, observe });
     const close = page.close.bind(page);
     page.close = async (...args) => { await flush(page); return close(...args); };
+  };
+  const localURL = url => {
+    try {
+      const u = new URL(url);
+      return (u.protocol === 'file:' && !u.host) ||
+        (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname));
+    } catch (_) { return false; }
+  };
+  // Chromium exposes out-of-process frames as separate targets. Same-process
+  // frames have no independent session and stay covered by Playwright.
+  const attachFrame = async (page, frame, forget) => {
+    const client = await page.context().newCDPSession(frame);
+    client.once?.('close', forget);
+    try {
+      await Promise.all([client.send('Profiler.enable'),
+        client.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true }),
+        client.send('Debugger.enable')]);
+      return client;
+    } catch (error) { await client.detach(); throw error; }
+  };
+  const frameEntries = async pending => {
+    const client = await pending;
+    if (!client) return [];
+    try {
+      const { result } = await client.send('Profiler.takePreciseCoverage');
+      const scripts = await Promise.all(result.filter(s => localURL(s.url) && /\.[cm]?js$/i.test(new URL(s.url).pathname))
+        .map(async script => {
+          try {
+            const { scriptSource } = await client.send('Debugger.getScriptSource', { scriptId: script.scriptId });
+            return { url: script.url, source: scriptSource, functions: script.functions };
+          } catch (_) { return null; }
+        }));
+      return scripts.filter(Boolean);
+    } catch (_) { return []; }
+    finally { await client.detach().catch(() => {}); }
   };
   // The Piano server mounts its web directory at /assets/ on a variable port.
   // Other loopback services share that URL space. Only credit a unique source match.
@@ -20,20 +63,34 @@ if (OUT) {
       });
     return matches.length === 1 ? matches[0] : null;
   };
-  const toFile = ({ url, source }) => { try { const u = new URL(url);
-      if (u.protocol === 'file:') return require('url').fileURLToPath(u);
-      if (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname)) {
+  const toFile = ({ url, source }, verify) => {
+    try {
+      if (!localURL(url)) return null;
+      const u = new URL(url);
+      let file;
+      if (u.protocol === 'file:') file = require('url').fileURLToPath(u);
+      else {
         const pathname = decodeURIComponent(u.pathname);
         const asset = /^\/assets\/([\w.-]+\.m?js)$/i.exec(pathname);
-        return asset ? assetFile(asset[1], source) : path.join(ROOT, pathname);
+        if (asset) return assetFile(asset[1], source);
+        file = path.join(ROOT, pathname);
       }
-    } catch (_) {} return null; };
+      if (verify && (!path.resolve(file).startsWith(path.resolve(ROOT) + path.sep)
+          || fs.readFileSync(file, 'utf8') !== source)) return null;
+      return file;
+    } catch (_) { return null; }
+  };
   const flush = async (page) => {
-    const ready = pages.get(page);
-    if (!ready) return;
+    const state = pages.get(page);
+    if (!state) return;
     pages.delete(page);
-    try { await ready; const entries = await page.coverage.stopJSCoverage();
-      const result = entries.map(e => ({ url: toFile(e), functions: e.functions })).filter(e => e.url);
+    page.off('framenavigated', state.observe);
+    try {
+      const parts = await Promise.all([state.ready.then(() => page.coverage.stopJSCoverage()).catch(() => []),
+        ...Array.from(state.frames.values(), frameEntries)]);
+      const result = parts.flatMap((entries, i) => entries.map(e => ({
+        url: toFile(e, i > 0), functions: e.functions
+      }))).filter(e => e.url);
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });
         fs.writeFileSync(path.join(OUT, `page-${process.pid}-${Date.now()}-${n++}.json`), JSON.stringify({ result })); }
     } catch (_) {} };

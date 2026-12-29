@@ -45,6 +45,8 @@ class ExecutionObservations(unittest.TestCase):
         piano.mkdir(parents=True)
         (piano / 'app.js').write_bytes(b'play();\r\n')
         (piano / 'api.js').write_text('fetchSongs();')
+        (piano / 'frame.js').write_text('mount();')
+        (root / 'frame-host.js').write_text('original();')
         (root / 'assets').mkdir()
         (root / 'assets/api.js').write_text('other();')
         for folder in (piano, root / 'assets'):
@@ -55,7 +57,8 @@ class ExecutionObservations(unittest.TestCase):
 const entry = (url, source, count) => ({ url, source,
   functions: [{ ranges: [{ startOffset: 0, endOffset: 6, count }] }] });
 let closed = false;
-const page = {
+const page = Object.assign(new (require('node:events').EventEmitter)(), {
+  context: () => ctx,
   close: async () => { closed = true; },
   coverage: {
     startJSCoverage: async () => {},
@@ -73,8 +76,29 @@ const page = {
       ];
     }
   }
+});
+const ctx = { pages: () => closed ? [] : [page], on() {}, close: async () => page.close(),
+  async newCDPSession(frame) {
+    if (frame.local) throw Error('frame shares the main target');
+    let active = false;
+    const url = frame.url() + 'assets/frame.js';
+    return {
+      async detach() { active = false; },
+      async send(method, params) {
+        if (method === 'Profiler.startPreciseCoverage') active = params.detailed;
+        if (method === 'Profiler.takePreciseCoverage' && active && !closed)
+          return { result: [{ ...entry(url, null, 9), scriptId: 'one' },
+                            { ...entry(url, null, 10), scriptId: 'other' },
+                            { ...entry(frame.url() + 'frame-host.js', null, 11), scriptId: 'changed' },
+                            { ...entry(url, null, 12), scriptId: 'gone' }] };
+        if (method === 'Debugger.getScriptSource') {
+          if (params.scriptId === 'gone') throw Error('script unloaded');
+          return { scriptSource: params.scriptId === 'one' ? 'mount();' : 'different();' };
+        }
+      }
+    };
+  }
 };
-const ctx = { pages: () => closed ? [] : [page], on() {}, close: async () => page.close() };
 exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: async () => page,
   newContext: async () => ctx, close: async () => ctx.close() }), launchPersistentContext: async () => ctx };
 """)
@@ -83,6 +107,10 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
   const browser = await require('playwright').chromium.launch();
   const [context] = browser.contexts();
   const [page] = context.pages();
+  const frame = { url: () => 'http://127.0.0.1:41234/', parentFrame: () => ({}) };
+  page.emit('framenavigated', { ...frame, local: true });
+  page.emit('framenavigated', frame);
+  page.emit('framenavigated', frame);
   await %s.close();
   await browser.close();
 })();
@@ -104,6 +132,13 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
     @unittest.skipUnless(shutil.which('node'), 'Node required')
     def test_explicit_page_close_flushes_once_before_browser_close(self):
         self.assertEqual(self.page_ranges('page').get('js/dashboard.js'), [(0, 6, 7)])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node required')
+    def test_separate_frame_keeps_only_matching_script_once(self):
+        js = self.page_ranges('page')
+        self.assertEqual(js.get('tools/Piano-Auto-Player/web/frame.js'), [(0, 6, 9)])
+        self.assertNotIn('assets/frame.js', js)
+        self.assertNotIn('frame-host.js', js)
 
     def test_crlf_checkout_keeps_python_observation_on_committed_blob(self):
         root = self.repo()
