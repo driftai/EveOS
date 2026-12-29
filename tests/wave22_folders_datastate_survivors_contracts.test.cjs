@@ -134,15 +134,17 @@ test('bookmark-folders survivors: core ready, behavior scope keys, ghost recursi
 
 test('data-state survivors: scoped folder guard, helpers [], variants saveConfig, shared deleteKnowledgeBucket, clone alias/skip, base guard, captures knowledge, filters key, detached intent', () => {
     const warnings = [];
+    const getItemKeys = [];
     const lsMap = new Map([
         ['unrelated_key', 'ignored'],
         ['manga_wikiDataStore', '{"entries":[]}'],
+        ['anime_wikiDataStore', '{"entries":[]}'],
         ['api_manga_apiSearchCachePool', '{"queries":{}}'],
     ]);
     const localStorage = {
         get length() { return lsMap.size; },
         key: (i) => [...lsMap.keys()][i] ?? null,
-        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        getItem: (k) => { getItemKeys.push(k); return lsMap.has(k) ? lsMap.get(k) : null; },
         setItem: (k, v) => lsMap.set(k, String(v)),
         removeItem: (k) => lsMap.delete(k),
     };
@@ -165,19 +167,23 @@ test('data-state survivors: scoped folder guard, helpers [], variants saveConfig
 
     const ds = ctx.EveDataStore;
 
-    // 1. data-state.apply.scoped.folder.js:42 -> returns false when folderId missing
-    assert.equal(ds.Store.applyFolderState({ metadata: { workspaceId: 'main', categoryName: 'Manga', folderId: '' }, data: {} }), false);
+    // 1. data-state.apply.scoped.folder.js:42 -> returns false when folderId missing even with valid incomingTree
+    assert.equal(ds.Store.applyFolderState({
+        metadata: { workspaceId: 'main', categoryName: 'Manga', folderId: '' },
+        bookmarks: { links: [], folders: { 'main::Manga': { nodes: [{ id: 'f1', name: 'Root', parentId: null, order: 0 }], settings: {} } }, quickPins: [] },
+    }), false);
 
     // 2. data-state.apply.scoped.helpers.js:136 -> getFolderNodes returns [] on invalid tree
     assert.deepEqual([...ds.getFolderNodes(null)], []);
 
-    // 3. data-state.apply.scoped.variants.js:245 -> applyCardState invokes saveConfig()
+    // 3. data-state.apply.scoped.variants.js:245 -> applyCardState invokes saveConfig() exact count
+    savedConfigCalls = 0;
     ds.Store.applyCardState({
         schemaVersion: 1,
         metadata: { scopeType: 'card', workspaceId: 'main', categoryName: 'Manga' },
         bookmarks: { links: [], bookmarkFolders: {}, quickPins: [] },
     });
-    assert.ok(savedConfigCalls >= 1);
+    assert.equal(savedConfigCalls, 2);
 
     // 4. data-state.apply.shared.js:89 -> applyKnowledgeState scoped context calls deleteKnowledgeBucket -> removes localStorage keys
     ds.applyKnowledgeState({ scopedStorage: {} }, ['manga']);
@@ -185,16 +191,19 @@ test('data-state survivors: scoped folder guard, helpers [], variants saveConfig
     assert.equal(lsMap.has('api_manga_apiSearchCachePool'), false);
     assert.equal(lsMap.has('unrelated_key'), true);
 
-    // 5. data-state.capture.clone.js:166 & :272 -> skips non-knowledge keys AND rejects ambiguous alias in reviewed plan
+    // 5. data-state.capture.clone.js:166 & :272 -> skips non-knowledge keys BEFORE getItem AND rejects ambiguous alias with unverified-knowledge-progress
     lsMap.set('manga_wikiDataStore', '{"a":1}');
+    getItemKeys.length = 0;
     const cloneHelpers = ds.CaptureModules.createCaptureCloneHelpers();
     const cloned = cloneHelpers.cloneKnowledgeState();
     assert.equal(Object.prototype.hasOwnProperty.call(cloned.scopedStorage, 'unrelated_key'), false);
+    assert.equal(getItemKeys.includes('unrelated_key'), false);
     const badPlan = cloneHelpers.inspectReviewedKnowledgeProgress({
         before: [['manga_apiSearchCachePool', '{}'], ['api_manga_apiSearchCachePool', '{}']],
         after: [],
     });
     assert.equal(badPlan.ok, false);
+    assert.equal(badPlan.reason, 'unverified-knowledge-progress');
 
     // 6. data-state.capture.scoped.base.js:25 -> warns when filter/structure modules missing
     const bare = vm.createContext({ console: { warn: (m) => warnings.push(m), log() {} }, EveDataStore: { CaptureModules: {} } });
@@ -210,18 +219,27 @@ test('data-state survivors: scoped folder guard, helpers [], variants saveConfig
     });
     assert.equal(filterH.buildScopedCategoryKey('main', 'Manga'), 'main::Manga');
 
-    // 8. data-state.capture.scoped.captures.js:339 -> captureFolder attaches knowledge bucket for category
+    // 8. data-state.capture.scoped.captures.js:339 -> captureFolder filters knowledge bucket to ONLY normalizedCategory
     ctx.eveState.links = [{ id: 'l1', workspace: 'main', category: 'Manga', folderId: 'f1', url: 'https://x.test' }];
     ctx.eveState.bookmarkFolders = { 'main::Manga': { nodes: [{ id: 'f1', name: 'Root', parentId: null, order: 0 }], settings: {} } };
     const folderSnap = ds.Store.captureFolder('main', 'Manga', 'f1');
     assert.ok(folderSnap?.knowledge?.scopedStorage?.manga);
+    assert.equal(Object.prototype.hasOwnProperty.call(folderSnap.knowledge.scopedStorage, 'anime'), false);
 
-    // 9. data-state.detached-card-intent.js:34 -> rejects links with mismatched categoryName !== category
+    // 9. data-state.detached-card-intent.js:34 -> rejects links with mismatched categoryName !== category on otherwise valid card intent
+    const validAfter = {
+        bookmarks: { config: { workspaces: [{ id: 'main', subTabs: [] }] }, links: [{ id: 'l2', workspace: 'main', category: 'Manga' }] },
+        library: { categories: { 'main::Manga': { entries: [{ id: 'e2' }] } }, connections: [{ id: 'c2', workspace: 'main', categoryName: 'Manga', linkId: 'l2', libraryEntryId: 'e2' }] },
+    };
+    const mismatchBefore = {
+        bookmarks: { config: { workspaces: [{ id: 'main', subTabs: [] }] }, links: [{ id: 'l1', workspace: 'main', category: 'Manga', categoryName: 'Other' }] },
+        library: { categories: { 'main::Manga': { entries: [{ id: 'e1' }] } }, connections: [{ id: 'c1', workspace: 'main', categoryName: 'Manga', linkId: 'l1', libraryEntryId: 'e1' }] },
+    };
     const badIntent = ds._detachedCardIntent.verifyCardIntent(
         { workspaceId: 'main', categoryName: 'Manga' },
-        { bookmarks: { config: {}, links: [{ id: '1', workspace: 'main', category: 'Manga', categoryName: 'Other' }] }, library: { categories: {}, connections: [] } },
-        { bookmarks: { config: {}, links: [] }, library: { categories: {}, connections: [] } },
-        ['links'],
+        mismatchBefore,
+        validAfter,
+        ['eveLibraryConnections', 'eveLibraryData', 'eveV22Data'],
         JSON.stringify,
     );
     assert.equal(badIntent, false);
