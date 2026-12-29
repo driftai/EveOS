@@ -297,9 +297,9 @@ def arguments(sub):
     p.add_argument('--area', action='append', help='filter to one or more areas (repeatable)')
     p.add_argument('--top', type=int, default=None, help='max survivors or unrun files to display (default 8; 20 with --verbose)')
     p.add_argument('--context', type=int, default=None, help='source context lines around each survivor (default 2; 4 with --verbose)')
-    p.add_argument('--unrun', action='store_true', help='show top low-ran% high-site product files instead of survivors')
+    p.add_argument('--unrun', action='store_true', help='rank product files by estimated number of unexecuted sites')
     p.add_argument('--inspect', action='append', metavar='PATH', help='emit compact test-authoring card(s) without reading full source')
-    p.add_argument('--max-ran', type=float, default=25.0, help='max ran%% threshold for --unrun (default 25)')
+    p.add_argument('--max-ran', type=float, default=25.0, help='maximum percentage of sites executed for --unrun (default %(default)g%%)')
     p.add_argument('--verbose', '-v', action='store_true', help='expand survivor count and source context lines')
     p.add_argument('--json', action='store_true', help='emit structured JSON')
 

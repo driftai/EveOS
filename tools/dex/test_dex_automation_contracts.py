@@ -1,4 +1,5 @@
 """Behavioral contracts for zero-token DEX automation: brief, cycle, pruning, pre-filtering, noise filter."""
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -104,6 +105,13 @@ class DexAutomationContracts(unittest.TestCase):
             self.assertNotIn('node --test tests/a.test.cjs', kept)
             self.assertNotIn('node --test tests/deleted.test.cjs', kept)
             self.assertIn('npm run --silent smoke:file-size', kept)
+
+    def test_brief_help_renders_unrun_options(self):
+        commands = argparse.ArgumentParser(prog='dex').add_subparsers()
+        brief.arguments(commands)
+        help_text = commands.choices['brief'].format_help()
+        self.assertIn('--unrun', help_text)
+        self.assertIn('--max-ran', help_text)
 
     def test_brief_extract_exports_and_active_survivors_overlay_newer_kills(self):
         with tempfile.TemporaryDirectory() as tmp:
