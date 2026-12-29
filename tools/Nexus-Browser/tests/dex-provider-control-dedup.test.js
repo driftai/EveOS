@@ -119,6 +119,12 @@ test('background sends each content action once and injects each result ID once'
     source: { targetId: 42, url: sender.tab.url },
     result: { ok: true, message: 'Status read.' }
   });
+  const stray = JSON.parse(response);
+  bridge.handleServerMessage(JSON.stringify({ ...stray, type: 'tabs_update' }));
+  bridge.handleServerMessage(JSON.stringify({ ...stray, requestId: null }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(injected.length, 0);
+  assert.equal(bridge.diagnostics().deliveriesAttempted, 0);
   bridge.handleServerMessage(response);
   bridge.handleServerMessage(response);
   await new Promise(resolve => setImmediate(resolve));
@@ -320,8 +326,12 @@ test('scanner rejects an old worker epoch and never loops on a malformed repair 
   assert.equal(f.sent[0].workerEpoch, 'new');
   await f.reply({ ok: true, workerEpoch: 'old' });
   assert.equal((await ping).ok, false);
+  f.node.innerText = 'Ordinary answer without a command';
+  f.tick(250);
+  assert.equal(f.phase(), 'no-trailing-command');
+  assert.equal(f.sent.length, 1);
   f.node.innerText = '[[DEX:CMD {broken}]]';
-  f.tick(250); f.tick(1800);
+  f.api.sample(); f.tick(1800);
   assert.equal(f.sent[1].type, 'dex_provider_command_malformed');
   await f.reply({ ok: false, error: 'wrong tab' });
   assert.equal(f.api.diagnostics().lastError, 'wrong tab');

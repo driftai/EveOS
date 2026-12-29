@@ -171,6 +171,10 @@ test('AI Studio prefers the local enabled Run over page-wide controls and skips 
   assert.equal(api.rankedSendControls().length, 1);
   other.disabled = true;
   assert.equal(api.findSendControl(editor), null);
+  const run = control({ 'aria-label': 'Run prompt' }, 'run-button');
+  const generic = control({ 'aria-label': 'Run' });
+  scope.querySelectorAll = () => [generic, run];
+  assert.equal(api.findSendControl(editor), run);
 });
 
 test('AI Studio generation detection does not use page-wide aria-busy state', () => {

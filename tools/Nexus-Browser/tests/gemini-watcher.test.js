@@ -170,6 +170,9 @@ test('only the latest Gemini request can finalize when no generating indicator a
 
 test('the shared bridge preserves Gemini qualification, propagates rejection and reports capture state', async () => {
   const f = adapterFixture();
+  const { createMockNode } = require('./helpers/mock-dom.js');
+  const reply = createMockNode({ tag: 'article', children: ['Opening line', { tag: 'p', children: ['Details'] }] });
+  assert.equal(f.helpers.extractStructuralText(reply), 'Opening line\n\nDetails');
   assert.equal((await f.request({ type: 'bridge_ping' })).adapter, 'gemini');
   f.state.generating = true;
   const active = await f.request({ type: 'capture_latest' });

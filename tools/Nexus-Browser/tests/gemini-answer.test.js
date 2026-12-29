@@ -115,6 +115,8 @@ test('Gemini captures only new assistant turns and preserves the language of fen
   const root = { querySelectorAll: () => [old, user, answer, code] };
   const nodes = geminiAnswer.assistantNodes(root, 'gemini');
   assert.deepEqual(nodes, [old, answer, code]);
+  assert.equal(geminiAnswer.getTurnAssistantText([], 1, 'gemini'), '');
+  assert.equal(geminiAnswer.getTurnAssistantText(null, 1, 'gemini'), '');
   const fenced = '```js\nconst x = 2;\n```';
   assert.equal(geminiAnswer.getTurnAssistantText(nodes, 1, 'gemini'), 'First part\n\n' + fenced);
   assert.equal(geminiAnswer.getTurnAssistantText(nodes, 0, 'gemini'), fenced);
