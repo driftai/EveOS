@@ -126,13 +126,14 @@ test('pre-gesture checkpoints identify stalled delivery without disclosing its d
   assert.equal(h.guard.diagnostics().last.gesture, null);
 });
 
-test('failed response watcher after ready releases the request without clicking or overwriting the draft', async () => {
+function deliveryFixture({ failObserver = false } = {}) {
   const vm = require('node:vm');
   const source = fs.readFileSync(path.join(__dirname, '../extension/content/chatgpt.js'), 'utf8');
   const original = 'Existing Dex draft';
   const composer = { tagName: 'TEXTAREA', value: original, closest: () => null };
-  let clicks = 0;
-  const control = { click() { clicks++; } };
+  let clicks = 0, listener, posted = '';
+  const events = [];
+  const control = { click() { clicks++; posted = original; composer.value = ''; } };
   const input = {
     findComposer: () => composer,
     composerText: () => composer.value,
@@ -149,7 +150,7 @@ test('failed response watcher after ready releases the request without clicking 
     BrowserAiBridgeChatGptDeliveryWatchdog: { createDeliveryWatchdog: () => watchdog },
     BrowserAiBridgeChatGptAnswer: {
       assistantNodes: () => [], userNodes: () => [],
-      getTurnAssistantText: () => '', getTurnUserText: () => '', normalizeText: String,
+      getTurnAssistantText: () => '', getTurnUserText: () => posted, normalizeText: String,
       promptMatchesUserText: (observed, expected) => String(observed || '') === String(expected || '')
     },
     BrowserAiBridgeResponseDeadline: {
@@ -163,17 +164,78 @@ test('failed response watcher after ready releases the request without clicking 
       looksCompleteAssistantText: () => true, obviouslyPartialAssistantText: () => false
     },
     BrowserAiBridgeChatGptReturn: { baseline: () => ({}) },
-    chrome: { runtime: { onMessage: { addListener() {} }, sendMessage() {} } },
+    chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } }, sendMessage(e) { events.push(e); } } },
     document: { body: {} },
-    MutationObserver: class { constructor() { throw Error('observer setup failed'); } },
-    setTimeout, clearTimeout, setInterval, clearInterval
+    MutationObserver: class {
+      constructor() { if (failObserver) throw Error('observer setup failed'); }
+      observe() {}
+      disconnect() {}
+    },
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 2, clearInterval() {}
   };
-  vm.runInNewContext(source, ctx);
+  vm.runInNewContext(source, ctx, { filename: require.resolve('../extension/content/chatgpt.js') });
+  const send = () => new Promise((resolve, reject) => {
+    const asyncReply = listener({ type: 'send_prompt', requestId: 'dex-turn-delivery', text: original }, null, resolve);
+    if (asyncReply !== true) reject(new Error('No synchronous reply or asynchronous message channel'));
+  });
+  return { ctx, watchdog, composer, original, send, events, clicks: () => clicks };
+}
+
+test('failed response watcher after ready releases the request without clicking or overwriting the draft', async () => {
+  const { ctx, watchdog, composer, original, clicks } = deliveryFixture({ failObserver: true });
   await assert.rejects(ctx.module.exports.submitPrompt('r-watch-throw', original,
     { delivery: { kind: 'dex-control-result' } }), /observer setup failed/);
-  assert.equal(clicks, 0);
+  assert.equal(clicks(), 0);
   assert.equal(composer.value, original);
   assert.equal(watchdog.diagnostics().pending.length, 0);
   assert.equal(watchdog.diagnostics().last.reason, 'arming-watcher');
   assert.equal(watchdog.diagnostics().last.gesture, null);
+});
+
+test('a duplicate prompt must not cancel the original live ChatGPT reply watcher', async () => {
+  const h = deliveryFixture();
+  const result = await h.send();
+  assert.equal(result.ok, true);
+  assert.equal(result.submissionMode, 'click');
+  assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), true);
+  await new Promise(resolve => setImmediate(resolve));
+  const duplicate = await h.send();
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.code, 'PROMPT_ALREADY_PENDING');
+  assert.equal(h.clicks(), 1);
+  assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), true);
+  assert.equal(h.watchdog.diagnostics().confirmed, 1);
+  assert.equal(h.events.length, 0);
+});
+
+test('overlapping ChatGPT deliveries cannot trigger another click or fail the original request', async () => {
+  const h = deliveryFixture();
+  const [first, duplicate] = await Promise.all([h.send(), h.send()]);
+  assert.equal(first.ok, true);
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.code, 'PROMPT_ALREADY_PENDING');
+  assert.equal(h.clicks(), 1);
+  assert.equal(h.events.length, 0);
+  assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), true);
+});
+
+test('unsafe controls fail before a gesture and preserve the draft for an explicit retry', async () => {
+  const h = deliveryFixture();
+  h.ctx.BrowserAiBridgeChatGptInput.isUnsafeSendControl = () => true;
+  const refused = await h.send();
+  assert.equal(refused.ok, false);
+  assert.equal(h.clicks(), 0);
+  assert.equal(h.composer.value, h.original);
+  assert.equal(h.watchdog.diagnostics().last.reason, 'scoping-send');
+  assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), false);
+  assert.equal(h.events.length, 1);
+  const error = h.events[0];
+  assert.equal(error.code, 'PROMPT_SEND_FAILED');
+  assert.equal(error.detail.deliveryEvidence.phase, 'blocked');
+  assert.equal(error.detail.deliveryEvidence.gestureAttempted, false);
+  assert.equal(JSON.stringify(error).includes(h.original), false);
+  await Promise.resolve();
+  h.ctx.BrowserAiBridgeChatGptInput.isUnsafeSendControl = () => false;
+  assert.equal((await h.send()).ok, true);
+  assert.equal(h.clicks(), 1);
 });

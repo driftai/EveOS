@@ -368,6 +368,7 @@
   }
 
   const novaWatch = novaWatchApi ? novaWatchApi.createChatGptNovaWatch({ input, answer, submitComposer, waitForSendControl }) : null;
+  const submitting = new Set();
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const novaHandled = novaWatch?.handleMessage(msg, sendResponse);
@@ -386,8 +387,14 @@
         return;
       }
       if (msg.type === 'send_prompt') {
+        // A duplicate must never reach the failure cleanup for the original request.
+        if (submitting.has(msg.requestId) || active.has(msg.requestId)) {
+          sendResponse({ ok: false, code: 'PROMPT_ALREADY_PENDING', error: 'ChatGPT is already handling this request.' });
+          return;
+        }
         if (novaWatch?.isBusy()) { sendResponse({ ok: false, code: 'NOVA_MANUAL_SUBMISSION_BUSY' }); return; }
         novaWatch?.beginBaseManual();
+        submitting.add(msg.requestId);
         submitPrompt(msg.requestId, msg.text, { qualification: msg.qualification || null, delivery: msg.delivery || null })
           .then((submissionMode) => sendResponse({ ok: true, submissionMode }))
           .catch((error) => {
@@ -397,7 +404,7 @@
               ? { requestId: msg.requestId, phase: last.phase, gestureAttempted: !!last.gesture } : null;
             if (!['dex-control-nudge', 'dex-stream-nudge'].includes(msg.delivery?.kind)) emit({ type: 'adapter_error', requestId: msg.requestId, code: 'PROMPT_SEND_FAILED', message: error.message, detail: (evidence || error?.awaitingManualCommit) ? { ...(evidence ? { deliveryEvidence: evidence } : {}), awaitingManualCommit: !!error?.awaitingManualCommit, sendDiagnostics: error?.sendDiagnostics || null } : null });
             sendResponse({ ok: false, error: error.message });
-          }).finally(() => { novaWatch?.endBaseManual(); });
+          }).finally(() => { submitting.delete(msg.requestId); novaWatch?.endBaseManual(); });
         return true;
       }
     });
