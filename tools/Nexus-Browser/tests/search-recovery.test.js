@@ -283,3 +283,84 @@ test('Search Recovery Routing Suite', async (t) => {
     assert.equal(candidates[0].textContent, 'Thought for 3 seconds');
   });
 });
+
+test('content recovery tracks only new results, restores the matching remounted heading once and releases observers', async () => {
+  const root = createMockNode({ tag: 'main' });
+  const toggled = [], timers = new Map();
+  let now = 1000, onMessage, sample, disconnected = 0;
+  const schedule = (fn, delay) => {
+    if (delay < 400) { now += delay; fn(); return; }
+    timers.set(fn, delay);
+    return fn;
+  };
+  const filename = require.resolve('../extension/content/search-recovery.js');
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    chrome: { runtime: { onMessage: { addListener(fn) { onMessage = fn; } } } },
+    document: root, window: {}, Node: { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2 },
+    MouseEvent: class { constructor(type) { this.type = type; } },
+    MutationObserver: class {
+      constructor(fn) { sample = fn; }
+      observe(target) { assert.equal(target, root.body); }
+      disconnect() { disconnected++; }
+    },
+    setTimeout: schedule, setInterval: schedule, clearTimeout: id => timers.delete(id),
+    clearInterval: id => timers.delete(id), Date: { now: () => now }
+  }, { filename });
+  root.body = root;
+  const message = { requestId: 'turn-1' };
+  const invoke = (type, extra) => new Promise(resolve => {
+    assert.equal(onMessage({ ...message, ...extra, type }, {}, resolve), true);
+  });
+  const mount = (index, count, expanded) => {
+    const turn = root.appendChild(createMockNode({ tag: 'section' }));
+    const node = (tag, text, order) => {
+      const el = createMockNode({ tag, children: [text] });
+      el.order = order;
+      el.compareDocumentPosition = other => el.order < other.order ? 4 : 2;
+      el.closest = () => turn;
+      return el;
+    };
+    const heading = turn.appendChild(node('button', 'Thought for ' + index + ' seconds', index * 2));
+    const marker = node('p', 'Found ' + count + ' web pages', index * 2 + 1);
+    const display = open => {
+      heading.setAttribute('aria-expanded', String(open));
+      if (open && count) turn.appendChild(marker); else marker.remove();
+    };
+    heading.dispatchEvent = () => {};
+    heading.click = () => {
+      toggled.push(index);
+      display(heading.getAttribute('aria-expanded') !== 'true');
+    };
+    display(expanded);
+    return { turn, display };
+  };
+  mount(1, 7, true);
+  onMessage({ ...message, type: 'send_prompt' });
+  assert.deepEqual([...timers.values()], [400, 300000]);
+  const current = mount(2, 7, true);
+  sample();
+  onMessage({ ...message, type: 'activity_stop' });
+  assert.equal(disconnected, 1);
+  assert.equal(timers.size, 0);
+  assert.equal((await invoke('recover_search_stage')).strategy, 'live-marker');
+  current.display(false);
+  const other = mount(3, 7, true);
+  const result = await invoke('recover_search_stage');
+  assert.equal(result.strategy, 'thought-heading');
+  assert.equal(result.expanded, true);
+  assert.ok(result.restoreToken);
+  assert.deepEqual(toggled, [2]);
+  current.turn.remove();
+  const replacement = mount(2, 7, true);
+  assert.equal((await invoke('recover_search_stage')).strategy, 'remounted-marker');
+  assert.equal((await invoke('restore_search_stage', result)).restored, true);
+  assert.equal((await invoke('restore_search_stage', result)).restored, false);
+  assert.deepEqual(toggled, [2, 2]);
+  assert.ok(other.turn.contains(other.turn.querySelector('p')));
+  replacement.turn.remove();
+  mount(4, 0, false);
+  const missing = await invoke('recover_search_stage', { requestId: 'no-marker' });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /did not reappear/);
+  assert.deepEqual(toggled, [2, 2, 4, 4]);
+});
