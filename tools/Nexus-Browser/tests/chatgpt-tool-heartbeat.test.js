@@ -37,7 +37,7 @@ test('ChatGPT transient statuses emit bounded server-visible activity through lo
     setTimeout() { return 1; }, clearTimeout() {}
   };
   const source = fs.readFileSync(path.resolve(__dirname, '../extension/content/chatgpt.js'), 'utf8');
-  vm.runInNewContext(source, context);
+  vm.runInNewContext(source, context, { filename: require.resolve('../extension/content/chatgpt.js') });
   context.module.exports.watchResponse('dex-turn-tools', { count: 0, text: '', prompt: 'Investigate the repo', userCount: 1 });
   assert.equal(context.BrowserAiBridgeChatGptRuntime.responsePending(), true);
   for (let i = 0; i <= 20; i += 1) { stamp = 1000 + i * 15000; tick(); }
@@ -47,6 +47,8 @@ test('ChatGPT transient statuses emit bounded server-visible activity through lo
   status = 'Completed the review.';
   stamp += 4000; tick();
   stamp += 4000; tick();
+  assert.deepEqual(sent.filter(event => event.type === 'response_activity' && !event.isGenerating)
+    .map(event => [event.requestId, event.generationState]), [['dex-turn-tools', 'idle']]);
   assert.equal(sent.filter((event) => event.type === 'response_final').length, 1);
   assert.equal(context.BrowserAiBridgeChatGptRuntime.responsePending(), false);
   assert.equal(context.module.exports.substantiveAssistantText('Thinking...'), '');

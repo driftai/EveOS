@@ -9,7 +9,8 @@ const pageState = require('../extension/content/chatgpt-page-state');
 const source = fs.readFileSync(path.resolve(__dirname, '../extension/content/chatgpt.js'), 'utf8');
 const ID = 'dex-turn-9a8c763f-ec15-43b4-833d-da5aac447fb6';
 
-function headed({ taggedId = ID, addNewTurn = true, splitNewTurn = false, commandOnly = false } = {}) {
+function headed({ taggedId = ID, addNewTurn = true, splitNewTurn = false, commandOnly = false,
+  baseline = {}, issue = pageState.findChangedIssue } = {}) {
   let now = 1000, tick, listener;
   const events = [];
   const old = { text: 'Old reply.', getAttribute: (name) =>
@@ -31,7 +32,7 @@ function headed({ taggedId = ID, addNewTurn = true, splitNewTurn = false, comman
     module: { exports: {} }, BrowserAiBridgeChatGptInput: { generationLooksActive: () => false },
     BrowserAiBridgeChatGptDeliveryWatchdog: require('../extension/content/chatgpt-delivery-watchdog'),
     BrowserAiBridgeChatGptAnswer: answer, BrowserAiBridgeChatGptReturn: returnApi,
-    BrowserAiBridgeChatGptPageState: pageState,
+    BrowserAiBridgeChatGptPageState: { ...pageState, findChangedIssue: issue },
     BrowserAiBridgeResponseDeadline: {
       DEFAULT_RESPONSE_DEADLINES: { idleTimeoutMs: 240000 },
       nextResponseDeadline: () => ({ action: 'wait', delayMs: 240000 }), minutes: () => 4
@@ -46,10 +47,10 @@ function headed({ taggedId = ID, addNewTurn = true, splitNewTurn = false, comman
     setInterval(fn) { tick = fn; return 1; }, clearInterval() {},
     setTimeout() { return 1; }, clearTimeout() {}
   };
-  vm.runInNewContext(source, ctx);
+  vm.runInNewContext(source, ctx, { filename: require.resolve('../extension/content/chatgpt.js') });
   const watcher = ctx.module.exports.watchResponse(ID, {
     count: 1, text: '', userCount: 0, prompt: 'Astro qualification report',
-    assistantBaseline: returnApi.baseline(nodes)
+    assistantBaseline: returnApi.baseline(nodes), ...baseline
   });
   watcher.promptCommitted = true;
   if (addNewTurn) nodes.push(...(splitNewTurn ? [opener, fresh] : [fresh]));
@@ -139,4 +140,66 @@ test('synchronous extension transport failure retains the exact final until deli
   await Promise.resolve();
   assert.equal(h.events.filter((item) => item.type === 'response_final').length, 1);
   assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), false);
+});
+
+test('an outstanding final blocks duplicate deliveries and a negative receipt keeps the exact reply pending', async () => {
+  const h = headed();
+  const receipts = [], finals = [];
+  const pending = h.ctx.BrowserAiBridgeChatGptRuntime.responsePending;
+  h.ctx.chrome.runtime.sendMessage = event => {
+    if (event.type !== 'response_final') return;
+    finals.push(event);
+    return new Promise(resolve => receipts.push(resolve));
+  };
+  h.sample();
+  h.advance(1500); h.sample();
+  h.advance(10000); h.sample();
+  assert.equal(pending(), true);
+  assert.equal(finals.length, 1);
+  receipts.shift()({ ok: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending(), true);
+  h.sample();
+  assert.deepEqual(finals.map(event => [event.requestId, event.text]), [[ID, h.nodes.at(-1).text], [ID, h.nodes.at(-1).text]]);
+  receipts.shift()({ ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending(), false);
+});
+
+test('a transient stream banner must persist for its full grace period after recovery', () => {
+  const banner = { fingerprint: 'stream', code: 'CHATGPT_MESSAGE_STREAM_ERROR',
+    providerText: 'Interrupted', retryable: true, terminal: false, graceMs: 5000 };
+  let issue = banner;
+  const h = headed({ issue: () => issue });
+  const nudges = [];
+  h.ctx.BrowserAiBridgeChatGptStreamNudge = { reportDexError: (...args) => nudges.push(args) };
+  h.sample(); h.advance(4999); h.sample();
+  assert.equal(h.events.length, 0);
+  issue = null;
+  h.sample();
+  assert.deepEqual(h.events.map(m => m.type), ['response_partial']);
+  issue = banner;
+  h.advance(1); h.sample();
+  h.advance(4999); h.sample();
+  assert.deepEqual(nudges, []);
+  h.advance(1); h.sample();
+  assert.deepEqual(nudges, [[ID, banner.code]]);
+  const error = h.events.at(-1);
+  assert.deepEqual([error.type, error.code, error.requestId, error.message], ['adapter_error', banner.code, ID, 'Interrupted']);
+  assert.deepEqual([error.detail.observedForMs, error.detail.elapsedMs, error.detail.retryable, error.detail.transient],
+    [5000, 10000, true, true]);
+  assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), false);
+});
+
+test('stream nudge replies and errors stay out of the primary response channel', () => {
+  const baseline = { outOfBand: true, deliveryKind: 'dex-stream-nudge', deliveryTurnKey: 'turn-1',
+    deliveryOriginalRequestId: 'original', deliveryReason: 'stream' };
+  const h = headed({ baseline });
+  h.sample(); h.advance(1500); h.sample();
+  assert.deepEqual(h.events.map(m => [m.type, m.turnKey, m.originalRequestId, m.ok, m.text]),
+    [['nexus_stream_nudge_reply_result', 'turn-1', 'original', true, h.nodes.at(-1).text]]);
+  const failed = headed({ baseline, issue: () => ({ terminal: true, fingerprint: 'terminal', code: 'AUTH_REQUIRED' }) });
+  failed.sample();
+  assert.deepEqual(failed.events.map(m => [m.type, m.turnKey, m.ok]), [['nexus_stream_nudge_reply_result', 'turn-1', false]]);
+  for (const run of [h, failed]) assert.equal(run.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), false);
 });

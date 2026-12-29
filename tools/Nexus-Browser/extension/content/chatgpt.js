@@ -180,7 +180,6 @@
       }
       if (!reportedGenerating && watcher.sawGenerating && !watcher.generatingEndedAt) {
         watcher.generatingEndedAt = Date.now();
-        reportGenerationActivity(watcher, requestId, false, true);
       }
       if (!text) return;
       if (watcher.notification) returnApi.rememberNotificationReply(answer, text, watcher.assistantBaseline);
