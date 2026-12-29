@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const targetState = require('../extension/target-state.js');
 
-test('worker reconnects once, restores the saved search tab and drops it on unrelated navigation', async () => {
+async function workerFixture() {
   const tab = { id: 42, url: 'https://chat.deepseek.com/a/chat/example', title: 'Research', status: 'complete' };
   const data = { [targetState.KEY]: { tabId: tab.id, providerId: 'deepseek', url: tab.url } };
   const storage = {
@@ -64,6 +64,17 @@ test('worker reconnects once, restores the saved search tab and drops it on unre
   const target = sent.find(m => m.type === 'tabs_update').target;
   assert.equal(target.id, tab.id);
   assert.equal(target.providerId, 'deepseek');
+  async function command(msg) {
+    const offset = sent.length;
+    socket.message({ data: JSON.stringify(msg) });
+    await settle();
+    return sent.slice(offset);
+  }
+  return { tab, chrome, socket, command, sent, data, heartbeats, retries, settle };
+}
+
+test('worker reconnects once, restores the saved search tab and drops it on unrelated navigation', async () => {
+  const { chrome, socket, tab, sent, data, heartbeats, retries, settle } = await workerFixture();
   chrome.tabs.onUpdated.fire(tab.id, { url: 'https://example.test/' }, tab);
   await settle();
   assert.equal(data[targetState.KEY], undefined);
@@ -71,6 +82,104 @@ test('worker reconnects once, restores the saved search tab and drops it on unre
   socket.close();
   assert.equal(heartbeats.size, 0);
   assert.deepEqual([...retries.values()], [1200]);
+});
+
+async function providerFixture() {
+  const fixture = await workerFixture();
+  const { tab, chrome } = fixture;
+  const { ADAPTER_REVISION } = require('../extension/provider-adapter-freshness.js');
+  const groups = sw.getProvider('deepseek').groups;
+  const messages = [], responses = {}, reloads = [];
+  Object.assign(tab, { windowId: 7, active: true, autoDiscardable: false });
+  chrome.windows = { get: async () => ({ state: 'normal' }) };
+  chrome.permissions = { contains: async () => true };
+  const query = chrome.tabs.query;
+  chrome.tabs.query = options => options.active ? [tab] : query(options);
+  chrome.tabs.reload = async (...args) => reloads.push(args);
+  chrome.tabs.sendMessage = async (id, msg) => {
+    messages.push({ id, ...msg });
+    if (responses[msg.type]) return responses[msg.type](msg);
+    if (msg.type === 'provider_adapter_revision_ping') {
+      return { ok: true, adapter: 'provider-adapter-revision', revision: ADAPTER_REVISION };
+    }
+    if (msg.type === 'provider_health_snapshot') return { ok: true, health: { state: 'ready' } };
+    const group = groups.find(g => g.pingType === msg.type);
+    if (!group) throw Error('Unexpected tab command ' + msg.type);
+    return { ok: true, adapter: group.expectedAdapter };
+  };
+  return { ...fixture, messages, responses, reloads, ADAPTER_REVISION };
+}
+
+test('worker checks target origin and permission before saving a new selection and forgets closed tabs', async () => {
+  const { command, chrome, tab, data, sent, messages, reloads } = await providerFixture();
+  await chrome.tabs.onRemoved.fire(99);
+  assert.equal(data[targetState.KEY].tabId, tab.id);
+  await chrome.tabs.onRemoved.fire(tab.id);
+  assert.equal(data[targetState.KEY], undefined);
+  assert.equal(sent.filter(m => m.type === 'target_lost').length, 1);
+  const select = { type: 'select_target', tabId: tab.id, providerId: 'deepseek', requestId: 'choose' };
+  const [wrong] = await command({ ...select, providerId: 'chatgpt' });
+  assert.match(wrong.message, /does not match/);
+  chrome.permissions.contains = async () => false;
+  const [denied] = await command(select);
+  assert.equal(denied.code, 'HOST_ACCESS_REQUIRED');
+  assert.equal(data[targetState.KEY], undefined);
+  assert.equal(messages.length, 0);
+  chrome.permissions.contains = async () => true;
+  const [selected] = await command(select);
+  assert.equal(selected.type, 'target_selected');
+  assert.deepEqual([selected.requestId, selected.target.id, selected.target.providerId], ['choose', tab.id, 'deepseek']);
+  const { savedAt, ...stored } = data[targetState.KEY];
+  assert.ok(Number.isSafeInteger(savedAt) && savedAt > 0);
+  assert.deepEqual(stored, { tabId: tab.id, providerId: 'deepseek', url: tab.url });
+  assert.deepEqual(reloads, []);
+});
+
+test('worker routes a collapsed search through the selected tab and invalidates readiness on navigation', async () => {
+  const { command, chrome, tab, messages, responses, ADAPTER_REVISION } = await providerFixture();
+  let expanded = false;
+  responses.get_search_results = () => expanded
+    ? { ok: true, label: 'Sources', expectedCount: 1, results: [{ title: 'Report' }] } : { ok: false };
+  responses.recover_search_stage = () => { expanded = true; return { ok: true, restoreToken: 'restore-7' }; };
+  responses.restore_search_stage = () => ({ ok: true });
+  const [search] = await command({ type: 'request_search_results', requestId: 'search', searchIndex: '2' });
+  assert.deepEqual(search, { type: 'search_results_result', requestId: 'search', searchIndex: 2, providerId: 'deepseek',
+    providerName: 'DeepSeek', ok: true, label: 'Sources', expectedCount: 1, results: [{ title: 'Report' }], error: null });
+  assert.deepEqual(messages.slice(-4), [
+    { id: tab.id, type: 'get_search_results', requestId: 'search', searchIndex: 2 },
+    { id: tab.id, type: 'recover_search_stage', requestId: 'search', searchIndex: 2 },
+    { id: tab.id, type: 'get_search_results', requestId: 'search', searchIndex: 2 },
+    { id: tab.id, type: 'restore_search_stage', restoreToken: 'restore-7' }
+  ]);
+  const probes = () => messages.filter(m => m.type === 'provider_adapter_revision_ping').length;
+  assert.equal(probes(), 1);
+  chrome.tabs.onUpdated.fire(tab.id, { status: 'loading' }, tab);
+  responses.capture_latest = () => ({ text: 'draft', isGenerating: true, observedAt: 321 });
+  const capture = { type: 'capture_latest', requestId: 'snapshot', originalTurnRequestId: 'turn', expectedPrompt: 'fixture' };
+  const [answer] = await command(capture);
+  assert.deepEqual(messages.at(-1), { id: tab.id, ...capture });
+  assert.equal(probes(), 2);
+  assert.deepEqual([answer.type, answer.text, answer.isGenerating, answer.generationState, answer.observedAt,
+    answer.adapterRevision, answer.tabId], ['capture_result', 'draft', true, 'active', 321, ADAPTER_REVISION, tab.id]);
+});
+
+test('worker withholds acceptance on a provider block or uncommitted proof and accepts a committed reply once', async t => {
+  const { command, messages, responses, tab } = await providerFixture();
+  t.after(() => require('../extension/provider-health-state.js').forget(tab.id));
+  const send = requestId => command({ type: 'send_prompt', text: 'offline fixture', requestId });
+  responses.provider_health_snapshot = () => ({ ok: true, health: { state: 'rate_limited' } });
+  const blocked = await send('blocked');
+  assert.deepEqual(blocked.map(m => m.code), ['PROVIDER_RATE_LIMITED']);
+  assert.equal(messages.some(m => m.type === 'send_prompt'), false);
+  delete responses.provider_health_snapshot;
+  responses.send_prompt = () => ({ ok: true, deliveryProof: { committed: false } });
+  const refused = await send('no-proof');
+  assert.deepEqual(refused.map(m => m.code), ['PROMPT_DELIVERY_UNCOMMITTED']);
+  responses.send_prompt = () => ({ ok: true, deliveryProof: { committed: true }, submissionMode: 'fixture' });
+  const accepted = await send('ok');
+  assert.deepEqual(accepted.map(m => [m.type, m.requestId, m.tabId, m.providerId, m.submissionMode, m.deliveryProof.committed]),
+    [['prompt_accepted', 'ok', tab.id, 'deepseek', 'fixture', true]]);
+  assert.deepEqual(messages.filter(m => m.type === 'send_prompt').map(m => m.requestId), ['no-proof', 'ok']);
 });
 
 test('Search Recovery Routing Suite', async (t) => {
