@@ -124,3 +124,112 @@ test('World-Portal orogen-planet-mirror selects canvas, prepares exact origin/re
         Object.assign(globalThis, saved);
     }
 });
+
+test('World-Portal refinement binds Orogen returns to the exported baseline and gates plan acceptance', async () => {
+    const saved = { window: globalThis.window, document: globalThis.document };
+    const body = makeEl('body');
+    const byId = id => body.querySelector('#' + id);
+    globalThis.document = { body, createElement: tag => makeEl(tag), getElementById: byId };
+    globalThis.window = new EventTarget();
+    try {
+        const { createRefinementMissionMode } = await import(
+            '../tools/World-Book/tools/World-Portal/assets/js/mission/refinement-mission-controller.js'
+        );
+        const world = { id: 'w1', name: 'Atlas', builtin: true };
+        const record = { id: world.id, name: world.name };
+        const saves = [], imports = [], selections = [], contexts = [];
+        const baseline = { maskLayerId: 'mask', heightmapLayerId: 'height' };
+        const exported = {
+            generatedOutputLayerIds: { heightmapLayerId: 'sent-height' },
+            files: { mask: { sha256: 'mask-digest', width: 12, height: 8 }, heightmap: { sha256: 'height-digest' } },
+        };
+        const session = { id: 'return-1', name: 'Return' };
+        const layer = (id, type, extra = {}) => ({ id, name: id, type, width: 12, height: 8, ...extra });
+        const mission = createRefinementMissionMode({
+            portal: { getActiveRecord: () => record, getActiveWorld: () => world, activeWorldId: world.id },
+            autosave: { flush: reason => saves.push(reason), schedule: reason => saves.push(reason) },
+            orogenLab: {
+                exportInputSet(options) {
+                    assert.deepEqual(options, baseline);
+                    return exported;
+                },
+                importSessionFiles(files, options) {
+                    imports.push({ files, options });
+                    const layers = [layer('returned', 'orogen-land-mask', { sessionId: session.id, width: 11 })];
+                    record.assets.layers.push(...layers);
+                    return { session, layers };
+                },
+                engine: {
+                    analyze: () => ({}),
+                    compareAnalysis: (a, b) => {
+                        assert.deepEqual([a.id, b.id], ['mask', 'returned']);
+                        return { intersectionOverUnion: 0.75, pixelAgreement: 0.9 };
+                    },
+                },
+                selectLayers: selection => selections.push(selection),
+            },
+            eveGuided: {
+                setAccuracy: profile => assert.equal(profile, 'balanced'),
+                exportContext(options) {
+                    contexts.push(options);
+                    return { manifest: { contextHash: 'review-1', accuracyProfile: 'balanced' } };
+                },
+            },
+        });
+        await assert.rejects(mission.createMission(), /custom world/);
+        assert.equal(mission.getActiveMission(), null);
+        world.builtin = false;
+        const active = await mission.createMission();
+        await assert.rejects(mission.exportBaseline(), /canonical mask and heightmap/);
+        await assert.rejects(mission.askEve(), /compare Orogen results first/);
+        assert.equal(active.passes.length, 0);
+        record.assets.layers.push(layer('mask', 'binary-land-mask'), layer('height', 'procedural-heightmap'),
+            layer('other', 'satellite', { sessionId: 'unrelated' }));
+        record.assets.canonical = { ...baseline };
+        await mission.exportBaseline();
+        mission.open();
+        const action = () => byId('missionPrimaryAction').dataset.action;
+        assert.equal(action(), 'import-results');
+        assert.deepEqual(active.checkpoints.at(-1).export, exported);
+        await assert.rejects(mission.importResults([{ name: 'unknown.png' }]), /role confidence/);
+        assert.equal(imports.length, 0);
+        const files = [{ name: 'land-mask.png' }];
+        await mission.importResults(files);
+        const pass = active.passes[0];
+        assert.deepEqual(imports[0].files, files);
+        const opts = imports[0].options;
+        assert.deepEqual([opts.missionId, opts.missionPassId, opts.expectedBaselineId], [active.id, pass.id, 'sent-height']);
+        assert.deepEqual(opts.expectedBaseline, { maskSha256: 'mask-digest', heightmapSha256: 'height-digest', width: 12, height: 8 });
+        assert.equal(session.status, 'needs-review');
+        assert.match(pass.comparison.anomalies[0].issue, /dimensions/);
+        assert.deepEqual(pass.importedSessionIds, [session.id]);
+        assert.deepEqual(selections, [{ layerAId: 'mask', layerBId: 'returned', coastlineMaskLayerId: 'mask' }]);
+        await mission.askEve();
+        assert.deepEqual(contexts[0].selectedLayerIds, ['mask', 'height', 'returned']);
+        assert.equal(pass.eveContext.hash, 'review-1');
+        assert.equal(pass.status, 'waiting-eve-review');
+
+        const emit = (key, detail) => window.dispatchEvent(new CustomEvent('world-portal-state-change', {
+            detail: { key, value: world.id, ...detail },
+        }));
+        emit('evePlanReviewed', { validation: { valid: false } });
+        assert.equal(action(), 'import-plan');
+        emit('evePlanReviewed', { validation: { valid: true, requiresConfirmation: true }, plan: { title: 'Adjust coast' } });
+        assert.equal(action(), 'confirm');
+        assert.equal(pass.evePlan.title, 'Adjust coast');
+        assert.equal(pass.status, 'waiting-eve-review');
+        emit('evePlanPaused', { result: { pendingDecision: { id: 'coast' } } });
+        assert.equal(action(), 'review-candidates');
+        assert.equal(active.pendingDecision.id, 'coast');
+        record.assets.canonical.maskLayerId = 'returned';
+        emit('evePlanApplied', { execution: { id: 'approved-1' } });
+        assert.equal(action(), 'build-next');
+        assert.equal(pass.status, 'accepted');
+        assert.deepEqual(pass.acceptedLayerIds, ['returned', 'height']);
+        assert.equal(active.checkpoints.at(-1).canonical.maskLayerId, 'returned');
+        assert.equal(active.checkpoints.at(-1).executionId, 'approved-1');
+        assert.equal(saves.at(-1), 'Mission Eve plan applied');
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});
