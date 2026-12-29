@@ -286,7 +286,7 @@ test('Search Recovery Routing Suite', async (t) => {
 
 test('content recovery tracks only new results, restores the matching remounted heading once and releases observers', async () => {
   const root = createMockNode({ tag: 'main' });
-  const toggled = [], timers = new Map();
+  const toggled = [], gestures = [], timers = new Map();
   let now = 1000, onMessage, sample, disconnected = 0;
   const schedule = (fn, delay) => {
     if (delay < 400) { now += delay; fn(); return; }
@@ -326,8 +326,9 @@ test('content recovery tracks only new results, restores the matching remounted 
       heading.setAttribute('aria-expanded', String(open));
       if (open && count) turn.appendChild(marker); else marker.remove();
     };
-    heading.dispatchEvent = () => {};
+    heading.dispatchEvent = event => gestures.push([index, event.type]);
     heading.click = () => {
+      gestures.push([index, 'click']);
       toggled.push(index);
       display(heading.getAttribute('aria-expanded') !== 'true');
     };
@@ -363,4 +364,6 @@ test('content recovery tracks only new results, restores the matching remounted 
   assert.equal(missing.ok, false);
   assert.match(missing.error, /did not reappear/);
   assert.deepEqual(toggled, [2, 2, 4, 4]);
+  assert.deepEqual(gestures, toggled.flatMap(index =>
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map(type => [index, type])));
 });

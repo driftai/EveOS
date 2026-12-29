@@ -293,9 +293,9 @@ test('legacy recovery rereads changed evidence and binds a settlement to the ori
    return bytes&&{size:bytes.length,mtimeMs:revision,isFile:()=>true};
   },
   readFileSync(name,encoding){
+   reads.push(path.basename(name));
    const bytes=stat(name);
    if(!bytes)throw Error('no such fixture');
-   reads.push(path.basename(name));
    return encoding?bytes.toString(encoding):bytes;
   }
  };
@@ -327,6 +327,7 @@ test('legacy recovery rereads changed evidence and binds a settlement to the ori
  const read=module.exports.createRecoveryReader({directory:'offline',nexusRoot:'offline',clock:()=>at+40000,
   fetcher:async()=>{throw Error('read-only fixture must not dispatch');}});
  a.equal(read(),null);
+ a.equal(reads.length,0);
  write('legacy-recovery-checkpoint.json',checkpoint);
  write(proof,'x'.repeat(131073));
  a.equal(read(),null);a.equal(reads.length,0);
@@ -360,4 +361,6 @@ test('legacy recovery rereads changed evidence and binds a settlement to the ori
  a.equal(recovery.settledFor(binding),null);
  write(proof,{...evidence,checkpointHash:'stale'});
  a.equal(read(),null);
+ files.clear();reads.length=0;
+ a.equal(read(),null);a.equal(reads.length,0);
 });

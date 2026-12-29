@@ -93,6 +93,7 @@ test('NovaWatch inspection stays read-only and invalidates preflight when compos
   };
   const status = () => query('novawatch_manual_status').code;
   const preflight = () => query('novawatch_manual_preflight');
+  assert.equal(query('novawatch_recurring_read_receipt'), null);
   assert.equal(status(), 'preflight-ready');
   assert.equal(query('novawatch_exact_inspect', { exactConversationUrl: exact.url + '-other' }).verified, false);
   statuses.push({ ...element(), textContent: 'Nova is typing…' });
@@ -120,5 +121,6 @@ test('NovaWatch inspection stays read-only and invalidates preflight when compos
   });
   assert.equal(result.committed, false);
   assert.equal(result.gestureAttempted, false);
+  assert.equal(query('novawatch_recurring_read_receipt', { exact: ticket }), null);
   assert.equal(writes, 0);
 });

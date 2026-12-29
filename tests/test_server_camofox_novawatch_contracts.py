@@ -184,7 +184,7 @@ class NovaWatchOverlayIconContracts(unittest.TestCase):
         user.GetMonitorInfoW.side_effect = monitor
         user.GetWindowDisplayAffinity.side_effect = affinity
         user.GetDpiForWindow.side_effect = lambda h: 144 if fault == 'scale' and copied() else 96
-        user.IsWindowVisible.return_value = True
+        user.IsWindowVisible.side_effect = lambda h: not (fault == 'hidden' and copied())
         user.IsIconic.return_value = fault == 'minimized'
         dll.dwmapi.DwmGetWindowAttribute.return_value = 0
         user.MonitorFromPoint.return_value = 9
@@ -224,12 +224,13 @@ class NovaWatchOverlayIconContracts(unittest.TestCase):
     def test_overlay_rejects_invalid_handles_and_rechecks_after_copy_before_decoding(self):
         cases = {'title': 'identity changed', 'minimized': 'hidden or minimized', 'protected': 'protects',
                  'edge': 'monitor bounds', 'covered': 'visibility check', 'copy': 'capture failed',
-                 'owner': 'ownership changed', 'resize': 'moved or resized', 'scale': 'moved or resized',
+                 'owner': 'ownership changed', 'hidden': 'hidden or minimized', 'resize': 'moved or resized',
+                 'scale': 'moved or resized',
                  'permission': 'permissions changed', 'obscured': 'visibility check'}
         for fault, reason in cases.items():
             with self.subTest(fault=fault):
                 result, copy, read, encode = self._sample_app(fault, preview=True)
-                self.assertEqual(copy.called, fault in {'copy', 'owner', 'resize', 'scale', 'permission', 'obscured'})
+                self.assertEqual(copy.called, fault in {'copy', 'owner', 'hidden', 'resize', 'scale', 'permission', 'obscured'})
                 read.assert_not_called()
                 encode.assert_not_called()
                 self.assertIn(reason, result['preview']['reason'])
