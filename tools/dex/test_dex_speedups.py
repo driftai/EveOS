@@ -57,6 +57,18 @@ class DexSpeedupsTests(unittest.TestCase):
             'node tools/smoke/data_state_smoke.js',
         ])
 
+    def test_compound_relevance_and_fast_unit_overflow_slots(self):
+        self.assertGreaterEqual(
+            usefulness.relevance('js/modules/features/data-state/data-state.capture.clone.js',
+                                 'node --test tests/wave22_folders_datastate_survivors_contracts.test.cjs'), 2)
+        routes = {
+            f'u{i}': (0, 0, -10 + i, -2, 0.25, 10, f'node --test tests/fast_{i}.test.cjs') for i in range(6)
+        }
+        routes['slow'] = (0, 0, -2, -2, 4.0, 20, 'node tools/smoke/slow_4s.js')
+        picked = usefulness_fast.select_routes(routes, budget=30, max_checks=4)
+        self.assertEqual(len(picked), 6)
+        self.assertNotIn('node tools/smoke/slow_4s.js', picked)
+
     def test_adaptive_timeout_bounds_fast_tests_and_preserves_slow_smokes(self):
         self.assertEqual(usefulness_fast.adaptive_timeout(240, None), 240)
         self.assertEqual(usefulness_fast.adaptive_timeout(240, 0.2), 12.0)

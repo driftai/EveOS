@@ -322,7 +322,8 @@ test('scraper survivors: sc-flow finally showLoading, cw-sync empty, cpm-state r
     await ctx.CPMTesting.testAllProxies(ctx.CPMState, { getProxyStatus: () => ({ ok: true }) });
     assert.equal(ctx.CPMState._proxies[0].responseTime, 123);
 
-    // 5. cors-proxy-manager.js:150 -> auto-registers with ModuleRegistry
+    // 5. cors-proxy-manager.js:150 -> auto-registers with ModuleRegistry and exposes helper
     runRel(ctx, 'js/modules/features/scraper/utils/cors-proxy/cors-proxy-manager.js');
     assert.ok(registered.some(([name, ok]) => name === 'CORSProxyManager' && ok));
+    assert.equal(ctx.CORSProxyManager._constructProxyUrl('https://a.test', 'https://p.test/'), 'https://a.test');
 });

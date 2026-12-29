@@ -78,13 +78,29 @@ def _py_test_module(probe):
     return (None, '')
 
 
+def compound_relevance(path, probe, stop_words):
+    """Score token overlap including joined adjacent path parts (e.g. data-state <-> datastate)."""
+    parts = [t for t in re.split(r'[^a-z0-9]+', path.lower()) if len(t) >= 3 and t not in stop_words]
+    rtoks = {t for t in re.split(r'[^a-z0-9]+', probe.lower()) if len(t) >= 3 and t not in stop_words}
+    hits = len(set(parts) & rtoks)
+    joined = re.sub(r'[^a-z0-9]+', '', probe.lower())
+    seen = set()
+    for a, b in zip(parts, parts[1:]):
+        pair = a + b
+        if a != b and pair not in seen and pair in joined and not ({a, b} <= rtoks):
+            seen.add(pair); hits += 2
+    return hits
+
+
 def select_routes(routes, budget, max_checks):
     """Pick highest-signal non-redundant routes within budget; drop static audits and redundant slices."""
     ranked = sorted(routes.values(), key=lambda r: (1 if ((f := _node_test_files(r[-1])) and len(f) > 1) else 0, r))
     runs, spent, single_tests, bundle_sets, py_suites, py_case_mods = [], 0.0, set(), [], set(), set()
+    fast_cap, fast_budget = max(max_checks, 8), min(float(budget), 8.0)
     for row in ranked:
         seconds, probe = row[-3], row[-1]
         if any(p in probe for p in NON_BEHAVIORAL_PINNERS): continue
+        if len(runs) >= max_checks and (seconds > 1.5 or spent + seconds > fast_budget): continue
         files = _node_test_files(probe)
         if files:
             if len(files) == 1 and files[0] in single_tests: continue
@@ -101,7 +117,7 @@ def select_routes(routes, budget, max_checks):
         elif files and len(files) > 1: bundle_sets.append(frozenset(files))
         elif py_kind == 'suite' and py_mod: py_suites.add(py_mod)
         elif py_kind == 'case' and py_mod: py_case_mods.add(py_mod)
-        if len(runs) >= max_checks: break
+        if len(runs) >= fast_cap: break
     runs.sort()
     return [probe for _, probe in runs]
 

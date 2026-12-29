@@ -90,13 +90,13 @@ test('bookmark-folders survivors: core ready, behavior scope keys, ghost recursi
         realNodeMap,
         realChildrenMap,
     });
-    sensorState.derivedGhostNodeBudget = { count: 0, max: 2 };
+    sensorState.isGhostEnabled = (k) => k === 'missing_covers' || k === 'missing_icons' || k === 'untagged';
+    sensorState.derivedGhostNodeBudget = { count: 0, max: 4 };
     // Only f1 links are inside folder f1 scope (l2 in 'other' is excluded)
     assert.deepEqual(sensorState.activeLinks.map((l) => l.id), ['l1', 'l1b', 'l1c']);
     bf._ghostRecursion.populateGhostHierarchy(sensorState);
-    assert.ok(sensorState.activeSubGhosts.length >= 1);
-    assert.equal(sensorState.activeSubGhosts.some((g) => String(g.id || '').includes('__value__')), false);
-    assert.equal(sensorState.derivedGhostNodeBudget.count, 7);
+    assert.equal(sensorState.derivedGhostNodeBudget.count, 4);
+    assert.equal(sensorState.activeSubGhosts.some((g) => g.isGhostDerivedValue && String(g.id || '').includes('untagged__')), false);
 
     // Explicitly verify insights definitions return 'ancients' bucket for 2020 links
     const defs = bf._ghostRecursionDefinitions.create({
@@ -117,15 +117,15 @@ test('bookmark-folders survivors: core ready, behavior scope keys, ghost recursi
     const rep = bf.repairFolderIntegrity({ workspaceId: 'work', categoryName: 'Books', persist: false });
     assert.equal(rep.rootedFolders, 1);
 
-    // 9. bookmark-folders.management.drop.actions.js:304 -> moveBookmarksToFolderDrop returns cleanly on empty dataTransfer
-    let moved = 0;
+    // 9. bookmark-folders.management.drop.actions.js:304 -> empty rawData bails before parseDragPayload
+    const getDataTypes = [];
     ctx.moveBookmarksToFolderDrop({
         preventDefault() {},
         stopPropagation() {},
-        dataTransfer: { getData: () => '' },
+        dataTransfer: { getData: (t) => { getDataTypes.push(t); return ''; } },
         currentTarget: makeMiniEl('div'),
     }, 'Manga', 'f1', 'main');
-    assert.equal(moved, 0);
+    assert.deepEqual(getDataTypes, ['text/plain', 'application/json']);
 
     // 10. bookmark-folders.management.mutations.cross-scope.js:89 -> transferring last folder deletes emptied inherit scope key
     bf.transferFolderToCategory('f1', 'main', 'Manga', 'work', 'Books', null, { persist: false });

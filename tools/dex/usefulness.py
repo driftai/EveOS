@@ -126,8 +126,8 @@ def command_of(probe, env):
 
 STOP = frozenset('js py cjs mjs modules features ui core tools smoke test npm run silent node unittest app web dex server helpers utils shared'.split())
 def relevance(path, probe):
-    tok = lambda s: {t for t in re.split(r'[^a-z0-9]+', s.lower()) if len(t) >= 3 and t not in STOP}
-    return len(tok(path) & tok(probe))
+    from usefulness_fast import compound_relevance
+    return compound_relevance(path, probe, STOP)
 def candidates(root, parser, budget, timings=None, max_checks=6, *, areas=None, criticality_filter=None, paths_filter=None):
     """Observed statements of product files whose covering passing checks fit the time budget."""
     sys.path.insert(0, str(HERE))
