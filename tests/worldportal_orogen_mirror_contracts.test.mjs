@@ -233,3 +233,92 @@ test('World-Portal refinement binds Orogen returns to the exported baseline and 
         Object.assign(globalThis, saved);
     }
 });
+
+test('World-Portal resumes candidate review without regenerating or exporting an unselected Orogen input', async () => {
+    const { createMissionOrchestrator } = await import(
+        '../tools/World-Book/tools/World-Portal/assets/js/mission/eve-mission-orchestrator.js'
+    );
+    const layer = (id, type) => ({ id, type, width: 12, height: 8 });
+    const layers = [layer('vis', 'visual-map'), layer('mask', 'binary-land-mask'), layer('height', 'procedural-heightmap'),
+        layer('coast', 'orogen-land-mask'), layer('peaks', 'orogen-land-heightmap'), layer('other', 'orogen-land-mask')];
+    const original = { visualLayerId: 'vis', maskLayerId: 'mask', heightmapLayerId: 'height' };
+    const session = { id: 'run', outputLayerIds: ['coast', 'vis', 'peaks', 'deleted'] };
+    const record = { id: 'a', name: 'Atlas', assets: { layers, canonical: { ...original }, analysisSessions: [session] } };
+    const builds = [], finalized = [], exports = [], saves = [];
+    const orchestrator = createMissionOrchestrator({
+        portal: { getActiveRecord: () => record, getActiveWorld: () => record },
+        autosave: { flush: reason => saves.push(reason) },
+        orogenLab: {
+            commands: {
+                buildEvidenceNextPass(inputs) {
+                    const n = builds.push(inputs);
+                    layers.push(layer('m' + n, 'repaired-mask'), layer('h' + n, 'composite-heightmap'));
+                    return { generatedMaskLayerId: 'm' + n, generatedHeightmapLayerId: 'h' + n };
+                },
+            },
+            engine: { compareAnalysis: (a, b) => [a.id, b.id] },
+            finalizeInput(options) {
+                finalized.push(options);
+                return { finalMaskLayerId: 'final-m', finalHeightmapLayerId: 'final-h',
+                    width: 24, height: 16, settings: { coastFloor: 4 }, validation: { valid: true } };
+            },
+            exportInputSet(options) {
+                exports.push(options);
+                return { generatedOutputLayerIds: { heightmapLayerId: 'manifest-h' } };
+            },
+        },
+    });
+    const { missionId } = await orchestrator.ensure({ planId: 'plan' });
+    const active = orchestrator.getActiveMission();
+    record.assets.activeRefinementMissionId = null;
+    const resumed = await orchestrator.ensure({ planId: 'plan' });
+    assert.deepEqual([resumed.created, resumed.missionId, record.assets.refinementMissions.length], [false, missionId, 1]);
+    const { passId } = await orchestrator.startPass({ missionId });
+    const run = { missionId, sessionId: session.id };
+    await assert.rejects(orchestrator.attachOrogenSession({ missionId, sessionId: 'missing' }), /unavailable/);
+    await orchestrator.attachOrogenSession(run);
+    await orchestrator.attachOrogenSession(run);
+    assert.deepEqual(active.importedSessionIds, ['run']);
+    assert.deepEqual(active.passes[0].importedSessionIds, ['run']);
+    assert.equal(session.missionPassId, passId);
+
+    layers[1].analysis = { exactBlackShare: 0.2, exactWhiteShare: 0.7 };
+    const blocked = await orchestrator.prepareNextOrogenInput(run);
+    assert.equal(blocked.pauseForReview, true);
+    assert.equal(blocked.pendingDecision.type, 'prerequisite-repair');
+    assert.deepEqual(blocked.prerequisites.issues.map(issue => issue.code), ['canonical-mask-not-binary']);
+    assert.equal(builds.length, 0);
+    layers[1].analysis.exactWhiteShare = 0.8;
+    const review = await orchestrator.prepareNextOrogenInput(run);
+    assert.equal(review.pauseForReview, true);
+    assert.equal(review.pendingDecision.type, 'candidate-selection');
+    assert.ok(review.resumeToken);
+    assert.equal(review.candidateIds.length, 3);
+    assert.deepEqual(review.comparison.candidates[1].comparedToClean, { mask: ['m1', 'm2'], heightmap: ['h1', 'h2'] });
+    for (const build of builds) {
+        assert.deepEqual(build.maskEvidenceLayerIds, ['coast']);
+        assert.deepEqual(build.heightEvidenceLayerIds, ['peaks']);
+        assert.deepEqual([build.missionId, build.missionPassId], [missionId, passId]);
+    }
+    const retry = await orchestrator.prepareNextOrogenInput(run);
+    assert.equal(retry.resumeToken, review.resumeToken);
+    assert.equal(builds.length, 3);
+    await assert.rejects(orchestrator.selectCandidate({ missionId, candidateId: 'missing' }), /unavailable/);
+    assert.equal(active.selectedCandidateId, null);
+    const candidateId = review.candidateIds[1];
+    await orchestrator.selectCandidate({ missionId, candidateId });
+    const preview = await orchestrator.prepareNextOrogenInput({ ...run, dryRun: true });
+    assert.deepEqual([preview.selectedMaskLayerId, preview.selectedHeightmapLayerId], ['m2', 'h2']);
+    assert.deepEqual([finalized.length, exports.length], [0, 0]);
+    assert.equal(active.resumeToken, review.resumeToken);
+    const result = await orchestrator.prepareNextOrogenInput({ ...run, outputWidth: 24, outputHeight: 16, coastFloor: 0 });
+    const limits = { outputWidth: 24, outputHeight: 16, strictBinaryMask: true, requireMatchingLandSupport: true };
+    assert.deepEqual(finalized, [{ ...limits, maskLayerId: 'm2', heightmapLayerId: 'h2', coastFloor: 0 }]);
+    assert.deepEqual(exports, [{ ...limits, maskLayerId: 'final-m', heightmapLayerId: 'final-h', coastFloor: 4 }]);
+    assert.equal(result.exportManifestId, 'manifest-h');
+    assert.equal(active.stage, 'awaiting-orogen');
+    assert.deepEqual([active.pendingDecision, active.resumeToken], [null, null]);
+    assert.deepEqual(active.passes[0].acceptedLayerIds, ['final-m', 'final-h']);
+    assert.deepEqual(record.assets.canonical, original);
+    assert.equal(saves.at(-1), 'Mission next Orogen input prepared');
+});
