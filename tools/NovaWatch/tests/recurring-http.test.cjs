@@ -158,6 +158,7 @@ test('staged dashboard serves recurring controls and authenticates audited owner
  a.equal((await request(url,requested,null)).code,202);
  const expiring=(await request('/api/recurring/pending',null)).value;
  a.equal((await request(url,{action:'open-owner-dialog'},null)).code,202);
+ const expiredDialogClosed=dialogCallback;
  clockOffset=120001;
  a.equal((await get()).recurring.pendingOwner,false);
  a.equal(closed,2);
@@ -167,6 +168,11 @@ test('staged dashboard serves recurring controls and authenticates audited owner
  a.equal((await get()).recurring.productionSending,false);
  a.equal((await request(url,requested,null)).code,202);
  a.equal((await request(url,{action:'open-owner-dialog'},null)).code,202);
+ // Windows may report the old process exit after the next confirmation has opened.
+ expiredDialogClosed();
+ a.equal((await get()).recurring.pendingOwner,true);
+ a.equal((await request(url,{action:'open-owner-dialog'},null)).code,409);
+ a.equal(closed,2);
  a.equal((await get()).recurring.productionSending,false);
  a.equal((await request('/api/recurring/pending',null,eve)).code,403);
  const pending=(await request('/api/recurring/pending',null)).value;

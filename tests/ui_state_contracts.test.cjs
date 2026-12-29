@@ -157,6 +157,21 @@ test('header controls preserve zero spacing through reopening and changing anoth
     assert.equal(config.headerControls.letterSpacing, 0);
 });
 
+test('header controls can be read before the config arrives without retaining temporary edits', () => {
+    const ctx = load('js/modules/features/header-controls/hc-state.js');
+    const state = ctx.EveOS.HeaderControls.State;
+    const early = state.getSettings();
+    assert.equal(early.afternoonMessage, 'Good Afternoon');
+    early.afternoonMessage = 'changed by caller';
+    assert.equal(state.updateSettings({ afternoonMessage: ' Preview ' }).afternoonMessage, 'Preview');
+    assert.equal(state.getSettings().afternoonMessage, 'Good Afternoon');
+    ctx.config = { headerMode: 'clock', headerControls: { afternoonMessage: '  Welcome back  ' } };
+    assert.equal(state.getSettings().afternoonMessage, 'Welcome back');
+    assert.equal(ctx.config.headerMode, 'clock');
+    assert.equal(state.updateSettings({ afternoonMessage: '  ' }).afternoonMessage, 'Good Afternoon');
+    assert.equal(ctx.config.headerControls.afternoonMessage, 'Good Afternoon');
+});
+
 test('header controls normalize stored settings, clamp sizes and repair the header mode', () => {
     let saves = 0;
     const config = { headerMode: 'banner', headerControls: {
