@@ -93,6 +93,86 @@ test('Gemini input visible allows elements without geometry in hidden tabs', () 
   }
 });
 
+function composerFixture() {
+  const filename = require.resolve('../extension/content/gemini-input.js');
+  const events = [], selected = [];
+  const range = { selectNodeContents(el) { selected.push(el); } };
+  const document = {
+    createRange: () => range, createElement: tag => ({ tag }), execCommand: () => false,
+    querySelectorAll: () => []
+  };
+  const ctx = {
+    document, window: {}, location: { href: 'https://gemini.google.com/app/example' }, URL,
+    getComputedStyle: el => ({ display: el.hidden ? 'none' : 'block' }),
+    getSelection: () => ({ removeAllRanges() { selected.length = 1; }, addRange(r) { selected.push(r); } }),
+    InputEvent: class { constructor(type, options) { this.type = type; Object.assign(this, options); } },
+    Event: class { constructor(type) { this.type = type; } }
+  };
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(filename, 'utf8'), ctx, { filename });
+  const editor = {
+    focus() {}, children: [], appendChild(p) { this.children.push(p); },
+    dispatchEvent(event) { events.push([event.type, event.data]); }
+  };
+  return { api: ctx.BrowserAiBridgeGeminiInput, editor, ctx, events, selected, range };
+}
+
+test('Gemini rich text preserves blank lines and literal markup when native insertion fails', () => {
+  const { api, editor, ctx, selected, range, events } = composerFixture();
+  const text = 'one\n\n<tag> & two\n';
+  editor.isContentEditable = true;
+  editor.textContent = 'stale';
+  api.setComposerText(editor, text);
+  assert.deepEqual(selected, [editor, range]);
+  assert.equal(editor.textContent, '');
+  assert.deepEqual(editor.children.map(child => [child.tag, child.textContent]),
+    [['p', 'one'], ['p', ''], ['p', '<tag> & two'], ['p', '']]);
+  assert.deepEqual(events, [['beforeinput', text], ['input', text], ['change', undefined]]);
+  ctx.document.execCommand = (op, ui, value) => {
+    assert.deepEqual([op, ui, value], ['insertText', false, 'native']);
+    return true;
+  };
+  editor.children = [];
+  api.setComposerText(editor, 'native');
+  assert.equal(editor.children.length, 0);
+  editor.isContentEditable = false;
+  assert.throws(() => api.setComposerText(editor, 'ignored'), /Unsupported/);
+});
+
+test('Gemini uses the native textarea setter and still signals a change without InputEvent', () => {
+  const { api, editor, ctx, events } = composerFixture();
+  const writes = [];
+  Object.setPrototypeOf(editor, {
+    set value(text) { writes.push(text); this.stored = text; }, get value() { return this.stored; }
+  });
+  editor.tagName = 'textarea';
+  delete ctx.InputEvent;
+  api.setComposerText(editor, 'first\nsecond');
+  assert.deepEqual(writes, ['first\nsecond']);
+  assert.deepEqual(events.map(([type]) => type), ['input', 'change']);
+  assert.equal(api.composerContainsText(editor, 'first   second'), true);
+  assert.equal(api.composerContainsText(editor, '  '), false);
+  assert.equal(api.composerContainsText(editor, 'wrong'), false);
+});
+
+test('AI Studio prefers the local enabled Run over page-wide controls and skips hidden composers', () => {
+  const { api, editor, ctx } = composerFixture();
+  ctx.location.href = 'https://aistudio.google.com/prompts/new_chat';
+  const local = control({ 'aria-label': 'Run prompt' });
+  const other = control({ 'aria-label': 'Run', inTestingRequest: true }, 'run-button');
+  const voice = control({ 'aria-label': 'Run voice' });
+  const scope = { querySelectorAll: () => [voice, local, local] };
+  editor.closest = selector => selector === '.testing-request' ? scope : null;
+  ctx.document.querySelectorAll = () => [{ hidden: true }, editor];
+  assert.equal(api.findComposer(), editor);
+  ctx.document.querySelectorAll = () => [voice, other, other];
+  assert.equal(api.findSendControl(editor), local);
+  local.disabled = true;
+  assert.equal(api.findSendControl(editor), other);
+  assert.equal(api.rankedSendControls().length, 1);
+  other.disabled = true;
+  assert.equal(api.findSendControl(editor), null);
+});
+
 test('AI Studio generation detection does not use page-wide aria-busy state', () => {
   const previousDocument = global.document;
   const seen = [];

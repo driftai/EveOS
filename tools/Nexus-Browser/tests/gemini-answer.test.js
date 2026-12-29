@@ -101,3 +101,38 @@ test('AI Studio thought nodes are excluded from answer candidates', () => {
   assert.equal(geminiAnswer.isAiStudioThoughtNode(thoughtNode), true);
   assert.equal(geminiAnswer.isAiStudioThoughtNode(answerNode), false);
 });
+
+test('Gemini captures only new assistant turns and preserves the language of fenced code', () => {
+  const { createMockNode } = require('./helpers/mock-dom.js');
+  const turn = (...children) => createMockNode({ tag: 'model-response', children });
+  const old = turn('previous result');
+  const user = createMockNode({ tag: 'user-query', children: ['private prompt'] });
+  const answer = turn('Gemini said: First part', { tag: 'button', children: ['Copy'] },
+    { tag: 'span', attrs: { 'aria-hidden': 'true' }, children: ['Hidden'] });
+  const code = turn({ tag: 'pre', children: [
+    { tag: 'code', attrs: { class: 'language-js' }, children: ['const x = 2;'] }
+  ] });
+  const root = { querySelectorAll: () => [old, user, answer, code] };
+  const nodes = geminiAnswer.assistantNodes(root, 'gemini');
+  assert.deepEqual(nodes, [old, answer, code]);
+  const fenced = '```js\nconst x = 2;\n```';
+  assert.equal(geminiAnswer.getTurnAssistantText(nodes, 1, 'gemini'), 'First part\n\n' + fenced);
+  assert.equal(geminiAnswer.getTurnAssistantText(nodes, 0, 'gemini'), fenced);
+  assert.equal(geminiAnswer.getTurnAssistantText(nodes, nodes.length, 'gemini'), fenced);
+  assert.equal(geminiAnswer.assistantText(user, 'gemini'), '');
+});
+
+test('AI Studio reads nested output once, excludes thought and timing rows, and cleans fallback text', () => {
+  const { createMockNode } = require('./helpers/mock-dom.js');
+  const paragraph = text => createMockNode({ tag: 'p', children: [text] });
+  const wrapper = createMockNode({ tag: 'div' });
+  const result = wrapper.appendChild(paragraph('First result'));
+  const thought = paragraph('internal content');
+  thought.closest = selector => selector === geminiAnswer.AISTUDIO_THOUGHT_ANCESTOR ? {} : null;
+  const fallback = paragraph('Model 10:15 AM\nFallback answer\n1.3s');
+  let rows = [wrapper, result, thought, paragraph('2.8s'), paragraph('Second result')];
+  const turn = { querySelectorAll: () => rows, querySelector: () => fallback };
+  assert.equal(geminiAnswer.aiStudioTurnText(turn), 'First result\n\nSecond result');
+  rows = [thought, paragraph('2.8s')];
+  assert.equal(geminiAnswer.aiStudioTurnText(turn), 'Fallback answer');
+});
