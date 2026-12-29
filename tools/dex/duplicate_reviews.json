@@ -19,7 +19,7 @@
         "js/modules/features/constellation-map/constellation-map.shared.geometry.js",
         "js/modules/features/constellation-map/constellation-map.shared.state.config.js"
       ],
-      "reviewedAt": "30518155abde9aca50ac58cafeaf325ae40f0495",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "On Nexus projection rejection or synchronous failure after partial rendering, rebuild the selected folder and nested bookmarks from raw data, without projected nodes or the outside root bookmark; retain one tag edge through the shared linker."
     },
     {
@@ -36,7 +36,7 @@
         "tools/smoke/bulk_select_folder_move_and_merge_smoke.ui-phases.js"
       ],
       "beforeCommit": "25706aaca598d63ec547d1af5e18df297ab8ed9f",
-      "reviewedAt": "fc6bc455a8a6281c6da58d8aed0df92fa2a455dc",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Card and Tab bulk move render the same nested destination folders, including literal special characters; selecting a nested destination still moves the item."
     },
     {
@@ -51,7 +51,7 @@
         "tools/smoke/favicon_late_cache_dom_update_browser_smoke.js"
       ],
       "beforeCommit": "08bf371a55b178eff37c3014c0e2e2eb1ca73485",
-      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Both views preserve shared custom icon, fallback and cache recovery behavior while retaining distinct local bookmark glyphs."
     },
     {
@@ -65,7 +65,7 @@
         "tools/smoke/link_form_modal_browser_smoke.js"
       ],
       "beforeCommit": "d3fa7cc2bbfb51ca44575ee642f4a75fb75b4e87",
-      "reviewedAt": "3eca0e822d9dbe128cd0177d61ab142a3bf8e250",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Link Form and Library Bulk Auto produce the same labels and fallbacks from missing, known and unknown country metadata."
     },
     {
@@ -80,7 +80,7 @@
         "tools/smoke/unidex_unified_5k_progressive_browser_smoke.js"
       ],
       "beforeCommit": "687b2c1c5df250c798415138df62bde20b4a7931",
-      "reviewedAt": "c1bbd8df1b44858cc8777fda31aed636de4d60c3",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Ordinary and progressive Unidex preserve the same ordered known, unknown and unmarked identifier groups, including multiple memberships, while keeping distinct rendering and hydration paths."
     },
     {
@@ -95,7 +95,7 @@
         "tools/smoke/gemini_deep_nesting_payload_smoke.py"
       ],
       "beforeCommit": "6229fa6453387a1a09b6c0f50d1e749a7ffdab21",
-      "reviewedAt": "7735986db9a486a2431f564236cd798de4c1f3d4",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Both Gemini context paths share list, first-value, timestamp, progress and text primitives. Related URL, alias and cover policies remain distinct."
     },
     {
@@ -107,7 +107,7 @@
       "tests": [
         "tools/smoke/eveos_update_inventory_smoke.py"
       ],
-      "reviewedAt": "0402b10e5f4fde82612a1b65c4deeb7ebb4fd5aa",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Web startup avoids the full planner inventory. The restricted reader must produce the same web fingerprint as the planner in both Git checkouts and source archives."
     },
     {
@@ -122,7 +122,7 @@
         "tools/smoke/nested_folder_hatch_browser_smoke.js"
       ],
       "beforeCommit": "50a242a3bf721c8b939ea2896193dee433038be1",
-      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Root and nested folder views share task totals, branch counts and bookmark slide rendering. Browser checks preserve task counts through navigation, cover and favicon fallback, bounded preview order and hatch state."
     },
     {
@@ -136,7 +136,7 @@
         "tools/smoke/scraper_visual_shell_smoke.js"
       ],
       "beforeCommit": "fda6e79b8e5ab4a7d9a2a78aae9193b72761220b",
-      "reviewedAt": "fc6bc455a8a6281c6da58d8aed0df92fa2a455dc",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Grid and list share category tags and the snippet disclosure control. Browser verification covers labels, category links and counts, Enter and Space activation, and focus retention for category expansion. Each layout still owns its own snippet content."
     },
     {
@@ -150,7 +150,7 @@
         "tools/smoke/gemini_agentic_initialization_smoke.js"
       ],
       "beforeCommit": "f10544579b7228c3fdd6b027195534a3754e00ab",
-      "reviewedAt": "2eb7035aa8c905486ff8dc16d83e1755dde9ca84",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Both saved-history entry points use the same payload and failure handling, including when the legacy entry point script arrives first. The offline test checks unavailable history, matching payloads and a failed socket send without retry."
     },
     {
@@ -166,7 +166,7 @@
         "tools/smoke/dashboard_startup_deferred_favicon_smoke.js"
       ],
       "beforeCommit": "45feac3286998fcb407d0bd1d4feb7d521804f7c",
-      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Startup and cached favicon paths share placeholder rendering and hostname rules while retaining their separate cache, failure and provider policies. Browser checks cover placeholder parity, reserved-domain exclusion, first paint and late cache updates."
     },
     {
@@ -179,7 +179,7 @@
         "tools/smoke/core_storage_backend_smoke.js",
         "tools/smoke/helpers/theme_boot_contract.js"
       ],
-      "reviewedAt": "292a9fa25d67fd7dadfd972c1d7d748e7b963515",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "The head script applies the saved theme at first paint before the Settings renderer is available. The live renderer removes startup CSS and applies later Settings changes without reload. The browser fixture checks both responsibilities and saved-theme agreement with and without the local boot mirror."
     },
     {
@@ -195,7 +195,7 @@
         "tools/smoke/nebula_json_transaction_smoke.js"
       ],
       "beforeCommit": "baabd6d57430e07e833a50420ce4d20b17d7122d",
-      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "The Datapack editor and Nebula patch path share the same identifier and text normalizers. Exact code comparison preserved case-sensitive identifier and case-insensitive text rules; the browser smoke covers duplicate identifiers, blanks, whitespace and saved order."
     },
     {
@@ -209,7 +209,7 @@
         "tools/smoke/scraper_visual_shell_smoke.js"
       ],
       "beforeCommit": "1735e4834a4516deb93b72cd058ab2cf832ef31d",
-      "reviewedAt": "f691a27c5ad650b693857b0c6c8ae3d968dd7e50",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "The empty-state stylesheet owns the shared Google no-results colors. Duplicated light rules had overridden dark colors through the search stylesheet alone; the browser test checks both light and dark results with and without the full app."
     },
     {
@@ -227,7 +227,7 @@
         "js/modules/features/modular-state-sync/modular-state-sync.shared.js",
         "js/modules/features/modular-state-sync/modular-state-sync.engine.sync.js"
       ],
-      "reviewedAt": "553bb9b5e90217ae5947cbd4a19bbcc17cc13bb6",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Keep the independent inline capture path when a Worker is unavailable, and retain actual off-thread Blob Worker execution on file and loopback HTTP. The maintained smoke checks both routes agree for its fixture and that a later request recovers after a worker failure."
     },
     {
@@ -243,7 +243,7 @@
         "tools/smoke/playwright-browser.js"
       ],
       "beforeCommit": "a709383cdae398783a26898aa79eff90cc9a9994",
-      "reviewedAt": "db62927c203c57d84c32e5a8131a0aa57315522b",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "Both browser smokes used the same isolated Python server, headless Chromium viewport, localStorage seed, diagnostics and cleanup. Before and after runs preserved the distinct readiness predicates, assertion bodies and identical result JSON; DEX no longer reports the overlap. This review covers shared test setup, not equivalence of the tested features."
     },
     {
@@ -255,7 +255,7 @@
       "tests": [
         "tools/smoke/gemini_audio_worklet_smoke.js"
       ],
-      "reviewedAt": "0ebe49491d7d58e352147fe8196314d5e8e42eff",
+      "reviewedAt": "f1b0679d2682c68f67a2e87db71408fcf52028ec",
       "contract": "AudioWorklet inline data-URI source works under Chromium file:// opaque origins where addModule(path) fails; pcm-processor.js remains the standalone HTTP module fallback. Both keep the same ring-buffer contract verified by gemini_audio_worklet_smoke.js."
     }
   ]
