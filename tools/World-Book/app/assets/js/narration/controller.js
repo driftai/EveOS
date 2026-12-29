@@ -110,14 +110,15 @@
     }
 
     async geminiRecord(index, settings) {
-      const cached = await this.cachedRecord(index, settings);
-      if (cached) return cached;
       const key = this.cacheKey(index, settings);
       if (this.prefetches.has(key)) return this.prefetches.get(key);
       const source = { ...(this.source || {}) };
       const passage = this.passages[index] || "";
       const cacheEpoch = this.cacheEpoch;
-      const pending = this.gemini.synthesize(passage, settings).then(async result => {
+      const pending = (async () => {
+        const cached = await this.cachedRecord(index, settings);
+        if (cached) return cached;
+        const result = await this.gemini.synthesize(passage, settings);
         if (!this.gemini.isPlayableRecord(result)) {
           throw new Error("Gemini returned empty narration audio. Try this passage again.");
         }
@@ -141,7 +142,7 @@
           narrationPolicy: settings.strictVerbatim === false ? "natural" : "verbatim",
           cachePolicyVersion: CACHE_POLICY_VERSION,
         });
-      }).finally(() => {
+      })().finally(() => {
         if (this.prefetches.get(key) === pending) this.prefetches.delete(key);
       });
       this.prefetches.set(key, pending);

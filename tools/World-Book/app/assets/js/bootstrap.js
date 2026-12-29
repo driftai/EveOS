@@ -52,7 +52,7 @@
     "assets/js/narration/store.js?v=94f85c510474",
     "assets/js/narration/browser.js?v=0789fbf0300e",
     "assets/js/narration/gemini.js?v=2cb52a7e00a1",
-    "assets/js/narration/controller.js?v=b4cf2264a243",
+    "assets/js/narration/controller.js?v=739533a3e9c6",
     "assets/js/narration/cache-ui.js?v=7a1761c09e2b",
     "assets/js/narration/layout.js?v=24dd98d5a8e9",
     "assets/js/narration/presentation.js?v=b0abaa9b67be",
