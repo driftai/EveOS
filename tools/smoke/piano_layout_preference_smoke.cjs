@@ -184,24 +184,34 @@ const server = http.createServer((req, res) => {
 });
 
 async function checkApplication(browser, url) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const origin = new URL(url).origin;
+  const host = 'http://localhost/embedded-piano';
   const errors = [];
-  page.on('pageerror', err => errors.push(err.message));
+  context.on('page', tab => tab.on('pageerror', err => errors.push(err.message)));
   const responses = {
     '/api/songs': { songs: [] }, '/api/windows': { windows: [] }, '/api/providers': { providers: [] },
-    '/api/parse': { events: 0, notes: 0, chords: 0, pauses: 0 }, '/api/status': { status: 'idle' },
-    '/api/youtube/session': { session: { total_cookies: 0 } }, '/api/youtube/dependencies': { ready: false }
+    '/api/parse': { events: 17, notes: 17, chords: 0, pauses: 0 }, '/api/status': { status: 'idle' },
+    '/api/youtube/session': { session: { total_cookies: 0 } }, '/api/youtube/dependencies': { ready: false },
+    '/api/stop': { resume_event: 0 }
   };
   try {
-    await page.route('**/*', route => {
+    await context.route('**/*', route => {
       const target = new URL(route.request().url());
+      if (target.href === host) return route.fulfill({ contentType: 'text/html',
+        body: `<iframe width="1150" height="820" src="${origin}/"></iframe>` });
       if (target.origin !== origin) return route.abort();
+      if (route.request().frame().parentFrame()) {
+        if (target.pathname === '/') return route.fulfill({ contentType: 'text/html', body: indexSource });
+        const asset = /^\/assets\/([\w.-]+\.(?:js|css))$/.exec(target.pathname);
+        if (asset) return route.fulfill({ path: path.join(web, asset[1]) });
+      }
       if (!target.pathname.startsWith('/api/')) return route.continue();
       const json = responses[target.pathname];
       if (!json) errors.push('Unexpected API call ' + target.pathname);
       return json ? route.fulfill({ json }) : route.abort();
     });
+    const page = await context.newPage();
     await page.goto(origin);
     await page.locator('#pianoLayout').selectOption('88');
     await page.locator('#practicePiano [data-midi]').nth(87).waitFor({ state: 'attached', timeout: 5000 });
@@ -211,8 +221,33 @@ async function checkApplication(browser, url) {
     await page.locator('[data-speed="0.5"]').click({ timeout: 5000 });
     assert.equal(await page.locator('#globalSpeedValue').textContent(), '0.50×');
     assert.equal(await page.locator('#practicePiano [data-midi]').count(), 88);
+    await page.close();
+    const embedded = await context.newPage();
+    await embedded.goto(host);
+    const piano = embedded.frameLocator('iframe');
+    await piano.locator('#internalPlay').check({ timeout: 5000 });
+    await piano.locator('#inputMode:disabled').waitFor({ state: 'attached', timeout: 5000 });
+    for (const id of ['dryRun', 'windowSelect', 'autoFocus']) {
+      assert.equal(await piano.locator('#' + id).isDisabled(), true, id);
+    }
+    await piano.locator('#internalPlay').uncheck({ timeout: 5000 });
+    await piano.locator('#inputMode:enabled').waitFor({ state: 'attached', timeout: 5000 });
+    assert.equal(await piano.locator('#windowSelect').isEnabled(), true);
+    // Idle seeks only change the next start position. No request may start or seek a player.
+    const disclosure = piano.locator('.event-view-disclosure');
+    if (!(await disclosure.evaluate(el => el.open))) await disclosure.locator('summary').click();
+    const input = piano.locator('#eventSeekInput');
+    await input.fill('999');
+    await input.press('Enter');
+    assert.equal(await input.inputValue(), '17');
+    assert.equal(await piano.locator('#progressText').textContent(), '17 / 17 events');
+    await piano.locator('[data-seek-delta="-10"]').click();
+    assert.equal(await piano.locator('#eventSeekRange').inputValue(), '7');
+    await piano.locator('[data-seek-delta="-100"]').click();
+    assert.equal(await input.inputValue(), '1');
+    assert.equal(await piano.locator('#progressText').textContent(), '1 / 17 events');
     assert.deepEqual(errors, []);
-  } finally { await page.close(); }
+  } finally { await context.close(); }
 }
 
 async function check(browser, url, width) {
