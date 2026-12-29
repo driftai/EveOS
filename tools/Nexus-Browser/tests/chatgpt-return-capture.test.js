@@ -203,3 +203,54 @@ test('stream nudge replies and errors stay out of the primary response channel',
   assert.deepEqual(failed.events.map(m => [m.type, m.turnKey, m.ok]), [['nexus_stream_nudge_reply_result', 'turn-1', false]]);
   for (const run of [h, failed]) assert.equal(run.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), false);
 });
+
+test('the final DOM read cannot substitute another request after a matching RETURN settled', () => {
+  const h = headed();
+  h.sample();
+  const matching = h.nodes.at(-1).text;
+  const other = matching.replace(ID, 'dex-turn-other12345678');
+  const reads = [matching, other];
+  h.answer.responseTextForUserPrompt = () => reads.shift() || matching;
+  h.advance(1500);
+  h.sample();
+  assert.equal(reads.length, 0);
+  assert.equal(h.events.some(m => m.type === 'response_final'), false);
+  assert.equal(h.ctx.BrowserAiBridgeChatGptRuntime.responsePending(), true);
+  h.sample();
+  assert.deepEqual(h.events.filter(m => m.type === 'response_final').map(m => m.text), [matching]);
+});
+
+test('settle time after a stream interruption excludes the period when the banner blocked delivery', () => {
+  let issue = null;
+  const h = headed({ issue: () => issue });
+  let busy = true;
+  h.ctx.BrowserAiBridgeChatGptInput.generationLooksActive = () => busy;
+  h.sample();
+  busy = false;
+  h.advance(100); h.sample();
+  issue = { fingerprint: 'stream', graceMs: 5000 };
+  h.advance(200); h.sample();
+  issue = null;
+  h.advance(4000); h.sample();
+  h.advance(1499); h.sample();
+  assert.equal(h.events.some(m => m.type === 'response_final'), false);
+  h.advance(1); h.sample();
+  const final = h.events.find(m => m.type === 'response_final');
+  assert.equal(final.detail.adapterSettleMs, 1500);
+  assert.equal(final.detail.stableForMs, 1500);
+  assert.equal(final.detail.reliableGeneration, true);
+});
+
+test('an incomplete ChatGPT injection fails before registering a bridge or starting delivery', () => {
+  let registered = 0, started = 0;
+  const ctx = {
+    window: {}, BrowserAiBridgeChatGptInput: {}, BrowserAiBridgeChatGptAnswer: {},
+    BrowserAiBridgeChatGptPageState: pageState, BrowserAiBridgeResponseDeadline: {},
+    BrowserAiBridgeChatGptDeliveryWatchdog: { createDeliveryWatchdog() { started++; return {}; } },
+    chrome: { runtime: { onMessage: { addListener() { registered++; } } } }
+  };
+  assert.throws(() => vm.runInNewContext(source, ctx, { filename: require.resolve('../extension/content/chatgpt.js') }),
+    /ChatGPT bridge modules were not loaded/);
+  assert.equal(started, 0);
+  assert.equal(registered, 0);
+});

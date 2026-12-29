@@ -374,7 +374,7 @@ test('Dex saves one budget revision, scopes edits to the room and relocks on dis
 });
 
 test('Dex excludes app mirrors from both target events and ignores stale provider health', () => {
-    const { socket, state, sent } = dexBrowser();
+    const { socket, state, sent, el } = dexBrowser();
     const target = { id: 8, providerId: 'gemini' };
     const mirror = { id: 9, providerId: 'chatgpt', appMirror: true };
     const post = socket.onMessage;
@@ -392,4 +392,7 @@ test('Dex excludes app mirrors from both target events and ignores stale provide
     post({ type: 'target_selected', target: null });
     assert.equal(state.onlineTarget, null);
     assert.equal(sent.length, 0);
+    el('dexRefreshTargets').events.click();
+    assert.deepEqual(sent.map(m => m.type), ['request_tabs', 'request_local_targets', 'request_app_targets']);
+    assert.equal(sent[2].force, true);
 });
