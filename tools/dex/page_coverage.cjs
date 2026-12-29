@@ -4,18 +4,23 @@ const OUT = process.env.DEX_PAGE_COVERAGE; const ROOT = process.env.DEX_PAGE_ROO
 if (OUT) {
   const pages = new WeakMap(); let n = 0;
   const start = (page) => {
-    if (pages.has(page) || !page.coverage) return;
-    const ready = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {});
+    if (pages.has(page) || !page.coverage) return pages.get(page)?.ready;
+    const main = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {});
     const frames = new Map();
     const observe = frame => {
       if (!frame.parentFrame() || frames.has(frame) || !localURL(frame.url())) return;
       const forget = () => frames.delete(frame);
       frames.set(frame, attachFrame(page, frame, forget).catch(() => { forget(); return null; }));
     };
-    page.on('framenavigated', observe);
-    pages.set(page, { ready, frames, observe });
+    const saved = [];
+    const ready = Promise.all([main, installFrames(page, saved).catch(() => null)]).then(([, finish]) => {
+      if (!finish) page.on('framenavigated', observe);
+      return finish;
+    });
+    pages.set(page, { ready, frames, observe, saved });
     const close = page.close.bind(page);
     page.close = async (...args) => { await flush(page); return close(...args); };
+    return ready;
   };
   const localURL = url => {
     try {
@@ -36,9 +41,7 @@ if (OUT) {
       return client;
     } catch (error) { await client.detach(); throw error; }
   };
-  const frameEntries = async pending => {
-    const client = await pending;
-    if (!client) return [];
+  const readScripts = async client => {
     try {
       const { result } = await client.send('Profiler.takePreciseCoverage');
       const scripts = await Promise.all(result.filter(s => localURL(s.url) && /\.[cm]?js$/i.test(new URL(s.url).pathname))
@@ -50,7 +53,98 @@ if (OUT) {
         }));
       return scripts.filter(Boolean);
     } catch (_) { return []; }
+  };
+  const frameEntries = async pending => {
+    const client = await pending;
+    if (!client) return [];
+    try { return await readScripts(client); }
     finally { await client.detach().catch(() => {}); }
+  };
+  // Wait for the child target before it runs its first script. A page CDP session
+  // can address child sessions via Target messages without touching Playwright's
+  // own debugger connection. Nested cross-site frames need their own auto-attach.
+  const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: false, filter: [{ type: 'iframe' }] };
+  const installFrames = async (page, saved) => {
+    const root = await page.context().newCDPSession(page);
+    if (!root.on) { await root.detach(); return null; }
+    const active = new Set();
+    const watch = parent => {
+      const children = new Map();
+      parent.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
+        children.get(sessionId)?.receive(JSON.parse(message));
+      });
+      parent.on('Target.detachedFromTarget', ({ sessionId }) => children.get(sessionId)?.close());
+      parent.on('Target.attachedToTarget', ({ sessionId, waitingForDebugger }) => {
+        let seq = 0, closed = false;
+        const pending = new Map(), listeners = new Map();
+        const client = {
+          on: (event, fn) => listeners.set(event, fn),
+          send(method, params = {}) {
+            if (closed) return Promise.reject(Error('Frame detached'));
+            const id = ++seq;
+            return new Promise((resolve, reject) => {
+              pending.set(id, { resolve, reject });
+              parent.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) })
+                .catch(error => { pending.delete(id); reject(error); });
+            });
+          },
+          receive({ id, result, error, method, params }) {
+            if (!id) return listeners.get(method)?.(params);
+            const call = pending.get(id);
+            pending.delete(id);
+            if (error) call?.reject(Error(error.message)); else call?.resolve(result);
+          },
+          close() {
+            closed = true;
+            children.delete(sessionId);
+            active.delete(client);
+            for (const call of pending.values()) call.reject(Error('Frame detached'));
+            pending.clear();
+            listeners.get('close')?.();
+          }
+        };
+        children.set(sessionId, client);
+        active.add(client);
+        const release = () => parent.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+        let latest = Promise.resolve();
+        // Pagehide runs before Chromium destroys the target. Keep the isolated
+        // world paused only until counters and exact sources have been copied.
+        client.capture = () => latest = latest.then(async () => {
+          const { frameTree } = await client.send('Page.getFrameTree');
+          if (localURL(frameTree.frame.url)) saved.push(...await readScripts(client));
+        }).catch(() => {});
+        client.on('Debugger.paused', async ({ callFrames }) => {
+          const timeout = setTimeout(release, 3000);
+          try {
+            if (callFrames[0]?.functionName === 'dexPageHide') await client.capture();
+          } finally {
+            clearTimeout(timeout);
+            await client.send('Debugger.resume').catch(release);
+          }
+        });
+        client.ready = (async () => {
+          try {
+            await Promise.all([watch(client), client.send('Page.enable'), client.send('Profiler.enable'),
+              client.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true }),
+              client.send('Debugger.enable'), client.send('Page.addScriptToEvaluateOnNewDocument', {
+                runImmediately: true, worldName: 'dex-page-coverage',
+                source: 'if ((' + localURL + ')(location.href)) addEventListener("pagehide", function dexPageHide(){ debugger; }, true);'
+              })]);
+          } finally {
+            if (waitingForDebugger) await client.send('Runtime.runIfWaitingForDebugger');
+          }
+        })().catch(release);
+      });
+      const clear = () => { for (const child of children.values()) child.close(); };
+      if (parent === root) root.once('close', clear); else parent.on('close', clear);
+      return parent.send('Target.setAutoAttach', autoAttach);
+    };
+    try { await watch(root); }
+    catch (_) { await root.detach().catch(() => {}); return null; }
+    return async () => {
+      try { await Promise.all([...active].map(async c => { await c.ready; await c.capture(); })); }
+      finally { await root.detach().catch(() => {}); }
+    };
   };
   // The Piano server mounts its web directory at /assets/ on a variable port.
   // Other loopback services share that URL space. Only credit a unique source match.
@@ -84,24 +178,31 @@ if (OUT) {
     const state = pages.get(page);
     if (!state) return;
     pages.delete(page);
-    page.off('framenavigated', state.observe);
     try {
-      const parts = await Promise.all([state.ready.then(() => page.coverage.stopJSCoverage()).catch(() => []),
-        ...Array.from(state.frames.values(), frameEntries)]);
+      const finish = await state.ready;
+      page.off('framenavigated', state.observe);
+      if (finish) await finish();
+      const parts = await Promise.all([page.coverage.stopJSCoverage().catch(() => []),
+        state.saved, ...Array.from(state.frames.values(), frameEntries)]);
       const result = parts.flatMap((entries, i) => entries.map(e => ({
         url: toFile(e, i > 0), functions: e.functions
       }))).filter(e => e.url);
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });
         fs.writeFileSync(path.join(OUT, `page-${process.pid}-${Date.now()}-${n++}.json`), JSON.stringify({ result })); }
     } catch (_) {} };
-  const trackCtx = (ctx) => { if (!ctx || ctx.__dexCov) return ctx; ctx.__dexCov = 1;
-    ctx.pages().forEach(start); ctx.on('page', start);
+  const trackCtx = async (ctx) => { if (!ctx || ctx.__dexCov) return ctx; ctx.__dexCov = 1;
+    ctx.on('page', start);
+    if (ctx.newPage) {
+      const open = ctx.newPage.bind(ctx);
+      ctx.newPage = async (...args) => { const page = await open(...args); await start(page); return page; };
+    }
     const close = ctx.close.bind(ctx); ctx.close = async (...a) => { await Promise.all(ctx.pages().map(flush)); return close(...a); };
+    await Promise.all(ctx.pages().map(start));
     return ctx; };
-  const trackBrowser = (b) => { if (!b || b.__dexCov) return b; b.__dexCov = 1;
+  const trackBrowser = async (b) => { if (!b || b.__dexCov) return b; b.__dexCov = 1;
     const nc = b.newContext.bind(b); b.newContext = async (...a) => trackCtx(await nc(...a));
-    const np = b.newPage.bind(b); b.newPage = async (...a) => { const p = await np(...a); trackCtx(p.context()); start(p); return p; };
-    b.contexts().forEach(trackCtx);
+    const np = b.newPage.bind(b); b.newPage = async (...a) => { const p = await np(...a); await trackCtx(p.context()); await start(p); return p; };
+    await Promise.all(b.contexts().map(trackCtx));
     const close = b.close.bind(b); b.close = async (...a) => { await Promise.all(b.contexts().flatMap(ctx => ctx.pages()).map(flush)); return close(...a); };
     return b; };
   const patch = (pw) => { const t = pw && pw.chromium; if (!t || t.__dexCov) return; t.__dexCov = 1;

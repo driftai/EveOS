@@ -140,6 +140,60 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
         self.assertNotIn('assets/frame.js', js)
         self.assertNotIn('frame-host.js', js)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node required')
+    def test_chromium_isolated_frame_startup_and_removal(self):
+        modules = Path(__file__).resolve().parents[2] / 'node_modules'
+        check = subprocess.run(['node', '-e', "console.log(require('playwright').chromium.executablePath())"],
+                               cwd=modules.parent, capture_output=True, text=True)
+        if check.returncode or not Path(check.stdout.strip()).is_file():
+            self.skipTest('Installed Playwright Chromium required')
+        root = Path(self.repo())
+        boot = ('function boot(){ return 5 }\nwindow.started = boot();\n'
+                '//# sourceURL=http://127.0.0.1:32109/boot.js')
+        (root / 'boot.js').write_bytes(boot.encode())
+        source = ('function initialOnly(){ return 17 }\nfunction onClick(){ return 19 }\n'
+                  'function unused(){ return -1 }\nwindow.first = initialOnly();\n')
+        (root / 'first.js').write_bytes(source.encode())
+        (root / 'probe.cjs').write_text(r"""
+const { chromium } = require('node:module').createRequire(process.argv[2])('playwright');
+const assert = require('node:assert/strict');
+(async () => {
+  const browser = await chromium.launch({ args: ['--site-per-process'] });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const boot = require('node:fs').readFileSync('boot.js', 'utf8');
+    await page.route('**/*', route => {
+      const u = new URL(route.request().url());
+      if (u.hostname === 'localhost') return route.fulfill({ contentType: 'text/html',
+        body: '<iframe src="http://127.0.0.1:32109/sub"></iframe>' });
+      if (u.pathname === '/first.js') return route.fulfill({ contentType: 'text/javascript', path: 'first.js' });
+      return route.fulfill({ contentType: 'text/html',
+        body: '<script>' + boot + '</script><script src="/first.js"></script>' +
+          '<button onclick="window.second=onClick()">Go</button>' });
+    });
+    await page.goto('http://localhost:32109/', { timeout: 8000 });
+    const frame = page.frames()[1];
+    await (await context.newCDPSession(frame)).detach(); // Require a separate Chromium target.
+    assert.equal(await frame.evaluate(() => window.started), 5);
+    assert.equal(await frame.evaluate(() => window.first), 17);
+    await frame.locator('button').click({ timeout: 4000 });
+    assert.equal(await frame.evaluate(() => window.second), 19);
+    const removed = page.waitForEvent('framedetached', { predicate: child => child === frame, timeout: 4000 });
+    await page.evaluate(() => document.querySelector('iframe').remove());
+    await removed;
+    await page.close();
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+        code, _, js = eo.run(str(root), ['node', 'probe.cjs', str(modules.parent / 'package.json')])
+        self.assertEqual(code, 0)
+        self.assertIn((0, boot.index('\n'), 1), js.get('boot.js', []))
+        counts = {a: count for a, _, count in js.get('first.js', [])}
+        self.assertGreater(counts.get(source.index('function initialOnly'), 0), 0)
+        self.assertGreater(counts.get(source.index('function onClick'), 0), 0)
+        self.assertEqual(counts[source.index('function unused')], 0)
+
     def test_crlf_checkout_keeps_python_observation_on_committed_blob(self):
         root = self.repo()
         git(root, 'config', 'core.autocrlf', 'false')
