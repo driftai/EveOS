@@ -123,6 +123,26 @@ test('the dock inherits only bookmarks from visible children and opens the live 
     assert.deepEqual(opened, [[live.url, live.title]]);
 });
 
+test('a folder pin follows the live bookmark across cards and disappears when moved to the root', () => {
+    const { qp, win } = realm([{ id: 'p1', targetType: 'bookmark', targetId: 'link-1', scopeType: 'folder' }]);
+    const link = { ...win.eveState.links[0], folderId: 'f1', icon: '  B  ' };
+    win.getLiveLinks = () => [link];
+    win.EveBookmarkFolders = { buildFolderPathLabel: (ws, card, id) => [ws, card, id].join('/') };
+    const dock = focusCategory => qp.getActiveDockPins({ activeWorkspace: 'main', focusCategory });
+    const [original] = dock('Books');
+    assert.equal(original.meta, 'Books | main/Books/f1 | Folder scoped');
+    assert.equal(original.icon, 'B');
+    Object.assign(link, { title: 'Moved', category: 'Notes', folderId: 'f2', icon: '' });
+    assert.equal(dock('Books').length, 0);
+    const [moved] = dock('Notes');
+    assert.equal(moved.label, 'Moved');
+    assert.equal(moved.meta, 'Notes | main/Notes/f2 | Folder scoped');
+    assert.equal(moved.icon, '🔗');
+    link.folderId = '';
+    assert.equal(dock('Notes').length, 0);
+    assert.equal(win.eveState.quickPins.length, 1);
+});
+
 test('missing bookmark targets have no context or label and cannot be opened', () => {
     const stale = { id: 'old', targetType: 'bookmark', targetId: 'deleted' };
     const { qp } = realm([stale]);

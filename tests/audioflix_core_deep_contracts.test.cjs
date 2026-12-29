@@ -218,6 +218,7 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
 
     // FaviconCache runtime
     const queued = [];
+    const fetched = [];
     const domUpdates = [];
     const failures = new Set();
     let diskSaved = 0;
@@ -250,7 +251,10 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
         shouldDeferRenderMissFetch: () => false,
         scheduleDomIconUpdate: (k, uri) => domUpdates.push([k, uri]),
         queueFetch: (k, sz, reason) => queued.push([k, sz, reason]),
-        fetchFaviconDataUri: async (k) => (k === 'fresh.test' ? 'data:image/png;base64,FRESH' : ''),
+        fetchFaviconDataUri: async (key) => {
+            fetched.push(key);
+            return key === 'fresh.test' ? 'data:image/png;base64,FRESH' : '';
+        },
         buildRemoteUrls: () => [],
         buildRemoteUrl: (k) => `https://icons.test/${k}`,
         loadDiskCache: async () => {},
@@ -275,8 +279,18 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
     assert.equal(await fc.fetchAndCache('bad.invalid'), '');
     assert.equal(failures.has('bad.invalid'), true);
     assert.equal(await fc.fetchAndCache('disk.test'), 'data:image/png;base64,DISK');
+    const results = await Promise.all([fc.fetchAndCache(' Fresh.TEST '), fc.fetchAndCache('fresh.test')]);
+    assert.deepEqual(results, ['data:image/png;base64,FRESH', 'data:image/png;base64,FRESH']);
     assert.equal(await fc.fetchAndCache('fresh.test'), 'data:image/png;base64,FRESH');
+    assert.deepEqual(fetched, ['fresh.test']);
     assert.equal(diskSaved, 1);
     assert.equal(fc.get('fresh.test'), 'data:image/png;base64,FRESH');
     assert.ok(domUpdates.length >= 2);
+
+    assert.equal(await fc.fetchAndCache('offline.test'), '');
+    assert.equal(await fc.fetchAndCache('OFFLINE.TEST'), '');
+    assert.deepEqual(fetched, ['fresh.test', 'offline.test']);
+    failures.delete('offline.test'); // The provider cooldown has elapsed.
+    assert.equal(await fc.fetchAndCache('offline.test'), '');
+    assert.deepEqual(fetched, ['fresh.test', 'offline.test', 'offline.test']);
 });

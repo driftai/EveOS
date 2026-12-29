@@ -57,7 +57,9 @@ test('extension/core catalog and protocol validate service entries, descriptors,
 test('watchfusion.mode-select renders exposure selector, syncs state, switches mode, and recovers on failure', async () => {
     const listeners = {};
     const fetchCalls = [];
-    const timers = [];
+    const timers = new Map();
+    let timerId = 0;
+    const flush = () => new Promise(resolve => setImmediate(resolve));
     let refreshed = 0;
 
     function makeNode(tag) {
@@ -114,8 +116,11 @@ test('watchfusion.mode-select renders exposure selector, syncs state, switches m
             fetchCalls.push({ url, opts });
             return url.includes('/mode') ? nextModeResp : nextStatusResp;
         },
-        setTimeout: (fn) => { timers.push(fn); return timers.length; },
-        clearTimeout: () => {},
+        setTimeout(fn, delay) {
+            timers.set(++timerId, { fn, delay });
+            return timerId;
+        },
+        clearTimeout: id => timers.delete(id),
         addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
         EveOSLocalControl: { baseUrl: () => 'http://127.0.0.1:9082', ensure: async () => ({ ok: true }) },
         EveWatchFusion: {
@@ -147,7 +152,7 @@ test('watchfusion.mode-select renders exposure selector, syncs state, switches m
     // Trigger mode switch -> POST /api/watchfusion/mode -> poll reaches LAN -> refreshes WatchFusion.
     select.value = 'lan';
     select._listeners.change[0]();
-    await new Promise((r) => setTimeout(r, 15));
+    await flush();
     assert.ok(fetchCalls.some((c) => c.url.endsWith('/api/watchfusion/mode')));
     assert.ok(fetchCalls.some((c) => c.url.endsWith('/api/watchfusion/status')));
     assert.equal(refreshed, 1);
@@ -158,7 +163,34 @@ test('watchfusion.mode-select renders exposure selector, syncs state, switches m
     nextModeResp = { ok: false, status: 500, json: async () => ({ message: 'Mode denied' }) };
     select.value = 'cloudflare';
     select._listeners.change[0]();
-    await new Promise((r) => setTimeout(r, 15));
+    await flush();
     assert.equal(msgEl.textContent, 'Mode denied');
     assert.equal(select.disabled, false);
+    assert.equal(select.value, 'local');
+    assert.equal(timers.size, 0);
+
+    // During a restart the previous endpoint may still report itself as running.
+    nextModeResp = { ok: true, json: async () => ({ exposurePending: true, requestedExposureMode: 'cloudflare' }) };
+    nextStatusResp = { ok: true, json: async () => ({ running: true, exposureMode: 'local' }) };
+    fetchCalls.length = 0;
+    select.value = 'cloudflare';
+    select._listeners.change[0]();
+    select._listeners.change[0]();
+    await flush();
+    assert.deepStrictEqual(fetchCalls.map(c => new URL(c.url).pathname), ['/api/watchfusion/mode', '/api/watchfusion/status']);
+    assert.deepStrictEqual(JSON.parse(fetchCalls[0].opts.body), { mode: 'cloudflare' });
+    assert.equal(select.disabled, true);
+    assert.match(select.title, /Restarting WatchFusion in Remote mode/);
+    assert.equal(refreshed, 1);
+    assert.equal(timers.size, 1);
+    const [retry] = timers.values();
+    assert.equal(retry.delay, 1000);
+
+    nextStatusResp = { ok: true, json: async () => ({ running: true, exposureMode: 'cloudflare' }) };
+    await retry.fn();
+    assert.equal(timers.size, 0);
+    assert.equal(select.disabled, false);
+    assert.equal(select.value, 'cloudflare');
+    assert.equal(refreshed, 2);
+    assert.match(msgEl.textContent, /online in Remote mode/);
 });
