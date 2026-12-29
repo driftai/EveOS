@@ -2,16 +2,38 @@
 const Module = require('module'); const fs = require('fs'); const path = require('path');
 const OUT = process.env.DEX_PAGE_COVERAGE; const ROOT = process.env.DEX_PAGE_ROOT || process.cwd();
 if (OUT) {
-  const pages = new Set(); let n = 0;
-  const start = (page) => { if (pages.has(page) || !page.coverage) return; pages.add(page);
-    page.__cov = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {}); };
-  const toFile = (url) => { try { const u = new URL(url);
+  const pages = new WeakMap(); let n = 0;
+  const start = (page) => {
+    if (pages.has(page) || !page.coverage) return;
+    pages.set(page, page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {}));
+    const close = page.close.bind(page);
+    page.close = async (...args) => { await flush(page); return close(...args); };
+  };
+  // The Piano server mounts its web directory at /assets/ on a variable port.
+  // Other loopback services share that URL space. Only credit a unique source match.
+  const assetFile = (name, source) => {
+    if (!source) return null;
+    const matches = ['assets', 'tools/Piano-Auto-Player/web'].map(dir => path.join(ROOT, dir, name))
+      .filter(file => {
+        try { return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === source; }
+        catch (_) { return false; }
+      });
+    return matches.length === 1 ? matches[0] : null;
+  };
+  const toFile = ({ url, source }) => { try { const u = new URL(url);
       if (u.protocol === 'file:') return require('url').fileURLToPath(u);
-      if (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname)) return path.join(ROOT, decodeURIComponent(u.pathname));
+      if (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname)) {
+        const pathname = decodeURIComponent(u.pathname);
+        const asset = /^\/assets\/([\w.-]+\.m?js)$/i.exec(pathname);
+        return asset ? assetFile(asset[1], source) : path.join(ROOT, pathname);
+      }
     } catch (_) {} return null; };
-  const flush = async (page) => { if (!pages.has(page)) return; pages.delete(page);
-    try { await page.__cov; const entries = await page.coverage.stopJSCoverage();
-      const result = entries.map(e => ({ url: toFile(e.url), functions: e.functions })).filter(e => e.url);
+  const flush = async (page) => {
+    const ready = pages.get(page);
+    if (!ready) return;
+    pages.delete(page);
+    try { await ready; const entries = await page.coverage.stopJSCoverage();
+      const result = entries.map(e => ({ url: toFile(e), functions: e.functions })).filter(e => e.url);
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });
         fs.writeFileSync(path.join(OUT, `page-${process.pid}-${Date.now()}-${n++}.json`), JSON.stringify({ result })); }
     } catch (_) {} };
@@ -23,7 +45,7 @@ if (OUT) {
     const nc = b.newContext.bind(b); b.newContext = async (...a) => trackCtx(await nc(...a));
     const np = b.newPage.bind(b); b.newPage = async (...a) => { const p = await np(...a); trackCtx(p.context()); start(p); return p; };
     b.contexts().forEach(trackCtx);
-    const close = b.close.bind(b); b.close = async (...a) => { await Promise.all([...pages].map(flush)); return close(...a); };
+    const close = b.close.bind(b); b.close = async (...a) => { await Promise.all(b.contexts().flatMap(ctx => ctx.pages()).map(flush)); return close(...a); };
     return b; };
   const patch = (pw) => { const t = pw && pw.chromium; if (!t || t.__dexCov) return; t.__dexCov = 1;
     const l = t.launch.bind(t); t.launch = async (...a) => trackBrowser(await l(...a));

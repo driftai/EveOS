@@ -39,6 +39,72 @@ class ExecutionObservations(unittest.TestCase):
             self.assertIn('probe space.cjs', js)
             self.assertTrue(any(count for _, _, count in js['probe space.cjs']))
 
+    def page_ranges(self, close):
+        root = Path(self.repo())
+        piano = root / 'tools/Piano-Auto-Player/web'
+        piano.mkdir(parents=True)
+        (piano / 'app.js').write_bytes(b'play();\r\n')
+        (piano / 'api.js').write_text('fetchSongs();')
+        (root / 'assets').mkdir()
+        (root / 'assets/api.js').write_text('other();')
+        for folder in (piano, root / 'assets'):
+            (folder / 'shared.js').write_text('same();')
+        module = root / 'node_modules/playwright'
+        module.mkdir(parents=True)
+        (module / 'index.js').write_text(r"""
+const entry = (url, source, count) => ({ url, source,
+  functions: [{ ranges: [{ startOffset: 0, endOffset: 6, count }] }] });
+let closed = false;
+const page = {
+  close: async () => { closed = true; },
+  coverage: {
+    startJSCoverage: async () => {},
+    stopJSCoverage: async () => {
+      if (closed) throw Error('page already closed');
+      return [
+        entry('http://127.0.0.1:41234/assets/app.js?v=3', 'play();\r\n', 1),
+        entry('http://localhost:8771/assets/api.js', 'fetchSongs();', 2),
+        entry('http://localhost:9000/assets/api.js', 'other();', 3),
+        entry('http://localhost:9000/assets/app.js', 'different();', 4),
+        entry('http://localhost:9000/assets/app.js', undefined, 5),
+        entry('https://example.test/assets/app.js', 'play();\r\n', 6),
+        entry('http://localhost:9000/assets/shared.js', 'same();', 8),
+        entry('http://localhost:9000/js/dashboard.js', 'boot();', 7)
+      ];
+    }
+  }
+};
+const ctx = { pages: () => closed ? [] : [page], on() {}, close: async () => page.close() };
+exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: async () => page,
+  newContext: async () => ctx, close: async () => ctx.close() }), launchPersistentContext: async () => ctx };
+""")
+        (root / 'probe.cjs').write_text("""
+(async () => {
+  const browser = await require('playwright').chromium.launch();
+  const [context] = browser.contexts();
+  const [page] = context.pages();
+  await %s.close();
+  await browser.close();
+})();
+""" % close)
+        code, _, js = eo.run(str(root), ['node', 'probe.cjs'])
+        self.assertEqual(code, 0)
+        return js
+
+    @unittest.skipUnless(shutil.which('node'), 'Node required')
+    def test_loopback_piano_coverage_requires_matching_source(self):
+        js = self.page_ranges('context')
+        self.assertEqual(js.get('tools/Piano-Auto-Player/web/app.js'), [(0, 6, 1)])
+        self.assertEqual(js.get('tools/Piano-Auto-Player/web/api.js'), [(0, 6, 2)])
+        self.assertEqual(js.get('assets/api.js'), [(0, 6, 3)])
+        self.assertNotIn('assets/app.js', js)
+        self.assertNotIn('assets/shared.js', js)
+        self.assertNotIn('tools/Piano-Auto-Player/web/shared.js', js)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node required')
+    def test_explicit_page_close_flushes_once_before_browser_close(self):
+        self.assertEqual(self.page_ranges('page').get('js/dashboard.js'), [(0, 6, 7)])
+
     def test_crlf_checkout_keeps_python_observation_on_committed_blob(self):
         root = self.repo()
         git(root, 'config', 'core.autocrlf', 'false')
