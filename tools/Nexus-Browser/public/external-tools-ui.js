@@ -280,6 +280,7 @@
         void refreshStatuses();
         if (!state.pollTimer) {
           state.pollTimer = setInterval(() => { if (isVisible() && !doc.hidden) void refreshStatuses(); }, POLL_MS);
+          state.pollTimer?.unref?.();
         }
       } else if (state.pollTimer) {
         clearInterval(state.pollTimer);

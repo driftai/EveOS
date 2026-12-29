@@ -79,6 +79,7 @@ function makeMiniEl(tag = 'div', id = '', extra = {}) {
         style: { setProperty: (k, v) => { styleProps[k] = v; }, removeProperty: (k) => { delete styleProps[k]; }, _props: styleProps },
         get options() { return this.children.filter((c) => c.tagName === 'OPTION'); },
         get childElementCount() { return this.children.length; },
+        get parentNode() { return this.parentElement; },
         get hidden() { return hiddenFlag; },
         set hidden(v) { hiddenFlag = !!v; if (hiddenFlag) attrs.set('hidden', ''); else attrs.delete('hidden'); },
         get className() { return [...classes].join(' '); },
@@ -135,13 +136,13 @@ function makeMiniEl(tag = 'div', id = '', extra = {}) {
         closest(sel) { let cur = this; while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentElement; } return null; },
         querySelectorAll(sel) {
             const out = [];
-            const walk = (n) => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); } };
+            const walk = (n) => { for (const c of n.children || []) { if (typeof c.matches === 'function' && c.matches(sel)) out.push(c); if (c.children) walk(c); } };
             walk(this); return out;
         },
         querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
         set innerHTML(html) { this.children = []; parseHtmlInto(this, html, makeMiniEl); },
-        ...extra,
     };
+    if (extra && typeof extra === 'object') Object.assign(el, extra);
     return el;
 }
 

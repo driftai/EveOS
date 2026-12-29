@@ -56,13 +56,19 @@ def run_isolated(root, argv, *, log_path=None, env_extra=None, carry_cases=()):
         if os.name == 'nt':
             exe = 'npm.cmd' if exe == 'npm' else (shutil.which(exe) or exe)
         command = [exe, *argv[1:]]
-        if log_path is not None:
-            with Path(log_path).open('wb') as stream:
-                proc = subprocess.run(command, cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT)
-        else:
-            proc = subprocess.run(command, cwd=root, env=env, capture_output=True)
+        run_timeout = float(os.environ.get('DEX_OBSERVE_TIMEOUT') or 180)
+        timed_out = False
+        try:
+            if log_path is not None:
+                with Path(log_path).open('wb') as stream:
+                    proc = subprocess.run(command, cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=run_timeout)
+            else:
+                proc = subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=run_timeout)
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            proc = subprocess.CompletedProcess(command, 124, exc.stdout or b'', (exc.stderr or b'') + f'\nDEX_OBSERVE_TIMEOUT after {run_timeout:.0f}s'.encode())
         seconds = round(time.monotonic() - began, 2)
-        py, js, reads = collect(root, work)
+        py, js, reads = collect(root, work) if not timed_out else ({}, {}, set())
         cases, case_counts, import_ok = {}, dict(carried=0, ran=0), True
         for name in glob.glob(str(work / 'cases' / 'cases-*.json')):
             try:
