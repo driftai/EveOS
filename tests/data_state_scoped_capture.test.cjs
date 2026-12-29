@@ -27,6 +27,7 @@ function loadScopedCapture(stateFixture, extra = {}) {
     }
     vm.createContext(sandbox);
     const files = extra.files || [
+        `${DS}/data-state.capture.clone.js`,
         `${DS}/data-state.capture.scoped.filters.js`,
         `${DS}/data-state.capture.scoped.structure.js`,
         `${DS}/data-state.capture.scoped.base.js`,
@@ -62,6 +63,11 @@ function loadScopedCapture(stateFixture, extra = {}) {
         normalizeKnowledgeContextKey: (v) => String(v || '').trim().toLowerCase(),
         filterKnowledgeState: (k, ctx) => ({ keptContexts: ctx, raw: k })
     };
+    if (extra.useKnowledgeStore) {
+        const helpers = sandbox.EveDataStore.CaptureModules.createCaptureCloneHelpers();
+        base.normalizeKnowledgeContextKey = helpers.normalizeKnowledgeContextKey;
+        base.filterKnowledgeState = helpers.filterKnowledgeState;
+    }
     const api = sandbox.EveDataStore.CaptureModules.createCaptureScopedHelpers(base);
     return { api, warnings, audioflixCalls, sandbox };
 }
@@ -292,6 +298,20 @@ test('pin helpers resolve bookmark/card/folder contexts and scope folder pins to
     const folderPins = api.filterPinsForFolder('ws1', 'Reading', 'f1');
     assert.deepEqual(folderPins.map((p) => `${p.targetType}:${p.targetId}`).sort(), ['bookmark:l1', 'bookmark:l2', 'folder:ws1::Reading::f2']);
     assert.deepEqual(api.filterPinsForFolder('ws1', 'Reading', ''), []);
+});
+
+test('folder backups keep their own knowledge and exclude sibling and global caches', () => {
+    const state = makeFixture();
+    state.links.push({ id: 'l6', workspace: 'ws1', category: 'Notes' });
+    const reading = { wikiEntries: [{ id: 'book' }] };
+    state.knowledge = { scopedStorage: {
+        Reading: reading, notes: { wikiEntries: [{ id: 'note' }] }, __global__: { apiSearchPrefs: { shared: true } }
+    } };
+    const { api } = loadScopedCapture(state, { useKnowledgeStore: true });
+    const folder = api.captureFolder('ws1', 'Reading', 'f1');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(folder.knowledge)), { scopedStorage: { reading } });
+    folder.knowledge.scopedStorage.reading.wikiEntries[0].id = 'changed';
+    assert.equal(reading.wikiEntries[0].id, 'book');
 });
 
 test('scoped captures isolate workspace, group, card, bookmark, and folder slices cleanly', () => {

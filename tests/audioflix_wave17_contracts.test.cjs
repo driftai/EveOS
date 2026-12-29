@@ -105,6 +105,7 @@ test('audioflix transport resilience, fsports unsupported guard, queue membershi
     const docListeners = {};
     const fastTrackMounts = [];
     const oldMounts = [];
+    let folderReads = 0;
     const baseSnapshot = { groupName: 'Synth', items: ['a'], isPlaying: true, entries: [{ id: 't1' }], currentIndex: -1, playbackRunId: 1 };
 
     const win = {
@@ -128,7 +129,7 @@ test('audioflix transport resilience, fsports unsupported guard, queue membershi
         EveAudioflixFsPortsRegistry: {
             ready: true,
             supported: () => false,
-            allRecords: async () => [],
+            allRecords: async () => { folderReads++; return []; },
             addFolder: async () => null,
             removeFolder: async () => {},
             permissionOf: async () => 'denied',
@@ -193,6 +194,7 @@ test('audioflix transport resilience, fsports unsupported guard, queue membershi
     const sounds = await win.EveAudioflixFsPorts.listSounds();
     assert.equal(Array.isArray(sounds), true);
     assert.equal(sounds.length, 0);
+    assert.equal(folderReads, 0, 'unsupported clients must not open the folder registry');
 
     // queue.membership.js:168 wrapped snapshot returns merged metadata object
     const enriched = win.EveAudioflix.queueConnection.snapshot();

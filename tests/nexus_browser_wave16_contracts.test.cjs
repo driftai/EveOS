@@ -240,6 +240,10 @@ test('server-supervisor-health ignores probes when disconnected and replies with
     const noop = attachSupervisorHealth({});
     assert.equal(typeof noop, 'function');
     assert.doesNotThrow(() => noop());
+    const idle = attachSupervisorHealth({ processRef: proc });
+    assert.equal(proc.listenerCount('message'), 0, 'no server means no IPC subscription');
+    idle();
+    assert.doesNotThrow(() => attachSupervisorHealth({ server, processRef: null })());
 });
 
 test('dex-provider-control-bridge sameTarget, done-watch bad target, ui-fallback finish, service-workspace-bridge send guard, and machine-spaces provider-control grant persist', async () => {

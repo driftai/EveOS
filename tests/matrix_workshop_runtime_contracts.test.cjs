@@ -15,7 +15,7 @@ function runFile(ctx, rel) {
 }
 
 function workshop() {
-    const copies = [], ink = [], handlers = {};
+    const copies = [], ink = [], gradients = [], handlers = {};
     function listen(type, fn) { (handlers[type] ||= []).push(fn); }
     function emit(type, event) { handlers[type]?.forEach(fn => fn(event)); }
     function canvas() {
@@ -27,6 +27,7 @@ function workshop() {
             restore() { Object.assign(this, stack.pop()); },
             drawImage(source, ...rect) { copies.push({ source, rect, transform: this.transform }); },
             createLinearGradient(...axis) {
+                gradients.push(axis);
                 const stops = [];
                 return { axis, stops, addColorStop: (at, color) => stops.push([at, color]) };
             },
@@ -50,7 +51,7 @@ function workshop() {
     ctx.window = ctx;
     const load = name => runFile(ctx, script(name));
     ['core', 'appearance', 'resize', 'movement'].forEach(load);
-    return { ctx, elements, copies, ink, load, emit, listen, canvas, evaluate: code => vm.runInContext(code, ctx) };
+    return { ctx, elements, copies, ink, gradients, load, emit, listen, canvas, evaluate: code => vm.runInContext(code, ctx) };
 }
 
 test('workshop spacing scales with density and low-intensity sway groups three columns', () => {
@@ -103,6 +104,20 @@ test('workshop resize crops native pixels, preserves heads and seeds centered ra
     assert.ok(ink.some(glyph => glyph.x === 8 && glyph.y === 124.75));
     ctx.resizeCanvases();
     assert.equal(copies.length, 2, 'an unchanged buffer needs no snapshot');
+});
+
+test('workshop allocates a trail gradient only when a resize adds rain columns', () => {
+    const { ctx, gradients } = workshop();
+    ctx.toggleGradient(true);
+    gradients.length = 0;
+    for (const width of [80, 63, 64]) {
+        ctx.innerWidth = width;
+        ctx.resizeCanvases();
+        assert.deepEqual(gradients, [], 'unchanged or fewer columns need no new trail paint');
+    }
+    ctx.innerWidth = 65;
+    ctx.resizeCanvases();
+    assert.deepEqual(gradients, [[0, 0, 65, 64]]);
 });
 
 test('workshop density resets spacing and a wider viewport seeds only new trails', () => {
