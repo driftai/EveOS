@@ -96,31 +96,33 @@
       });
 
       const tagNames = new Map();
-      state.tagDefinitions = state.tagDefinitions.filter(definition => {
+      const normalizedTags = [];
+      for (let definition of state.tagDefinitions) {
         if (typeof definition === "string") {
           definition = { id: WB.makeId("tag"), name: definition, createdAt: now, updatedAt: now };
           changed = true;
         }
         if (!definition || typeof definition !== "object") {
           changed = true;
-          return false;
+          continue;
         }
         definition.name = cleanName(definition.name);
         if (!definition.name) {
           changed = true;
-          return false;
+          continue;
         }
         const key = definition.name.toLowerCase();
         if (tagNames.has(key)) {
           changed = true;
-          return false;
+          continue;
         }
         definition.id = cleanName(definition.id) || WB.makeId("tag");
         definition.createdAt = definition.createdAt || now;
         definition.updatedAt = definition.updatedAt || now;
         tagNames.set(key, definition);
-        return true;
-      });
+        normalizedTags.push(definition);
+      }
+      state.tagDefinitions = normalizedTags;
 
       const usedStatuses = new Set();
       const usedTags = [];
@@ -242,6 +244,7 @@
       definition.updatedAt = WB.nowISO();
 
       Object.values(state.fileMeta || {}).forEach(meta => {
+        if (!meta || typeof meta !== "object") return;
         meta.tags = rewriteTagArray(meta.tags, oldName, clean);
         meta.sharedTags = rewriteTagArray(meta.sharedTags, oldName, clean);
         meta.visibleTags = rewriteTagArray(meta.visibleTags, oldName, clean);
@@ -263,6 +266,7 @@
       const name = definition.name;
       state.tagDefinitions = state.tagDefinitions.filter(item => item.id !== id);
       Object.values(state.fileMeta || {}).forEach(meta => {
+        if (!meta || typeof meta !== "object") return;
         meta.tags = removeTagFromArray(meta.tags, name);
         meta.sharedTags = removeTagFromArray(meta.sharedTags, name);
         meta.visibleTags = removeTagFromArray(meta.visibleTags, name);
@@ -293,6 +297,7 @@
     statusUsage(state, id) {
       let count = 0;
       Object.values(state.fileMeta || {}).forEach(meta => {
+        if (!meta || typeof meta !== "object") return;
         if ((meta.status || "draft") === id) count += 1;
       });
       allVirtualNodes(state).forEach(node => {

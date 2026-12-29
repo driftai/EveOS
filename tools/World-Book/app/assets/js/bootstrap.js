@@ -40,7 +40,7 @@
     "assets/js/integrity/rules.js?v=23cb9bb8b821",
     "assets/js/integrity/ui.js?v=aa28a17534d3",
     "assets/js/taxonomy/mentions.js?v=f424de40f7ae",
-    "assets/js/taxonomy/core.js?v=c28fb13b35b0",
+    "assets/js/taxonomy/core.js?v=ffbed0ce5b33",
     "assets/js/taxonomy/inline.js?v=c9959370718e",
     "assets/js/taxonomy/picker.js?v=ec4e25a6b2b7",
     "assets/js/taxonomy/dashboard.js?v=d3cbd3159bf9",
