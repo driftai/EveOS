@@ -7,6 +7,7 @@ const preload = visible ? ['--require', __filename] : [];
 const path = require('node:path');
 const entry = path.basename(process.argv[1] || '');
 const owner = ['recurring-http.test.cjs', 'settings.test.cjs'].includes(entry) ? 'NovaWatch'
+  : entry === 'piano_layout_preference_smoke.cjs' ? 'Piano'
   : entry.startsWith('world_book_') ? 'World Book' : 'Nexus';
 const logName = owner === 'Nexus' ? 'nexus-browser-listeners.jsonl' : 'fixture-listeners.jsonl';
 const record = path.resolve(__dirname, '../../../data/runtime/smoke-results', logName);

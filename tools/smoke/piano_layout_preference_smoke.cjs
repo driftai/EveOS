@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+if (process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1') require('./helpers/nexus_visible_console.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -168,18 +169,51 @@ window.__ready = true;
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
-  if (url.pathname === '/test') {
+  if (url.pathname === '/test' || url.pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(fixture);
+    res.end(url.pathname === '/' ? indexSource : fixture);
     return;
   }
-  const match = /^\/assets\/([a-zA-Z0-9_.-]+\.js)$/.exec(url.pathname);
+  const match = /^\/assets\/([a-zA-Z0-9_.-]+\.(js|css))$/.exec(url.pathname);
   if (!match) { res.writeHead(404); res.end(); return; }
   const file = path.join(web, match[1]);
   if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+  const type = match[2] === 'css' ? 'text/css' : 'text/javascript';
+  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store' });
   fs.createReadStream(file).pipe(res);
 });
+
+async function checkApplication(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const origin = new URL(url).origin;
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  const responses = {
+    '/api/songs': { songs: [] }, '/api/windows': { windows: [] }, '/api/providers': { providers: [] },
+    '/api/parse': { events: 0, notes: 0, chords: 0, pauses: 0 }, '/api/status': { status: 'idle' },
+    '/api/youtube/session': { session: { total_cookies: 0 } }, '/api/youtube/dependencies': { ready: false }
+  };
+  try {
+    await page.route('**/*', route => {
+      const target = new URL(route.request().url());
+      if (target.origin !== origin) return route.abort();
+      if (!target.pathname.startsWith('/api/')) return route.continue();
+      const json = responses[target.pathname];
+      if (!json) errors.push('Unexpected API call ' + target.pathname);
+      return json ? route.fulfill({ json }) : route.abort();
+    });
+    await page.goto(origin);
+    await page.locator('#pianoLayout').selectOption('88');
+    await page.locator('#practicePiano [data-midi]').nth(87).waitFor({ state: 'attached', timeout: 5000 });
+    await page.reload();
+    assert.equal(await page.locator('#pianoLayout').inputValue(), '88');
+    assert.equal(await page.locator('#practicePiano [data-midi]').count(), 88);
+    await page.locator('[data-speed="0.5"]').click({ timeout: 5000 });
+    assert.equal(await page.locator('#globalSpeedValue').textContent(), '0.50×');
+    assert.equal(await page.locator('#practicePiano [data-midi]').count(), 88);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
 
 async function check(browser, url, width) {
   const context = await browser.newContext({ viewport: { width, height: 800 } });
@@ -273,7 +307,7 @@ async function check(browser, url, width) {
     s = await state();
     assert.equal(s.value, '61'); assert.equal(s.rendered, '61'); assert.equal(s.keys, 61);
     assert.deepEqual(errors, [], 'No browser JavaScript errors');
-    console.log(`PIANO_LAYOUT_PERSISTENCE_BROWSER_OK viewport=${width} restore88=PASS restore61=PASS playbackPreserved=PASS invalid=PASS`);
+    if (process.argv.includes('--verbose')) console.log(`PIANO_LAYOUT_PERSISTENCE_BROWSER_OK viewport=${width} restore88=PASS restore61=PASS playbackPreserved=PASS invalid=PASS`);
   } finally { await context.close(); }
 }
 
@@ -296,7 +330,7 @@ async function checkBlockedStorage(browser, url) {
     const mode = await page.locator('#practicePiano').getAttribute('data-layout');
     assert.equal(mode, '88', 'Storage failure must not block switching layout');
     assert.deepEqual(errors, [], 'No browser errors when storage is blocked');
-    console.log('PIANO_LAYOUT_PERSISTENCE_STORAGE_DENIED_OK');
+    if (process.argv.includes('--verbose')) console.log('PIANO_LAYOUT_PERSISTENCE_STORAGE_DENIED_OK');
   } finally { await context.close(); }
 }
 
@@ -306,6 +340,7 @@ async function checkBlockedStorage(browser, url) {
   let browser;
   try {
     browser = await chromium.launch({ headless: true });
+    await checkApplication(browser, url);
     for (const width of [1280, 480]) await check(browser, url, width);
     await checkBlockedStorage(browser, url);
     console.log('EVEOS_PIANO_LAYOUT_PREFERENCE_SMOKE_OK');
