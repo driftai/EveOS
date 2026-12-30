@@ -11,7 +11,9 @@ def git(root, *args):
 
 class Repin(unittest.TestCase):
     def repo(self):
-        root = Path(tempfile.mkdtemp())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
         git(root, 'init', '-q')
         git(root, 'config', 'core.autocrlf', 'false')
         git(root, 'config', 'user.name', 'Fixture')

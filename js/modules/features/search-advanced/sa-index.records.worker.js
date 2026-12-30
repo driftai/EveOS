@@ -399,6 +399,10 @@ self.onmessage = function (event) {
             self.postMessage({ type: 'bookmarkContextReady', requestId: data.requestId, contextId: data.contextId });
             return;
         }
+        if (data.type === 'releaseBookmarkContext') {
+            contexts.delete(data.contextId);
+            return;
+        }
         if (data.type === 'buildBookmarkRecordsFromRaw') {
             const context = contexts.get(data.contextId);
             if (!context) throw new Error('Bookmark worker context missing');

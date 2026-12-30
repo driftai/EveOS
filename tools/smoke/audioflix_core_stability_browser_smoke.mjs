@@ -8,16 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { verifyVolumeGesture } from './helpers/audioflix_volume_gesture_browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
-const actionsSource = read('js/modules/features/audioflix/audioflix.ui.actions.js');
-const overlaySource = read('js/modules/features/audioflix/audioflix.ui.overlay.js');
-const gestureSource = read('js/modules/features/audioflix/audioflix.ui.volume-gesture.js');
-const healthUiSource = read('js/modules/features/audioflix/audioflix.library.next.ui.js');
-const playlistUiSource = read('js/modules/features/audioflix/audioflix.ui.playlist-import.js');
-const renderSource = read('js/modules/features/audioflix/audioflix.ui.render.js');
-const windowSource = read('js/modules/features/audioflix/audioflix.ui.window.js');
-const quickSource = read('js/modules/features/audioflix/audioflix.nexus.quick.js');
-const nexusActionsSource = read('js/modules/features/audioflix/audioflix.ui.actions.nexus.js');
+const actionsSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.actions.js');
+const overlaySource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.overlay.js');
+const gestureSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.volume-gesture.js');
+const healthUiSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.next.ui.js');
+const playlistUiSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.playlist-import.js');
+const renderSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.render.js');
+const windowSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.window.js');
+const quickSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.nexus.quick.js');
+const nexusActionsSource = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.actions.nexus.js');
 const evidence = path.join(ROOT, 'data/runtime/smoke-results/audioflix-core-stability-browser');
 const errors = [];
 let activePage;
@@ -73,9 +72,9 @@ try {
         };
         window.EveAudioflix = { queueConnection: { syncGroupMembership: () => {} } };
     });
-    await page.addScriptTag({ content: actionsSource });
-    await page.addScriptTag({ content: gestureSource });
-    await page.addScriptTag({ content: overlaySource });
+    await page.addScriptTag({ path: actionsSource });
+    await page.addScriptTag({ path: gestureSource });
+    await page.addScriptTag({ path: overlaySource });
     await page.evaluate(() => {
         const actionCtx = {
             stopRepeater: () => {}, activeRepeaters: {}, startRepeater: () => {},
@@ -156,7 +155,7 @@ try {
         modal.innerHTML = '<form data-af-form="edit-track" data-af-id="music-1"></form><div class="eve-url-health-box"></div>';
         document.getElementById('audioflix-overlay').appendChild(modal);
     });
-    await page.addScriptTag({ content: healthUiSource });
+    await page.addScriptTag({ path: healthUiSource });
     await page.waitForTimeout(30);
     assert.equal(await page.locator('#target-card .eve-url-health-badge').count(), 0, 'Spotify marker must be hidden by default');
     const markerToggle = page.locator('[data-eve-provider-marker-toggle]');
@@ -170,7 +169,7 @@ try {
     await page.waitForTimeout(20);
     assert.equal(await page.locator('#target-card .eve-url-health-badge').count(), 0, 'per-song toggle should hide Spotify health marker again');
 
-    await page.addScriptTag({ content: playlistUiSource });
+    await page.addScriptTag({ path: playlistUiSource });
     const placement = await page.evaluate(() => {
         const html = window.EveAudioflixPlaylistImportUi.render({
             mode: 'spotify',
@@ -210,7 +209,7 @@ try {
         window.EveAudioflixUiForms = { create: () => () => {} };
         window.EveAudioflixAudio = { stopItemLayers: async () => true, playItem: async item => { window.__playing = item.id; }, playSound: async item => { window.__playing = item.id; }, syncQueueView: () => {} };
     });
-    await lazy.addScriptTag({ content: windowSource });
+    await lazy.addScriptTag({ path: windowSource });
     const pagePolicy = await lazy.evaluate(() => window.EveAudioflixUiWindow.create({
         esc: String, renderCard: () => '', itemsForKey: () => null
     }).diagnostics());
@@ -218,9 +217,9 @@ try {
     const mountedTargetId = `lazy-1-${mountedGroupCards - 1}`;
     assert.ok(Number.isInteger(pageSize) && pageSize > 0, 'window API must expose a positive canonical page size');
     await lazy.evaluate(id => { window.__queue.items[0] = id; }, mountedTargetId);
-    await lazy.addScriptTag({ content: renderSource });
-    await lazy.addScriptTag({ content: nexusActionsSource });
-    await lazy.addScriptTag({ content: actionsSource });
+    await lazy.addScriptTag({ path: renderSource });
+    await lazy.addScriptTag({ path: nexusActionsSource });
+    await lazy.addScriptTag({ path: actionsSource });
     await lazy.evaluate(() => {
         const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const root = document.getElementById('audioflix-overlay');
@@ -260,7 +259,7 @@ try {
             frontendScope: render.frontendActiveGroup };
         window.__openNode = root.querySelector('[data-af-id="open-a"][data-af-action="play"]');
     });
-    await lazy.addScriptTag({ content: quickSource });
+    await lazy.addScriptTag({ path: quickSource });
     assert.equal(await lazy.locator('.audioflix-item-card').count(), 2, 'collapsed groups must mount zero hidden cards');
     assert.match(await lazy.locator('[data-af-group="Collapsed 1"] .audioflix-group-count').textContent(), /250 items/, 'collapsed summary keeps the full canonical count');
     const header = lazy.locator('.audioflix-group-title[data-af-group="Collapsed 1"]');
@@ -323,7 +322,7 @@ try {
     assert.equal(await lazy.locator('.audioflix-item-card').count(), pageSize);
     await lazy.getByRole('button', { name: 'Previous page', exact: true }).click();
     assert.equal(await lazy.locator('[data-af-action="play"][data-af-id="large-0"]').count(), 1);
-    await lazy.addScriptTag({ content: read('js/modules/features/audioflix/audioflix.nexus.js') });
+    await lazy.addScriptTag({ path: path.join(ROOT, 'js/modules/features/audioflix/audioflix.nexus.js') });
     await lazy.evaluate(() => window.EveAudioflixNexusQuick.open('music'));
     const quickInput = lazy.locator('.audioflix-nexus-quick input[type="search"]');
     await quickInput.fill('Large 24999');

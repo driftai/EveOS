@@ -10,7 +10,9 @@ import doc_vitality as D
 
 class DocVitality(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
         (self.root / '.gitignore').write_text('data/runtime/\n')
         self.paths = ['tools/app/main.py', 'tools/app/package.json', 'package.json', 'tools/dex/cli.py']

@@ -6,10 +6,8 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const source = fs.readFileSync(
-    path.join(ROOT, 'js/modules/features/audioflix/audioflix.playback.diagnostics.js'),
-    'utf8'
-);
+const sourcePath = path.join(ROOT, 'js/modules/features/audioflix/audioflix.playback.diagnostics.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 
 let clock = 50;
 const windowListeners = new Map();
@@ -61,7 +59,7 @@ const context = {
     console
 };
 vm.createContext(context);
-vm.runInContext(source, context, { filename: 'audioflix.playback.diagnostics.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 
 const playback = (status) => window.dispatchEvent({
     type: 'eve:audioflix-playback',

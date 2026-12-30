@@ -28,7 +28,7 @@ const context = vm.createContext({
 });
 context.window.window = context.window;
 context.window.CustomEvent = context.CustomEvent;
-vm.runInContext(read('audioflix.output.port.js'), context, { filename: 'audioflix.output.port.js' });
+vm.runInContext(read('audioflix.output.port.js'), context, { filename: readPath('audioflix.output.port.js') });
 
 const port = context.window.EveAudioflixOutputPort;
 assert(Math.abs(port.effective(0.5) - 0.2) < 1e-9, 'item gain is multiplied by output gain');

@@ -97,15 +97,25 @@ function audit({ assets = false } = {}) {
   return expected;
 }
 
+function writeChanged(file, bytes) {
+  const next = Buffer.from(bytes);
+  if (!fs.existsSync(file) || !fs.readFileSync(file).equals(next)) fs.writeFileSync(file, next);
+}
+
 function build() {
   const expected = plan();
   for (const [file, bytes] of expected.files) {
     const target = path.join(EXTENSION, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, bytes);
+    writeChanged(target, bytes);
   }
-  fs.writeFileSync(path.join(EXTENSION, 'manifest.json'), JSON.stringify(expected.manifest, null, 2) + '\n');
-  fs.writeFileSync(path.join(EXTENSION, 'modules', 'assembly.json'), JSON.stringify(inventory(expected.files), null, 2) + '\n');
+  const manifest = path.join(EXTENSION, 'manifest.json');
+  const manifestText = JSON.stringify(expected.manifest, null, 2) + '\n';
+  // Preserve an exact Git-equivalent CRLF checkout instead of rewriting a tracked source input.
+  if (!fs.existsSync(manifest) || fs.readFileSync(manifest, 'utf8').replace(/\r\n/g, '\n') !== manifestText) {
+    writeChanged(manifest, manifestText);
+  }
+  writeChanged(path.join(EXTENSION, 'modules', 'assembly.json'), JSON.stringify(inventory(expected.files), null, 2) + '\n');
   return expected;
 }
 

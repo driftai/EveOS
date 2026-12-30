@@ -84,11 +84,23 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
             });
         }
 
+        function disableWorker(message) {
+            workerDisabled = true;
+            const oldWorker = worker;
+            worker = null;
+            pending.forEach(function (entry) {
+                clearTimeout(entry.timer);
+                entry.reject(new Error(message));
+            });
+            pending.clear();
+            try { oldWorker?.terminate(); } catch (error) {}
+        }
+
         function getWorker() {
             if (workerDisabled || typeof window.Worker !== 'function') return null;
             if (worker) return worker;
             try {
-                worker = new Worker('js/modules/features/search-advanced/sa-index.records.worker.js?v=bd987916aade');
+                worker = new Worker('js/modules/features/search-advanced/sa-index.records.worker.js?v=b19ef1a24988');
                 worker.onmessage = function (event) {
                     const data = event && event.data ? event.data : {};
                     const entry = pending.get(data.requestId);
@@ -102,17 +114,10 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
                     entry.resolve(toArray(data.records));
                 };
                 worker.onerror = function (event) {
-                    workerDisabled = true;
                     const message = event?.message || 'Bookmark worker runtime error';
                     getWorkerStats().failed = true;
                     getWorkerStats().lastError = message;
-                    pending.forEach(function (entry) {
-                        clearTimeout(entry.timer);
-                        entry.reject(new Error(message));
-                    });
-                    pending.clear();
-                    try { worker.terminate(); } catch (error) {}
-                    worker = null;
+                    disableWorker(message);
                 };
                 return worker;
             } catch (error) {
@@ -133,7 +138,13 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
                     reject(new Error('Bookmark worker timed out'));
                 }, WORKER_TIMEOUT_MS);
                 pending.set(requestId, { resolve, reject, timer });
-                activeWorker.postMessage(Object.assign({}, payload, { requestId: requestId }));
+                try {
+                    activeWorker.postMessage(Object.assign({}, payload, { requestId: requestId }));
+                } catch (error) {
+                    pending.delete(requestId);
+                    clearTimeout(timer);
+                    reject(error);
+                }
             });
         }
 
@@ -166,9 +177,10 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
             const useWorker = shouldUseBookmarkWorker(list);
             stats.attempted = useWorker;
             let rawContextId = '';
+            let requestedContextId = '';
             if (useWorker && buildBookmarkWorkerContext) {
                 try {
-                    rawContextId = 'bookmark-context-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+                    requestedContextId = rawContextId = 'bookmark-context-' + (++requestSeq);
                     await setBookmarkWorkerContext(rawContextId, buildBookmarkWorkerContext());
                     stats.mode = 'raw';
                 } catch (error) {
@@ -176,31 +188,40 @@ window.EveOS.SearchAdvanced = window.EveOS.SearchAdvanced || {};
                     stats.lastError = error && error.message ? error.message : String(error);
                 }
             }
-            const records = [];
-            for (let index = 0; index < list.length; index += chunkSize) {
-                const chunk = list.slice(index, index + chunkSize);
-                if (useWorker && !workerDisabled) {
-                    try {
-                        const workerRecords = rawContextId
-                            ? await buildRawBookmarkRecordsInWorker(rawContextId, chunk)
-                            : await buildBookmarkRecordsInWorker(buildBookmarkRecordPayloads(chunk));
-                        records.push(...workerRecords);
-                        stats.used = true;
-                        stats.chunks += 1;
-                        stats.records += workerRecords.length;
-                        if (!rawContextId) stats.mode = 'payload';
-                    } catch (error) {
-                        workerDisabled = true;
-                        stats.failed = true;
-                        stats.lastError = error && error.message ? error.message : String(error);
+            try {
+                const records = [];
+                for (let index = 0; index < list.length; index += chunkSize) {
+                    const chunk = list.slice(index, index + chunkSize);
+                    if (useWorker && !workerDisabled) {
+                        try {
+                            const workerRecords = rawContextId
+                                ? await buildRawBookmarkRecordsInWorker(rawContextId, chunk)
+                                : await buildBookmarkRecordsInWorker(buildBookmarkRecordPayloads(chunk));
+                            records.push(...workerRecords);
+                            stats.used = true;
+                            stats.chunks += 1;
+                            stats.records += workerRecords.length;
+                            if (!rawContextId) stats.mode = 'payload';
+                        } catch (error) {
+                            stats.failed = true;
+                            stats.lastError = error && error.message ? error.message : String(error);
+                            disableWorker(stats.lastError);
+                            records.push(...buildBookmarkRecords(chunk));
+                        }
+                    } else {
                         records.push(...buildBookmarkRecords(chunk));
                     }
-                } else {
-                    records.push(...buildBookmarkRecords(chunk));
+                    if (index + chunkSize < list.length) await yieldIndexBuildSlice();
                 }
-                if (index + chunkSize < list.length) await yieldIndexBuildSlice();
+                return records;
+            } finally {
+                // Each build owns a separate snapshot. Release only that snapshot, including
+                // a set request whose acknowledgement failed; never evict another active build.
+                if (requestedContextId && worker) {
+                    try { worker.postMessage({ type: 'releaseBookmarkContext', contextId: requestedContextId }); }
+                    catch (error) { disableWorker(error?.message || String(error)); }
+                }
             }
-            return records;
         }
 
         async function buildLocalRecordBundleChunked() {

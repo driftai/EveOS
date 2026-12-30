@@ -14,7 +14,9 @@ DAY = 86400
 
 class LivingIdentity(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
         self.clock = 1_700_000_000
         self.git('init', '-q')
         self.git('config', 'user.name', 'Fixture')

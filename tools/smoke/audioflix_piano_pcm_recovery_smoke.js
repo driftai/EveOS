@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
-const source = fs.readFileSync(path.join(root, 'js/modules/features/audioflix/audioflix.piano.pcm.js'), 'utf8');
+const sourcePath = path.join(root, 'js/modules/features/audioflix/audioflix.piano.pcm.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 
 const events = [];
 let sendCalls = 0, statusCalls = 0, starts = 0, startFailures = 1;
@@ -33,7 +34,7 @@ const context = vm.createContext({ window, console, Float32Array, ArrayBuffer, D
   crypto: { randomUUID: () => 'fixture', getRandomValues: bytes => (bytes.fill(7), bytes) },
   CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
   setInterval: () => 1, clearInterval() {}, setTimeout: fn => (queueMicrotask(fn), 1), clearTimeout() {}, queueMicrotask });
-vm.runInContext(source, context, { filename: 'audioflix.piano.pcm.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 
 (async () => {
   const target = { postMessage() {} };

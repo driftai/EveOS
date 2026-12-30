@@ -25,6 +25,20 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         input.value = '';
     }
 
+    function startImportRead(reader, file, input) {
+        function reportFailure(error) {
+            resetFileInput(input);
+            showToast('Could not read backup file: ' + (error?.message || 'unknown error'), 'error');
+        }
+        reader.onerror = () => reportFailure(reader.error);
+        reader.onabort = () => {
+            resetFileInput(input);
+            showToast('Backup import cancelled.', 'info');
+        };
+        try { reader.readAsText(file); }
+        catch (error) { reportFailure(error); }
+    }
+
     function setLegacyLinks(nextLinks) {
         if (typeof window.setLiveLinks === 'function') return window.setLiveLinks(nextLinks);
         if (window.eveState) window.eveState.links = nextLinks;
@@ -111,7 +125,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 resetFileInput(input);
             }
         };
-        reader.readAsText(file);
+        startImportRead(reader, file, input);
     }
 
     function bindImportInput(input) {
@@ -184,7 +198,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 resetFileInput(inputElement);
             }
         };
-        reader.readAsText(file);
+        startImportRead(reader, file, inputElement);
     };
 
     window.importCardBackup = function (inputElement) {
@@ -232,7 +246,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 resetFileInput(inputElement);
             }
         };
-        reader.readAsText(file);
+        startImportRead(reader, file, inputElement);
     };
 
     window.importBookmarkBackup = function (inputElement) {
@@ -259,9 +273,11 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 showToast('Invalid bookmark backup', 'error');
             } catch (err) {
                 showToast('Error importing bookmark: ' + err.message, 'error');
+            } finally {
+                resetFileInput(inputElement);
             }
         };
-        reader.readAsText(file);
+        startImportRead(reader, file, inputElement);
     };
 
     window.importFolderBackup = function (inputElement) {
@@ -312,7 +328,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 resetFileInput(inputElement);
             }
         };
-        reader.readAsText(file);
+        startImportRead(reader, file, inputElement);
     };
 
     window.triggerWorkspaceImport = function () {

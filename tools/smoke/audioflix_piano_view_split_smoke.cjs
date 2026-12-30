@@ -7,7 +7,6 @@ const { chromium } = require('playwright');
 
 const repo = path.resolve(__dirname, '../..');
 const ui = fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.ui.js'), 'utf8');
-const mode = fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.views.js'), 'utf8');
 const css = fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.css'), 'utf8');
 const html = fs.readFileSync(path.join(repo, 'EveOS.html'), 'utf8');
 assert(html.indexOf('audioflix.piano.views.js') < html.indexOf('audioflix.piano.ui.js'), 'mode controller must precede host UI');
@@ -19,9 +18,9 @@ async function probe(browser, width) {
     try {
         await page.setContent('<!doctype html><html><head></head><body style="background:#090f12;margin:0"><main id="test-root"></main></body></html>');
         await page.addStyleTag({ content: css });
-        await page.addScriptTag({ content: mode });
-        await page.addScriptTag({ content: fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.js'), 'utf8') });
-        await page.addScriptTag({ content: ui });
+        await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.views.js') });
+        await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.js') });
+        await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.ui.js') });
         await page.evaluate(() => {
             window.EveAudioflixPiano = {
                 state: { running: true, installed: true, phase: 'running', url: 'about:blank', message: 'Piano Auto Player is online locally.' },
@@ -135,7 +134,7 @@ async function probeProgressChurn(browser) {
             window.EveAudioflixPianoFrontend = { mount() {}, handleAction() {}, getSongs: () => [] };
             window.EveAudioflixPianoFrontendPorts = { subscribe: receive => { window.sendPianoSnapshot = receive; } };
         });
-        await page.addScriptTag({ content: fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.media.js'), 'utf8') });
+        await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.media.js') });
         const result = await page.evaluate(() => {
             const workspace = { history: [{ id: 'h1', label: 'Fixture replay' }], staging: [{ id: 's1', label: 'Fixture inbox' }] };
             const media = { workspace };
@@ -167,7 +166,7 @@ async function probeSheetOverlayChurn(browser) {
     const page = await browser.newPage();
     try {
         await page.setContent('<textarea id="sheetInput" data-timing-profile="youtube_basic_pitch">abc [de]</textarea>');
-        await page.addScriptTag({ type: 'module', content: fs.readFileSync(path.join(repo, 'tools/Piano-Auto-Player/web/sheet_progress.js'), 'utf8') });
+        await page.addScriptTag({ type: 'module', path: path.join(repo, 'tools/Piano-Auto-Player/web/sheet_progress.js') });
         await page.waitForSelector('.sheet-progress-event');
         const snapshot = await page.evaluate(async () => {
             const node = document.querySelector('[data-event-index="1"]');
@@ -213,7 +212,7 @@ async function probeProgressDispatch(browser) {
                 syncControls() { window.transportScans += 1; }, syncPlayback() { window.transportScans += 1; }
             };
         });
-        await page.addScriptTag({ content: fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.ports.js'), 'utf8') });
+        await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.ports.js') });
         const result = await page.evaluate(() => {
             Object.defineProperty(document, 'hasFocus', { value: () => false });
             window.EveAudioflixPianoFrontend.mount(document.querySelector('#host'));
@@ -292,7 +291,7 @@ async function probeFrontendPageAndQueueIsolation(browser) {
         await page.addScriptTag({ type: 'module', content: source('sheet_progress.js', 'tools/Piano-Auto-Player/web/sheet_progress.js') });
         await page.waitForFunction(() => window.PianoSheetProgressProjection);
         await page.addScriptTag({ content: source('audioflix.queue.reorder.js', 'js/modules/features/audioflix/audioflix.queue.reorder.js') });
-        await page.addScriptTag({ content: fs.readFileSync(path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.media.js'), 'utf8') });
+        await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.media.js') });
         const result = await page.evaluate(async () => {
             window.EveAudioflixPianoFrontend.mount(document.querySelector('#host'));
             const preview = document.querySelector('[data-pxm-sheet-preview]');

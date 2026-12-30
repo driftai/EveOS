@@ -2,10 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const source = fs.readFileSync(
-    path.resolve(__dirname, '..', '..', 'js/modules/features/audioflix/audioflix.audio.codec.js'),
-    'utf8'
-);
+const sourcePath = path.resolve(__dirname, '..', '..', 'js/modules/features/audioflix/audioflix.audio.codec.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 
 let fetchCount = 0;
 let pendingDuration = 0;
@@ -39,7 +37,7 @@ const context = vm.createContext({
     Map,
     WeakMap
 });
-vm.runInContext(source, context, { filename: 'audioflix.audio.codec.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 
 (async () => {
     const codec = windowObject.EveAudioflixAudioCodec;

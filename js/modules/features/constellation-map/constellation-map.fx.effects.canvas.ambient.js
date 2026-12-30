@@ -68,8 +68,8 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             ctx.fillRect(0, 0, this.width, this.height);
             ctx.fillStyle = createGradientWash(ctx, this.width, this.height, this.glow, this.getThemeRgba.bind(this));
             ctx.fillRect(0, 0, this.width, this.height);
-            const pointerX = this.pointer.px || (this.width * 0.5);
-            const pointerY = this.pointer.py || (this.height * 0.5);
+            const pointerX = this.pointer.px ?? (this.width * 0.5);
+            const pointerY = this.pointer.py ?? (this.height * 0.5);
             this.particles.forEach((particle, index) => {
                 const dx = pointerX - particle.x;
                 const dy = pointerY - particle.y;
@@ -230,8 +230,8 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             gradient.addColorStop(0.5, this.getThemeRgba('mapAccent', 0.22 + this.glow * 0.12));
             gradient.addColorStop(1, this.getThemeRgba('fxAccent', 0.24 + this.glow * 0.1));
             ctx.fillStyle = gradient;
-            const pointerCol = (this.pointer.px || (this.width * 0.5)) / metrics.charWidth;
-            const pointerRow = (this.pointer.py || (this.height * 0.5)) / metrics.lineHeight;
+            const pointerCol = (this.pointer.px ?? (this.width * 0.5)) / metrics.charWidth;
+            const pointerRow = (this.pointer.py ?? (this.height * 0.5)) / metrics.lineHeight;
             for (let row = 0; row < metrics.rows; row += 1) {
                 const y = metrics.offsetY + (row * metrics.lineHeight);
                 for (let col = 0; col < metrics.cols; col += 1) {

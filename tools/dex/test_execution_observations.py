@@ -47,6 +47,8 @@ class ExecutionObservations(unittest.TestCase):
         (piano / 'api.js').write_text('fetchSongs();')
         (piano / 'frame.js').write_text('mount();')
         (root / 'frame-host.js').write_text('original();')
+        (root / 'js').mkdir()
+        (root / 'js/dashboard.js').write_text('boot();')
         (root / 'assets').mkdir()
         (root / 'assets/api.js').write_text('other();')
         for directory in ('tools/World-Book/app', 'tools/World-Book/tools/World-Portal'):
@@ -155,7 +157,7 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
         self.assertEqual(js.get('tools/World-Book/tools/World-Portal/assets/js/viewer.js'), [(0, 6, 14)])
         self.assertFalse(any(p.endswith(('both.js', 'frame-host.js')) for p in js))
         self.assertTrue(eo.executed(js.get('tools/WatchFusion/public/client/a.js', []), 0))
-        self.assertEqual(js.get('tools/WatchFusion/public/playback-sync.js'), [(0, 4, 0)])
+        self.assertEqual(js.get('tools/WatchFusion/public/playback-sync.js'), [])
         self.assertNotIn('app.js', js)
 
     @unittest.skipUnless(shutil.which('node'), 'Node required')
@@ -225,7 +227,7 @@ const assert = require('node:assert/strict');
         counts = {a: count for a, _, count in js.get('first.js', [])}
         self.assertGreater(counts.get(source.index('function initialOnly'), 0), 0)
         self.assertGreater(counts.get(source.index('function onClick'), 0), 0)
-        self.assertEqual(counts[source.index('function unused')], 0)
+        self.assertEqual(counts.get(source.index('function unused'), 0), 0)
 
     def test_crlf_checkout_keeps_python_observation_on_committed_blob(self):
         root = self.repo()

@@ -7,7 +7,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const source = fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.next.js'), 'utf8');
+const sourcePath = path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.next.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 
 const storage = new Map();
 const windowListeners = new Map();
@@ -72,7 +73,7 @@ const context = vm.createContext({
 });
 context.window.window = context.window;
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.health-view.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.library.health-view.js') });
-vm.runInContext(source, context, { filename: 'audioflix.library.next.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 const lib = context.window.EveAudioflixLibraryNext;
 assert.equal(lib?.ready, true, 'library-next health module should load');
 

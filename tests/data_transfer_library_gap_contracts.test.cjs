@@ -262,3 +262,49 @@ test('entry form reads every provider rating field', () => {
     assert.equal(data.apiRatingsProvided, true);
     assert.deepEqual({ ...data.apiRatings }, { anilist: null, kitsu: '81' });
 });
+
+test('backup imports recover from file read errors and allow retrying the same bookmark file', async () => {
+    let pending, mode, applies = 0;
+    const toasts = [];
+    class Input {}
+    const ctx = context({
+        HTMLInputElement: Input,
+        FileReader: class {
+            readAsText() {
+                if (mode === 'throw') throw new Error('Unreadable file');
+                if (mode === 'error') { this.error = new Error('Unreadable file'); this.onerror?.(); }
+                if (mode === 'abort') this.onabort?.();
+                if (mode === 'invalid') pending = this.onload({target:{result:'invalid JSON'}});
+                if (mode === 'valid') pending = this.onload({target:{result:'{"metadata":{"type":"bookmark"}}'}});
+            }
+        },
+        showToast: (message, type) => toasts.push([message, type]),
+        EveDataTransfer: {
+            sharedReady:true, importReady:true, robustParseJson: JSON.parse,
+            getDataStore: () => ({applyBookmarkState: () => { applies++; return true; }}),
+            persistAndReloadAfterRestore: async () => ({ok:true})
+        }
+    });
+    loadFile(ctx, 'js/modules/features/data-transfer/data-transfer.import-actions.js');
+    const input = new Input();
+    input.files = [{}];
+    for (const name of ['importData', 'importWorkspaceBackup', 'importCardBackup', 'importFolderBackup', 'importBookmarkBackup']) {
+        for (mode of ['error', 'throw', 'abort']) {
+            input.value = 'selected.json';
+            const before = toasts.length;
+            assert.doesNotThrow(() => ctx[name](input), name + ': ' + mode);
+            assert.equal(input.value, '', name + ': ' + mode);
+            assert.equal(toasts.length, before + 1);
+            assert.equal(toasts.at(-1)[1], mode === 'abort' ? 'info' : 'error');
+            assert.equal(applies, 0);
+        }
+    }
+    mode = 'invalid'; input.value = 'selected.json';
+    ctx.importBookmarkBackup(input); await pending;
+    assert.equal(input.value, '', 'invalid bookmark must reset the picker');
+    assert.equal(applies, 0);
+    mode = 'valid'; input.value = 'selected.json';
+    ctx.importBookmarkBackup(input); await pending;
+    assert.equal(applies, 1);
+    assert.equal(input.value, '');
+});

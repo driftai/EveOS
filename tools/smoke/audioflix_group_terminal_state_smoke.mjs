@@ -7,7 +7,8 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const source = fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.queue.completion.js'), 'utf8');
+const sourcePath = path.join(ROOT, 'js/modules/features/audioflix/audioflix.queue.completion.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 let syncs = 0;
 let renders = 0;
 let ownedRestarts = 0;
@@ -37,7 +38,7 @@ const context = vm.createContext({
         EveAudioflixDiagnostics: { record: () => {} }
     }
 });
-vm.runInContext(source, context, { filename: 'audioflix.queue.completion.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 const completion = context.window.EveAudioflixQueueCompletion;
 assert.equal(completion?.ready, true);
 

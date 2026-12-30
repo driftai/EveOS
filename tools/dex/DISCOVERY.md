@@ -300,6 +300,21 @@ adding those sites to an individual cell. Once known ambiguous, a blob stays
 ambiguous even if one copy disappears; exact fixture receipts are unaffected.
 The existing blob store remains readable; consumers of aggregate observations
 must not promote ambiguous hits into path-specific usefulness.
+V8 ranges are resolved within each independent script capture before their positive
+intervals are unioned; an unexecuted branch in one run cannot mask that branch's actual
+execution in another. CommonJS and ESM Playwright entry points share the same collector.
+All browser targets, including the main page, must match the actual served bytes
+against the exact tracked source path; a matching URL alone is insufficient.
+Injected fixture scripts should use their exact source paths (not anonymous content or
+basename aliases). Extension pages are attributable only to the explicitly loaded,
+owned disposable qualification package, its matching worker identity, and byte-identical
+registered source; mutated or unowned sources receive no credit. The same Chromium
+target collector can observe dedicated workers and service workers belonging to an
+owned disposable extension context. Worker scripts require exact served source
+and positive measured ranges; short-lived or unattached targets remain unknown,
+not inferred hits. Ordinary, batch and
+imported observations share the existing store transaction lock so concurrent verified
+writers cannot lose one another's evidence.
 
 ## Carried passes: rerun only what changed
 By default, the smoke profile runner uses `dex observe --reuse -- npm run --silent <script>`

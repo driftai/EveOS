@@ -6,10 +6,8 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const source = fs.readFileSync(
-    path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.local.js'),
-    'utf8'
-);
+const sourcePath = path.join(ROOT, 'js/modules/features/audioflix/audioflix.audio.local.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 const anyBrowserSource = fs.readFileSync(
     path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.any-browser.js'),
     'utf8'
@@ -58,7 +56,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js'), 'utf8'), context, { filename: path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.media.js') });
-vm.runInContext(source, context, { filename: 'audioflix.audio.local.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 
 (async () => {
     const resolver = window.EveAudioflixLocalPlayback;

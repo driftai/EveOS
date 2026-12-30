@@ -327,3 +327,56 @@ test('scraper survivors: sc-flow finally showLoading, cw-sync empty, cpm-state r
     assert.ok(registered.some(([name, ok]) => name === 'CORSProxyManager' && ok));
     assert.equal(ctx.CORSProxyManager._constructProxyUrl('https://a.test', 'https://p.test/'), 'https://a.test');
 });
+
+test('API cache scoped async operations never replace the active category or leak write queues', async () => {
+    let finishLoad, finishDelete, deleted, failSave = false;
+    const values = new Map([['alpha_apiSearchCachePool', { owner: 'alpha' }],
+        ['other_apiSearchCachePool', { owner: 'other' }]]);
+    const manager = {
+        categoryContext: 'Initial',
+        setCategoryContext(value) { this.categoryContext = value; },
+        _getPrefixedKey(key, category = null) { return (category || this.categoryContext).toLowerCase() + '_' + key; },
+        loadData(key, fallback, category) { return values.get(this._getPrefixedKey(key, category)) ?? fallback; },
+        saveData(key, value, category) {
+            if (failSave) throw new Error('synthetic storage failure');
+            values.set(this._getPrefixedKey(key, category), value); return true;
+        },
+        loadHeavyData() { return new Promise(resolve => { finishLoad = resolve; }); },
+        deleteHeavyData() {
+            deleted = this.categoryContext;
+            return new Promise(resolve => { finishDelete = resolve; });
+        }
+    };
+    const ctx = vm.createContext({ window: { StorageManager: manager, EveOS: { API: {} } },
+        console: { log() {}, warn() {}, error() {} }, localStorage: { getItem: () => null } });
+    runRel(ctx, 'js/modules/features/api-search/api-cache.shared.js');
+    runRel(ctx, 'js/modules/features/api-search/api-cache.storage.js');
+    const rt = ctx.window.EveOS.API.CacheRuntime;
+
+    const fallback = { owner: 'missing' };
+    const pending = rt.loadScopedValue(rt.CACHE_KEY, fallback, 'Alpha');
+    manager.setCategoryContext('Other');
+    finishLoad(fallback);
+    assert.equal((await pending).owner, 'alpha', 'delayed IDB miss must retain the requested category');
+    assert.equal(manager.categoryContext, 'Other', 'late cache completion must not revert the active category');
+
+    const removal = rt.deleteScopedValue(rt.CACHE_KEY, 'Beta');
+    assert.equal(deleted, 'beta');
+    assert.equal(manager.categoryContext, 'Other', 'heavy deletion must restore context before awaiting');
+    manager.setCategoryContext('Newer');
+    finishDelete(true);
+    assert.equal(await removal, true);
+    assert.equal(manager.categoryContext, 'Newer');
+
+    await Promise.all([rt.savePrefs({ liveResults: true }, 'Alpha'),
+        rt.savePrefs({ openMode: 'newtab' }, 'Alpha')]);
+    const prefs = await rt.loadPrefs('Alpha');
+    assert.equal(prefs.liveResults, true);
+    assert.equal(prefs.openMode, 'newtab');
+    assert.equal(Object.hasOwn(rt._prefsWrites, 'alpha'), false, 'settled per-category write chain must be released');
+    failSave = true;
+    await assert.rejects(rt.savePrefs({ liveResults: false }, 'Alpha'), /synthetic storage failure/);
+    assert.equal(Object.hasOwn(rt._prefsWrites, 'alpha'), false);
+    failSave = false;
+    assert.equal((await rt.savePrefs({ liveResults: false }, 'Alpha')).liveResults, false);
+});

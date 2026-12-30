@@ -4,7 +4,8 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..', '..');
-const source = fs.readFileSync(path.join(root, 'js/modules/features/audioflix/audioflix.ui.hotkeys.js'), 'utf8');
+const sourcePath = path.join(root, 'js/modules/features/audioflix/audioflix.ui.hotkeys.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 const calls = { set: [], clear: 0, bypass: [], play: [], pause: 0, resume: 0, piano: 0 };
 const state = { nativeOutputId: '', hotkeyBypassCombo: 'ctrl+shift+b', hotkeyTransportCombo: 'ctrl+shift+p' };
 const items = [
@@ -35,7 +36,7 @@ const window = {
     SearchMonitorBoot: null
 };
 const context = { window, console, setTimeout, clearTimeout, setInterval, clearInterval };
-vm.runInNewContext(source, context, { filename: 'audioflix.ui.hotkeys.js' });
+vm.runInNewContext(source, context, { filename: sourcePath });
 
 let live = false;
 let catalogReady = true;

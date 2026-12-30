@@ -6,12 +6,13 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const source = fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.nexus.ui.js'), 'utf8');
+const sourcePath = path.join(ROOT, 'js/modules/features/audioflix/audioflix.nexus.ui.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 
 const document = { activeElement: null };
 const window = { EveAudioflixNexusUi: {} };
 const context = vm.createContext({ window, document, Map, Number, String, Object });
-vm.runInContext(source, context, { filename: 'audioflix.nexus.ui.js' });
+vm.runInContext(source, context, { filename: sourcePath });
 
 const oldResults = { dataset: { afNexusResults: 'music' }, scrollTop: 73 };
 const newResults = { dataset: { afNexusResults: 'music' }, scrollTop: 0 };

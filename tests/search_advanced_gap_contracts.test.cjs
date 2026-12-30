@@ -144,3 +144,57 @@ test('saving datapack macro edits refuses a blank card name', () => {
     assert.deepEqual(toasts, [['Card names cannot be blank.', 'error']]);
     assert.deepEqual(rendered, []);
 });
+
+test('bookmark worker releases only its own snapshots after concurrent builds and frees failed requests', async () => {
+    const workers = [], timers = new Set();
+    let throwOnRaw = false, fallbackRuns = 0;
+    class WorkerFixture {
+        constructor() {
+            const raw = vm.createContext({ self: { postMessage: result => {
+                queueMicrotask(() => this.onmessage({ data: structuredClone(result) }));
+            } } });
+            loadFile(raw, SA + 'sa-index.records.worker.js');
+            this.raw = raw;
+            workers.push(this);
+        }
+        postMessage(payload) {
+            if (throwOnRaw && payload.type === 'buildBookmarkRecordsFromRaw') throw new Error('synthetic clone failure');
+            queueMicrotask(() => this.raw.self.onmessage({ data: structuredClone(payload) }));
+        }
+        terminate() { this.terminated = true; }
+    }
+    const ctx = context({
+        Worker: WorkerFixture,
+        setTimeout(fn, duration) {
+            const t = setTimeout(() => { timers.delete(t); fn(); }, duration); timers.add(t); return t;
+        },
+        clearTimeout(t) { timers.delete(t); clearTimeout(t); }
+    });
+    ctx.EveOS = { SearchAdvanced: { IndexRecordWorkerContext: {
+        buildBookmarkWorkerContext: () => ({ workspaces: [{ id: 'main', name: 'Main' }], knownWorkspaceIds: ['main'] })
+    } } };
+    loadFile(ctx, SA + 'sa-index.records.chunking.js');
+    const create = () => ctx.EveOS.SearchAdvanced.IndexRecordChunking.create({
+        shared: { readConfig: () => ({ nexusIndexBuildChunkSize: 250 }) },
+        local: { buildBookmarkRecords: links => { fallbackRuns++; return links.map(link => ({ id: link.id })); } }
+    });
+    const links = name => Array.from({ length: 1001 }, (_, i) => ({
+        id: name + i, title: name + i, url: 'https://example.test/' + i, workspace: 'main', category: 'Books'
+    }));
+    const chunker = create();
+    const [first, second] = await Promise.all([chunker.buildBookmarkRecordsChunked(links('A')),
+        chunker.buildBookmarkRecordsChunked(links('B'))]);
+    assert.equal(first.length, 1001);
+    assert.equal(second.length, 1001);
+    assert.equal(first[0].sourceIdentity.linkId, 'A0');
+    assert.equal(second[0].sourceIdentity.linkId, 'B0');
+    assert.equal(fallbackRuns, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(vm.runInContext('contexts.size', workers[0].raw), 0, 'completed rebuilds must not retain raw contexts');
+
+    throwOnRaw = true;
+    const result = await create().buildBookmarkRecordsChunked(links('C'));
+    assert.equal(result.length, 1001);
+    assert.equal(workers[1].terminated, true, 'failed worker is retired rather than retained disabled');
+    assert.equal(timers.size, 0, 'both completed and synchronously rejected requests release their deadlines');
+});

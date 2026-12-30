@@ -30,7 +30,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             const interaction = this.getFxValue('interaction');
             const ctx = this.ctx;
             if (!ctx) return;
-            this.trail.push({ x: this.pointer.px || (this.width * 0.5), y: this.pointer.py || (this.height * 0.5), t: time });
+            this.trail.push({ x: this.pointer.px ?? (this.width * 0.5), y: this.pointer.py ?? (this.height * 0.5), t: time });
             const maxTrail = Math.round(30 + glow * 22 + interaction * 10);
             while (this.trail.length > maxTrail) this.trail.shift();
             ctx.clearRect(0, 0, this.width, this.height);
@@ -110,8 +110,8 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.syncSettings();
             const ctx = this.ctx;
             if (!ctx) return;
-            const pointerX = this.pointer.px || (this.width * 0.5);
-            const pointerY = this.pointer.py || (this.height * 0.5);
+            const pointerX = this.pointer.px ?? (this.width * 0.5);
+            const pointerY = this.pointer.py ?? (this.height * 0.5);
             const linkDistance = 90 + this.density * 52;
             ctx.clearRect(0, 0, this.width, this.height);
             ctx.fillStyle = this.getThemeRgba('panelTint', 0.08);
@@ -152,7 +152,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                     ctx.stroke();
                 }
             }
-            this.particles.forEach((particle) => {
+            this.particles.forEach((particle, i) => {
                 const halo = ctx.createRadialGradient(particle.x, particle.y, 0, particle.x, particle.y, 10 + this.glow * 8);
                 const particleColorKey = i % 2 === 0 ? 'auraAccent' : 'mapAccent';
                 halo.addColorStop(0, this.getThemeRgba(particleColorKey, 0.24 + this.glow * 0.15));
@@ -196,8 +196,8 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             const glow = this.getFxValue('glow');
             const speed = this.getFxValue('speed');
             const interaction = this.getFxValue('interaction');
-            const centerX = this.pointer.px || (this.width * 0.5);
-            const centerY = this.pointer.py || (this.height * 0.5);
+            const centerX = this.pointer.px ?? (this.width * 0.5);
+            const centerY = this.pointer.py ?? (this.height * 0.5);
             ctx.clearRect(0, 0, this.width, this.height);
             const coreGradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, 160 + glow * 80);
             coreGradient.addColorStop(0, this.getThemeRgba('auraAccent', 0.34));

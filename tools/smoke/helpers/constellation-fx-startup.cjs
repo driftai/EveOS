@@ -3,9 +3,11 @@ const path = require('node:path');
 
 const FILES = [
     'fx.base.manager', 'fx.base.effect', 'fx.base', 'fx.effects.webgl.three',
-    'fx.effects.webgl.quantum', 'fx.effects.webgl.shaders', 'fx.effects.canvas.waveforms'
+    'fx.effects.webgl.quantum', 'fx.effects.webgl.shaders', 'fx.effects.canvas.waveforms',
+    'fx.effects.canvas.interactive', 'fx.effects.canvas.ambient'
 ].map(name => 'constellation-map.' + name + '.js');
-const MODULES = path.resolve(__dirname, '../../../js/modules/features/constellation-map');
+const MODULE_PATH = '/js/modules/features/constellation-map/';
+const MODULES = path.resolve(__dirname, '../../..' + MODULE_PATH);
 
 async function assertFxStartupSwitching(browser) {
     const page = await browser.newPage();
@@ -16,13 +18,14 @@ async function assertFxStartupSwitching(browser) {
                 '<!doctype html><script type="importmap">{"imports":{"three":"/three.js","three/addons/":"/addons/"}}</script>'
                 + '<script>window.EveConstellationMap={_shared:{state:{}}}; window.allocations=0;'
                 + 'window.fxImport = new Promise(resolve => window.finishFxImport=resolve);</script>'
-                + FILES.map(name => '<script src="/' + name + '"></script>').join('')
+                + FILES.map(name => '<script src="' + MODULE_PATH + name + '"></script>').join('')
                 + '<main></main>' });
             if (pathname === '/three.js') return route.fulfill({ contentType: 'text/javascript', body:
                 "await window.fxImport; export class WebGLRenderer { constructor() { window.allocations++; throw new Error('fixture: renderer unavailable'); } }" });
             if (pathname.startsWith('/addons/')) return route.fulfill({ contentType: 'text/javascript', body:
                 'export class EffectComposer {} export class RenderPass {} export class UnrealBloomPass {} export class AfterimagePass {} export class OutputPass {}' });
-            if (FILES.includes(pathname.slice(1))) return route.fulfill({ path: path.join(MODULES, pathname.slice(1)) });
+            if (pathname.startsWith(MODULE_PATH) && FILES.includes(pathname.slice(MODULE_PATH.length)))
+                return route.fulfill({ path: path.join(MODULES, pathname.slice(MODULE_PATH.length)) });
             return route.abort();
         });
         await page.goto('http://127.0.0.1:49138/');
@@ -74,6 +77,33 @@ async function assertFxStartupSwitching(browser) {
             failure: 'fixture: renderer unavailable', failedStopped: true, activeAllocations: 1, sync: 2
         });
         console.log('CONSTELLATION_FX_STARTUP_SWITCHING_OK 7/7');
+        const particles = await page.evaluate(async () => {
+            const ns = window.EveConstellationMap;
+            const host = document.querySelector('main');
+            const types = [
+                ...Object.values(ns._fxCanvasInteractive),
+                ...Object.values(ns._fxCanvasAmbient)
+            ];
+            const results = [];
+            for (const Type of types) {
+                const effect = new Type();
+                try {
+                    effect.init(host);
+                    effect.pointer.active = true;
+                    effect.pointer.px = 0;
+                    effect.pointer.py = 0;
+                    effect.drawFrame(1);
+                    effect.drawFrame(2);
+                    const pixels = effect.ctx.getImageData(0, 0, Math.min(32, effect.width), Math.min(32,effect.height)).data;
+                    results.push({name:Type.name, active:effect.running, painted:pixels.some((value,index) => index % 4 === 3 && value > 0)});
+                } finally { effect.dispose(); }
+                if (host.querySelector('canvas')) throw Error('Effect did not dispose its canvas');
+            }
+            return results;
+        });
+        assert.equal(particles.length, 6);
+        assert.ok(particles.every(effect => effect.active && effect.painted), JSON.stringify(particles));
+        console.log('CONSTELLATION_CANVAS_EFFECTS_OK 6/6 draw and disposal');
         const cosmic = await page.evaluate(() => {
             if (!document.createElement('canvas').getContext('webgl')) return null;
             const Type = window.EveConstellationMap._fxWebGlShaders.CosmicSunEffect;

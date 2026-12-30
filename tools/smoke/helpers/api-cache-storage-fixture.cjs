@@ -23,19 +23,19 @@ function createStorageManager() {
         setCategoryContext(categoryName) {
             this.categoryContext = categoryName;
         },
-        loadData(key, defaultValue) {
-            const ctx = this.categoryContext || '__global__';
+        loadData(key, defaultValue, context = null) {
+            const ctx = context || this.categoryContext || '__global__';
             const bucket = storageBuckets[ctx] || {};
             return Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] : defaultValue;
         },
-        saveData(key, value) {
-            const ctx = this.categoryContext || '__global__';
+        saveData(key, value, context = null) {
+            const ctx = context || this.categoryContext || '__global__';
             storageBuckets[ctx] = storageBuckets[ctx] || {};
             storageBuckets[ctx][key] = value;
             return true;
         },
-        deleteData(key) {
-            const ctx = this.categoryContext || '__global__';
+        deleteData(key, context = null) {
+            const ctx = context || this.categoryContext || '__global__';
             if (storageBuckets[ctx]) {
                 delete storageBuckets[ctx][key];
             }

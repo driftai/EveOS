@@ -5,109 +5,105 @@ window.EveOS.API = window.EveOS.API || {};
     const rt = api.CacheRuntime = api.CacheRuntime || {};
     if (rt.storageReady || !rt.sharedReady) return;
 
-    async function withScopedContext(categoryName, callback) {
+    function storageManager() {
         const manager = window.StorageManager;
-        if (!manager || typeof manager.setCategoryContext !== 'function') {
-            return await callback(null);
-        }
+        return manager && typeof manager.setCategoryContext === 'function' ? manager : null;
+    }
 
-        const previousContext = manager.categoryContext;
-        const nextContext = rt.normalizeCategoryName(categoryName);
-        if (nextContext) {
-            manager.setCategoryContext(nextContext);
-        }
-
+    // The existing heavy-delete API captures its context synchronously before awaiting IDB.
+    // Restore immediately so an unrelated async operation or category switch cannot be overwritten.
+    function deleteHeavyScoped(manager, key, category) {
+        const previous = manager.categoryContext;
+        manager.setCategoryContext(category);
         try {
-            return await callback(manager);
+            return manager.deleteHeavyData(key);
         } finally {
-            manager.setCategoryContext(previousContext || null);
+            manager.setCategoryContext(previous);
         }
     }
 
     async function loadScopedValue(key, defaultValue, categoryName) {
-        return await withScopedContext(categoryName, async function (manager) {
-            const normalizedCategory = rt.normalizeCategoryName(categoryName);
-            const fullKey = manager && typeof manager._getPrefixedKey === 'function'
-                ? manager._getPrefixedKey(key, normalizedCategory)
-                : `${normalizedCategory}_${key}`;
+        const manager = storageManager();
+        const normalizedCategory = rt.normalizeCategoryName(categoryName);
+        const fullKey = manager && typeof manager._getPrefixedKey === 'function'
+            ? manager._getPrefixedKey(key, normalizedCategory)
+            : `${normalizedCategory}_${key}`;
 
-            if (manager && typeof manager.loadHeavyData === 'function' && key === rt.CACHE_KEY) {
-                const value = await manager.loadHeavyData(key, defaultValue, normalizedCategory);
-                if (value !== undefined && value !== null && value !== defaultValue) {
-                    console.log(`API Cache: Loaded [${fullKey}] from IDB`);
-                    return value;
-                }
+        if (manager && typeof manager.loadHeavyData === 'function' && key === rt.CACHE_KEY) {
+            const value = await manager.loadHeavyData(key, defaultValue, normalizedCategory);
+            if (value !== undefined && value !== null && value !== defaultValue) {
+                console.log(`API Cache: Loaded [${fullKey}] from IDB`);
+                return value;
             }
+        }
 
-            if (manager && typeof manager.loadData === 'function') {
-                const value = manager.loadData(key);
-                if (value) {
-                    console.log(`API Cache: Loaded [${fullKey}] from StorageManager`);
-                    return value;
-                }
+        if (manager && typeof manager.loadData === 'function') {
+            const value = manager.loadData(key, undefined, normalizedCategory);
+            if (value) {
+                console.log(`API Cache: Loaded [${fullKey}] from StorageManager`);
+                return value;
             }
+        }
 
-            try {
-                const raw = localStorage.getItem(fullKey);
-                if (raw) {
-                    console.log(`API Cache: Loaded [${fullKey}] from localStorage fallback`);
-                    return JSON.parse(raw);
-                }
-            } catch (error) {
-                console.warn(`API Cache: Failed to load [${fullKey}] from localStorage`, error);
+        try {
+            const raw = localStorage.getItem(fullKey);
+            if (raw) {
+                console.log(`API Cache: Loaded [${fullKey}] from localStorage fallback`);
+                return JSON.parse(raw);
             }
+        } catch (error) {
+            console.warn(`API Cache: Failed to load [${fullKey}] from localStorage`, error);
+        }
 
-            return defaultValue;
-        });
+        return defaultValue;
     }
 
     async function saveScopedValue(key, value, categoryName) {
-        return await withScopedContext(categoryName, async function (manager) {
-            const normalizedCategory = rt.normalizeCategoryName(categoryName);
-            const fullKey = manager && typeof manager._getPrefixedKey === 'function'
-                ? manager._getPrefixedKey(key, normalizedCategory)
-                : `${normalizedCategory}_${key}`;
+        const manager = storageManager();
+        const normalizedCategory = rt.normalizeCategoryName(categoryName);
+        const fullKey = manager && typeof manager._getPrefixedKey === 'function'
+            ? manager._getPrefixedKey(key, normalizedCategory)
+            : `${normalizedCategory}_${key}`;
 
-            if (manager && typeof manager.saveHeavyData === 'function' && key === rt.CACHE_KEY) {
-                const ok = await manager.saveHeavyData(key, value, normalizedCategory);
-                if (ok) console.log(`API Cache: Saved [${fullKey}] to IDB`);
-                return ok;
-            }
+        if (manager && typeof manager.saveHeavyData === 'function' && key === rt.CACHE_KEY) {
+            const ok = await manager.saveHeavyData(key, value, normalizedCategory);
+            if (ok) console.log(`API Cache: Saved [${fullKey}] to IDB`);
+            return ok;
+        }
 
-            if (manager && typeof manager.saveData === 'function') {
-                const ok = manager.saveData(key, value);
-                if (ok) console.log(`API Cache: Saved [${fullKey}] to StorageManager`);
-                return ok;
-            }
+        if (manager && typeof manager.saveData === 'function') {
+            const ok = manager.saveData(key, value, normalizedCategory);
+            if (ok) console.log(`API Cache: Saved [${fullKey}] to StorageManager`);
+            return ok;
+        }
 
-            console.warn(`API Cache: No storage manager available to save [${key}]. Falling back to localStorage.`);
-            try {
-                localStorage.setItem(fullKey, JSON.stringify(value));
-                return true;
-            } catch (error) {
-                console.warn(`API Cache: Failed to save [${fullKey}] to localStorage`, error);
-                return false;
-            }
-        });
+        console.warn(`API Cache: No storage manager available to save [${key}]. Falling back to localStorage.`);
+        try {
+            localStorage.setItem(fullKey, JSON.stringify(value));
+            return true;
+        } catch (error) {
+            console.warn(`API Cache: Failed to save [${fullKey}] to localStorage`, error);
+            return false;
+        }
     }
 
     async function deleteScopedValue(key, categoryName) {
-        return await withScopedContext(categoryName, async function (manager) {
-            if (manager && typeof manager.deleteHeavyData === 'function' && key === rt.CACHE_KEY) {
-                return await manager.deleteHeavyData(key);
-            }
-            if (manager && typeof manager.deleteData === 'function') {
-                return manager.deleteData(key);
-            }
+        const manager = storageManager();
+        const normalizedCategory = rt.normalizeCategoryName(categoryName);
+        if (manager && typeof manager.deleteHeavyData === 'function' && key === rt.CACHE_KEY) {
+            return await deleteHeavyScoped(manager, key, normalizedCategory);
+        }
+        if (manager && typeof manager.deleteData === 'function') {
+            return manager.deleteData(key, normalizedCategory);
+        }
 
-            try {
-                localStorage.removeItem(rt.fallbackStorageKey(key, categoryName));
-                return true;
-            } catch (error) {
-                console.warn('API Cache: Failed to delete scoped value', key, error);
-                return false;
-            }
-        });
+        try {
+            localStorage.removeItem(rt.fallbackStorageKey(key, normalizedCategory));
+            return true;
+        } catch (error) {
+            console.warn('API Cache: Failed to delete scoped value', key, error);
+            return false;
+        }
     }
 
     async function loadPool(categoryName) {
@@ -183,13 +179,13 @@ window.EveOS.API = window.EveOS.API || {};
                 return merged;
             });
 
-        rt._prefsWrites[normalizedCategory] = nextWrite.finally(function () {
-            if (rt._prefsWrites[normalizedCategory] === nextWrite) {
+        const ownedWrite = nextWrite.finally(function () {
+            if (rt._prefsWrites[normalizedCategory] === ownedWrite) {
                 delete rt._prefsWrites[normalizedCategory];
             }
         });
-
-        return await nextWrite;
+        rt._prefsWrites[normalizedCategory] = ownedWrite;
+        return await ownedWrite;
     }
 
     async function clearAll(categoryName) {
@@ -201,7 +197,6 @@ window.EveOS.API = window.EveOS.API || {};
     }
 
     Object.assign(rt, {
-        withScopedContext,
         loadScopedValue,
         saveScopedValue,
         deleteScopedValue,

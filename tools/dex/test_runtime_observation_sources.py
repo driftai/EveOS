@@ -1,0 +1,253 @@
+"""Native observation fidelity: exact browser sources and independent V8 captures."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import execution_observations as eo
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node required')
+class RuntimeObservationSources(unittest.TestCase):
+    def test_extension_package_and_source_must_both_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            package = root/'data/runtime/smoke-results/extension-browser/official-fixture/package'
+            module = root/'node_modules/playwright'
+            module.mkdir(parents=True)
+            for folder in (root/'extension', root/'tools/nexus', package/'modules/nexus'):
+                folder.mkdir(parents=True)
+            (root/'extension/modules.json').write_text(json.dumps({
+                'modules': [{'id':'nexus', 'source':'tools/nexus'}]}))
+            for rel in ('good.js', 'mutated.js', 'wrong-worker.js', 'wrong-basis.js'):
+                (root/'tools/nexus'/rel).write_text('work();')
+                (package/'modules/nexus'/rel).write_text('bad();' if rel=='mutated.js' else 'work();')
+            (module/'index.js').write_text(r"""
+const { EventEmitter } = require('events');
+const host = 'a'.repeat(32), absent = 'b'.repeat(32);
+const row = (id, name) => ({url: 'chrome-extension://' + id + '/modules/nexus/' + name,
+  source: 'work();', functions: [{ranges: [{startOffset: 0,endOffset: 7,count: 1}]}]});
+exports.chromium = {
+  async launchPersistentContext() {
+    const ctx = new EventEmitter();
+    const page = Object.assign(new EventEmitter(), { context: () => ctx, close: async () => {},
+      coverage: {startJSCoverage: async () => {}, stopJSCoverage: async () => [
+        row(host,'good.js'),row(host,'mutated.js'),row(absent,'wrong-worker.js'),
+        row(host,'unregistered/wrong-basis.js')] }});
+    return Object.assign(ctx,{pages: () => [page],close: async () => {},
+      serviceWorkers: () => [{url: () => 'chrome-extension://'+host+'/worker.js'}]});
+  }, async launch() {} };
+""")
+            (root/'probe.cjs').write_text(r"""
+(async () => {
+ const {chromium} = require('playwright'), dir = require('path').resolve(process.argv[2]);
+ const ctx = await chromium.launchPersistentContext('profile', {args: [
+   '--load-extension='+dir,'--disable-extensions-except='+dir]});
+ ctx.__dexExtensionSource = process.argv[3] || 'extension';
+ await ctx.close();
+})()
+""")
+            rc, _, js = eo.run(str(root), ['node', 'probe.cjs', str(package)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(js.get('tools/nexus/good.js'), [(0, 7, 1)])
+            self.assertNotIn('tools/nexus/mutated.js', js)
+            self.assertNotIn('tools/nexus/wrong-worker.js', js)
+            self.assertNotIn('tools/nexus/wrong-basis.js', js)
+            outside = root/'unowned/package'
+            shutil.copytree(package, outside)
+            rc, _, js = eo.run(str(root), ['node', 'probe.cjs', str(outside)])
+            self.assertEqual(rc, 0)
+            self.assertNotIn('tools/nexus/good.js', js)
+
+            rc, _, js = eo.run(str(root), ['node', 'probe.cjs', str(package), 'tools/unregistered'])
+            self.assertEqual(rc, 0)
+            self.assertNotIn('tools/nexus/good.js', js)
+
+
+    def test_owned_real_chromium_popup_is_attributed(self):
+        # Use the existing checked-in Playwright installation, not the owner's browser.
+        repo = Path(__file__).resolve().parents[2]
+        modules = Path(__import__('os').environ.get('DEX_EXTENSION_TEST_REPO', str(repo))) / 'node_modules'
+        check = subprocess.run(['node','-e',
+            "console.log(require('playwright').chromium.executablePath())"],
+            cwd=modules.parent,capture_output=True,text=True)
+        if check.returncode or not Path(check.stdout.strip()).is_file():
+            self.skipTest('Installed Playwright Chromium required')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            package=root/'data/runtime/smoke-results/extension-browser/official-fixture/package'
+            package.mkdir(parents=True)
+            source=root/'extension'
+            source.mkdir()
+            (source/'modules.json').write_text('{"modules":[]}')
+            js='function used(){ return 5; }\nfunction unused(){ return 9; }\nwindow.value=used();'
+            (source/'popup.js').write_text(js)
+            (package/'popup.js').write_text(js)
+            (package/'popup.html').write_text('<script src="popup.js"></script>')
+            worker_js = 'function usedWorker(){return 7;}\nfunction unusedWorker(){return 11;}\nself.compute=usedWorker;'
+            (source/'worker.js').write_text(worker_js)
+            (package/'worker.js').write_text(worker_js)
+            (package/'manifest.json').write_text(json.dumps({'manifest_version':3,'name':'DEX fixture',
+                'version':'1.0.0','background':{'service_worker':'worker.js'},'action':{'default_popup':'popup.html'}}))
+            (root/'probe.cjs').write_text(r"""
+const {chromium}=require('node:module').createRequire(process.argv[2])('playwright');
+(async()=>{
+const dir=require('path').resolve(process.argv[3]);
+const ctx=await chromium.launchPersistentContext('profile',{channel:'chromium',headless:true,
+ args:['--load-extension='+dir,'--disable-extensions-except='+dir]});
+try{
+ ctx.__dexExtensionSource='extension';
+ const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000});
+ if(await worker.evaluate(()=>self.compute())!==7)throw Error('Worker did not run');
+ const page=await ctx.newPage();
+ await page.goto('chrome-extension://'+new URL(worker.url()).host+'/popup.html');
+ if(await page.evaluate(()=>window.value)!==5)throw Error('Fixture did not run');
+ await page.close();
+}finally{await ctx.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+            code, _, ranges=eo.run(str(root),['node','probe.cjs',str(modules.parent/'package.json'),str(package)])
+            self.assertEqual(code,0)
+            observed=ranges.get('extension/popup.js',[])
+            self.assertTrue(eo.executed(observed,js.index('return 5')))
+            self.assertFalse(eo.executed(observed,js.index('return 9')))
+            background=ranges.get('extension/worker.js',[])
+            self.assertTrue(eo.executed(background,worker_js.index('return 7')))
+            self.assertFalse(eo.executed(background,worker_js.index('return 11')))
+    def test_esm_playwright_entry_records_exact_injected_source(self):
+        repo = Path(__file__).resolve().parents[2]
+        modules = Path(__import__('os').environ.get('DEX_EXTENSION_TEST_REPO', str(repo))) / 'node_modules'
+        entry=modules/'playwright/index.mjs'
+        check=subprocess.run(['node','-e',"console.log(require('playwright').chromium.executablePath())"],
+                             cwd=modules.parent,capture_output=True,text=True)
+        if check.returncode or not Path(check.stdout.strip()).is_file() or not entry.is_file():
+            self.skipTest('Installed Playwright Chromium required')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            js='function used(){return 5;}\nfunction unused(){return 9;}\nwindow.value=used();'
+            (root/'app.js').write_text(js)
+            (root/'probe.mjs').write_text(r"""
+import {pathToFileURL} from 'node:url';
+const {chromium}=await import(pathToFileURL(process.argv[2]).href);
+const browser=await chromium.launch({headless:true});
+try{
+ const page=await browser.newPage(); await page.setContent('<main></main>');
+ await page.addScriptTag({path:process.argv[3]});
+ if(await page.evaluate(()=>window.value)!==5)throw Error('Fixture did not run');
+}finally{await browser.close();}
+""")
+            code, _, ranges=eo.run(str(root),['node','probe.mjs',str(entry),str(root/'app.js')])
+            self.assertEqual(code,0)
+            observed=ranges.get('app.js',[])
+            self.assertTrue(eo.executed(observed,js.index('return 5')))
+            self.assertFalse(eo.executed(observed,js.index('return 9')))
+
+    def test_independent_v8_runs_union_opposite_branches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = ('function inner(x){if(x>0){const a=1;return a;}else{const b=2;return b;}}\n'
+                      'inner(Number(process.argv[2]));\n')
+            (root/'branches.js').write_text(source)
+            command = 'import subprocess; [subprocess.run(["node","branches.js",str(n)],check=True) for n in (1,-1)]'
+            code, _, js = eo.run(str(root), [sys.executable, '-c', command])
+            self.assertEqual(code, 0)
+            for marker in ('const a', 'const b'):
+                self.assertTrue(eo.executed(js.get('branches.js', []), source.index(marker)), marker)
+
+    def test_dedicated_worker_observes_only_exact_served_source(self):
+        repo = Path(__file__).resolve().parents[2]
+        modules = Path(__import__('os').environ.get('DEX_EXTENSION_TEST_REPO', str(repo))) / 'node_modules'
+        check = subprocess.run(['node', '-e', "console.log(require('playwright').chromium.executablePath())"],
+                               cwd=modules.parent, capture_output=True, text=True)
+        if check.returncode or not Path(check.stdout.strip()).is_file():
+            self.skipTest('Installed Playwright Chromium required')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = 'function used(){return 5;}\nfunction unused(){return 9;}\nself.onmessage=()=>postMessage(used());\npostMessage("ready");'
+            (root/'worker.js').write_text(source)
+            (root/'changed.js').write_text(source)
+            (root/'page-good.js').write_text('window.good=5;')
+            (root/'page-changed.js').write_text('window.changed=5;')
+            (root/'probe.cjs').write_text(r"""
+const {chromium}=require('node:module').createRequire(process.argv[2])('playwright');
+const fs=require('node:fs'), http=require('node:http');
+const source=fs.readFileSync('worker.js','utf8');
+const server=http.createServer((req,res)=>{
+ if(req.url==='/worker.js'||req.url==='/changed.js'){
+ res.writeHead(200,{'content-type':'text/javascript'});
+ res.end(req.url==='/changed.js'?source.replace('return 5','return 6'):source);
+ } else if(req.url==='/page-good.js'||req.url==='/page-changed.js'){
+ res.writeHead(200,{'content-type':'text/javascript'});
+ res.end(req.url==='/page-good.js'?'window.good=5;':'window.changed=6;');
+ } else if(req.url==='/main') res.end('<script src="/page-good.js"></script><script src="/page-changed.js"></script>');
+ else res.end('<main></main>');
+});
+(async()=>{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const browser=await chromium.launch();
+ try{
+  for(const [url,expected] of [['worker.js',5],['changed.js',6]]){
+   const page=await browser.newPage();
+   await page.goto('http://127.0.0.1:'+server.address().port);
+   const ready=await page.evaluate(url=>new Promise(resolve=>{
+    const worker=new Worker(url);window.activeWorker=worker;worker.onmessage=e=>resolve(e.data);
+   }),url);
+   if(ready!=='ready')throw Error('worker not ready');
+   for(let i=0;i<30;i++){
+    const value=await page.evaluate(()=>new Promise(resolve=>{
+     window.activeWorker.onmessage=e=>resolve(e.data);window.activeWorker.postMessage(1);
+    }));
+    if(value!==expected)throw Error('worker did not run');
+   }
+   await page.close();
+  }
+  const main=await browser.newPage();
+  await main.goto('http://127.0.0.1:'+server.address().port+'/main');
+  if(await main.evaluate(()=>window.good+window.changed)!==11)throw Error('main fixture did not run');
+  await main.close();
+ }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+            code, _, ranges = eo.run(str(root), ['node', 'probe.cjs', str(modules.parent/'package.json')])
+            self.assertEqual(code, 0)
+            observed = ranges.get('worker.js', [])
+            self.assertTrue(eo.executed(observed, source.index('return 5')))
+            self.assertFalse(eo.executed(observed, source.index('return 9')))
+            self.assertNotIn('changed.js', ranges)
+            self.assertTrue(eo.executed(ranges.get('page-good.js', []), 0))
+            self.assertNotIn('page-changed.js', ranges)
+
+
+class ObservationStoreConcurrency(unittest.TestCase):
+    def test_imports_cannot_overwrite_each_others_observations(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            snap=SimpleNamespace(by_path={f'{name}.js':SimpleNamespace(oid=name*40) for name in ('a','b')})
+            sources=[]
+            for name in ('a','b'):
+                path=root/f'{name}.json'
+                path.write_text(json.dumps(dict(schema=eo.SCHEMA,blobs={
+                    name*40:dict(path=f'{name}.js',hits=[1],commands=[name])})),encoding='utf-8')
+                sources.append(path)
+            original=eo.load
+            # Force the old unlocked imports to read the same initial store.
+            barrier=threading.Barrier(2,timeout=.5)
+            def read_store(path):
+                state=original(path)
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass
+                return state
+            with patch.object(eo,'load',side_effect=read_store), ThreadPoolExecutor(2) as pool:
+                results=list(pool.map(lambda path:eo.import_store(root,path,snap),sources))
+            self.assertEqual(sum(row['newlyObserved'] for row in results),2)
+            self.assertEqual(set(eo.load(root)['blobs']),{'a'*40,'b'*40})

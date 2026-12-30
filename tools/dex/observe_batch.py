@@ -5,7 +5,6 @@ commits all footprints and execution observations in one snapshot + one store lo
 """
 from concurrent.futures import ThreadPoolExecutor
 import glob
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,9 +14,10 @@ import subprocess
 import sys
 import time
 
+from observation_ranges import source_matches_observation
 from execution_observations import (
     HERE, _light_snapshot, blob_counts, collect, footprint_weights,
-    js_ranges, load, observation_env, save, STORE, unit_hit
+    js_ranges, load, observation_env, observation_store_lock, save, unit_hit
 )
 
 
@@ -108,7 +108,6 @@ def run_isolated(root, argv, *, log_path=None, env_extra=None, carry_cases=()):
 
 def merge_batch(root, snap, parser, runs):
     """Merge observations from many commands into store.json under ONE lock and ONE save."""
-    from check_reuse_store import shared_root_lock
     from freshness import measurements
     combined_py, combined_js, by_path_cmds = {}, {}, {}
     for r in runs:
@@ -119,32 +118,12 @@ def merge_batch(root, snap, parser, runs):
             combined_js.setdefault(p, []).extend(spans)
             by_path_cmds.setdefault(p, set()).add(r['label'])
 
-    def current(path):
-        try:
-            raw = (Path(root) / path).read_bytes()
-        except OSError:
-            return False
-        matches = lambda data: hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() == snap.by_path[path].oid
-        if matches(raw):
-            return True
-        normalized = raw.replace(b'\r\n', b'\n')
-        if not matches(normalized):
-            return False
-        if path in combined_js:
-            from runtime_statement_evidence import convert_ranges
-            translated = convert_ranges([(c, s, e) for s, e, c in combined_js[path]],
-                                        raw.decode('utf-8-sig'), normalized.decode('utf-8-sig'))
-            combined_js[path] = [(s, e, c) for c, s, e in translated]
-        return True
-
-    paths = sorted(p for p in set(combined_py) | set(combined_js) if p in snap.by_path and current(p))
+    paths = sorted(p for p in set(combined_py) | set(combined_js) if p in snap.by_path and source_matches_observation(root, snap, p, combined_js))
     if not paths:
         store = load(root)
         return dict(files=0, newlyObserved=0, retainedBlobs=len(store['blobs']), saved=False)
 
-    target = Path(root).resolve() / STORE
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with shared_root_lock()(target, timeout=60):
+    with observation_store_lock(root):
         store = load(root)
         counts = blob_counts(snap)
         dirty = False

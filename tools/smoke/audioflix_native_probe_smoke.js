@@ -81,12 +81,12 @@ const context = vm.createContext({
     Date,
     JSON
 });
-vm.runInContext(localizeSource, context, { filename: 'audioflix.native.localize.js' });
-vm.runInContext(spotifySource, context, { filename: 'audioflix.native.spotify.js' });
-vm.runInContext(instagramSource, context, { filename: 'audioflix.native.instagram.js' });
-vm.runInContext(identitySource, context, { filename: 'audioflix.native.identity.js' });
-vm.runInContext(routeStateSource, context, { filename: 'audioflix.native.route-state.js' });
-vm.runInContext(source, context, { filename: 'audioflix.native.js' });
+vm.runInContext(localizeSource, context, { filename: path.join(MODULE_DIR, 'audioflix.native.localize.js') });
+vm.runInContext(spotifySource, context, { filename: path.join(MODULE_DIR, 'audioflix.native.spotify.js') });
+vm.runInContext(instagramSource, context, { filename: path.join(MODULE_DIR, 'audioflix.native.instagram.js') });
+vm.runInContext(identitySource, context, { filename: path.join(MODULE_DIR, 'audioflix.native.identity.js') });
+vm.runInContext(routeStateSource, context, { filename: path.join(MODULE_DIR, 'audioflix.native.route-state.js') });
+vm.runInContext(source, context, { filename: SOURCE });
 
 (async () => {
     const [outputs, inputs] = await Promise.all([

@@ -2,7 +2,7 @@
 const Module = require('module'); const fs = require('fs'); const path = require('path');
 const OUT = process.env.DEX_PAGE_COVERAGE; const ROOT = process.env.DEX_PAGE_ROOT || process.cwd();
 if (OUT) {
-  const pages = new WeakMap(); let n = 0;
+  const pages = new WeakMap(), extensionPackages = new WeakMap(), serviceContexts = new WeakSet(); let n = 0;
   const start = (page) => {
     if (pages.has(page) || !page.coverage) return pages.get(page)?.ready;
     const main = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: true }).catch(() => {});
@@ -26,7 +26,8 @@ if (OUT) {
     try {
       const u = new URL(url);
       return (u.protocol === 'file:' && !u.host) ||
-        (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname));
+        (/^https?:$/.test(u.protocol) && /^(127\.0\.0\.1|localhost)$/.test(u.hostname)) ||
+        (u.protocol === 'chrome-extension:' && /^[a-p]{32}$/.test(u.hostname));
     } catch (_) { return false; }
   };
   // Chromium exposes out-of-process frames as separate targets. Same-process
@@ -63,7 +64,7 @@ if (OUT) {
   // Wait for the child target before it runs its first script. A page CDP session
   // can address child sessions via Target messages without touching Playwright's
   // own debugger connection. Nested cross-site frames need their own auto-attach.
-  const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: false, filter: [{ type: 'iframe' }] };
+  const autoAttach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: false, filter: [{ type: 'iframe' }, { type: 'worker' }] };
   const installFrames = async (page, saved) => {
     const root = await page.context().newCDPSession(page);
     if (!root.on) { await root.detach(); return null; }
@@ -74,7 +75,8 @@ if (OUT) {
         children.get(sessionId)?.receive(JSON.parse(message));
       });
       parent.on('Target.detachedFromTarget', ({ sessionId }) => children.get(sessionId)?.close());
-      parent.on('Target.attachedToTarget', ({ sessionId, waitingForDebugger }) => {
+      parent.on('Target.attachedToTarget', ({ sessionId, waitingForDebugger, targetInfo }) => {
+        const worker = targetInfo?.type === 'worker' || targetInfo?.type === 'service_worker';
         let seq = 0, closed = false;
         const pending = new Map(), listeners = new Map();
         const client = {
@@ -110,8 +112,12 @@ if (OUT) {
         // Pagehide runs before Chromium destroys the target. Keep the isolated
         // world paused only until counters and exact sources have been copied.
         client.capture = () => latest = latest.then(async () => {
-          const { frameTree } = await client.send('Page.getFrameTree');
-          if (localURL(frameTree.frame.url)) saved.push(...await readScripts(client));
+          if (worker) {
+            saved.push(...await readScripts(client));
+          } else {
+            const { frameTree } = await client.send('Page.getFrameTree');
+            if (localURL(frameTree.frame.url)) saved.push(...await readScripts(client));
+          }
         }).catch(() => {});
         client.on('Debugger.paused', async ({ callFrames }) => {
           const timeout = setTimeout(release, 3000);
@@ -124,12 +130,15 @@ if (OUT) {
         });
         client.ready = (async () => {
           try {
-            await Promise.all([watch(client), client.send('Page.enable'), client.send('Profiler.enable'),
+            const coverage = [client.send('Profiler.enable'),
               client.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true }),
-              client.send('Debugger.enable'), client.send('Page.addScriptToEvaluateOnNewDocument', {
+              client.send('Debugger.enable')];
+            if (!worker) coverage.push(watch(client), client.send('Page.enable'),
+              client.send('Page.addScriptToEvaluateOnNewDocument', {
                 runImmediately: true, worldName: 'dex-page-coverage',
                 source: 'if ((' + localURL + ')(location.href)) addEventListener("pagehide", function dexPageHide(){ debugger; }, true);'
-              })]);
+              }));
+            await Promise.all(coverage);
           } finally {
             if (waitingForDebugger) await client.send('Runtime.runIfWaitingForDebugger');
           }
@@ -141,9 +150,34 @@ if (OUT) {
     };
     try { await watch(root); }
     catch (_) { await root.detach().catch(() => {}); return null; }
+    const ctx = page.context();
+    const ownsServices = extensionPackages.has(ctx) && !serviceContexts.has(ctx);
+    const attached = new Set();
+    const attachServices = async () => {
+      const hosts = new Set(ctx.serviceWorkers().map(w => new URL(w.url()).host));
+      const { targetInfos } = await root.send('Target.getTargets');
+      for (const target of targetInfos) {
+        if (target.type !== 'service_worker' || !localURL(target.url) || attached.has(target.targetId)
+            || new URL(target.url).protocol !== 'chrome-extension:' || !hosts.has(new URL(target.url).host)) continue;
+        attached.add(target.targetId);
+        try { await root.send('Target.attachToTarget', { targetId: target.targetId, flatten: false }); }
+        catch (_) { attached.delete(target.targetId); }
+      }
+      await Promise.all([...active].map(c => c.ready));
+    };
+    const serviceReady = () => { void attachServices().catch(() => {}); };
+    if (ownsServices) {
+      serviceContexts.add(ctx);
+      ctx.on('serviceworker', serviceReady);
+      await attachServices().catch(() => {});
+    }
     return async () => {
+      if (ownsServices) ctx.off('serviceworker', serviceReady);
       try { await Promise.all([...active].map(async c => { await c.ready; await c.capture(); })); }
-      finally { await root.detach().catch(() => {}); }
+      finally {
+        await root.detach().catch(() => {});
+        if (ownsServices) serviceContexts.delete(ctx);
+      }
     };
   };
   const matchesSource = (file, source) => {
@@ -161,7 +195,34 @@ if (OUT) {
     const matches = dirs.map(dir => path.join(ROOT, dir, name)).filter(file => matchesSource(file, source));
     return matches.length === 1 ? matches[0] : null;
   };
-  const toFile = ({ url, source }, verify) => {
+  // Only the explicitly loaded disposable test package may bind an extension URL.
+  const extensionPackage = options => {
+    const args = options?.args || [];
+    const loads = args.filter(a => a.startsWith('--load-extension='));
+    if (loads.length !== 1) return null;
+    const dir = path.resolve(loads[0].slice('--load-extension='.length));
+    const fixture = path.resolve(ROOT, 'data/runtime/smoke-results/extension-browser') + path.sep;
+    if (!dir.startsWith(fixture) || path.basename(dir) !== 'package'
+        || !args.includes('--disable-extensions-except=' + dir)) return null;
+    try { return fs.realpathSync(dir) === dir ? dir : null; } catch (_) { return null; }
+  };
+  const extensionFile = (ctx, u, source) => {
+    const dir = extensionPackages.get(ctx), basis = ctx?.__dexExtensionSource;
+    if (!dir || !basis || !ctx.serviceWorkers?.().some(w => new URL(w.url()).host === u.host)) return null;
+    const name = decodeURIComponent(u.pathname).slice(1);
+    if (!/^(?:[\w.-]+\/)*[\w.-]+\.[cm]?js$/i.test(name) || name.split('/').some(s => s === '..' || s === '.')) return null;
+    const registry = JSON.parse(fs.readFileSync(path.join(ROOT, 'extension/modules.json'), 'utf8')).modules;
+    let base = basis, rel = name;
+    if (basis === 'extension' && name.startsWith('modules/')) {
+      const [, id, ...parts] = name.split('/');
+      base = registry.find(m => m.id === id)?.source;
+      rel = parts.join('/');
+    } else if (basis !== 'extension' && !registry.some(m => m.source === basis)) return null;
+    if (!base) return null;
+    const packaged = path.join(dir, name), original = path.join(ROOT, base, rel);
+    return matchesSource(packaged, source) && matchesSource(original, source) ? original : null;
+  };
+  const toFile = ({ url, source }, ctx) => {
     try {
       // Playwright addScriptTag({path}) appends a source label, preserving every earlier offset.
       // V8 leaves the URL empty for a label containing spaces.
@@ -173,6 +234,7 @@ if (OUT) {
       if (!localURL(url)) return null;
       const u = new URL(url);
       let file;
+      if (u.protocol === 'chrome-extension:') return extensionFile(ctx, u, source);
       if (u.protocol === 'file:') file = require('url').fileURLToPath(u);
       else {
         const pathname = decodeURIComponent(u.pathname);
@@ -180,7 +242,7 @@ if (OUT) {
         if (asset) return assetFile(asset[1], source);
         file = path.join(ROOT, pathname);
       }
-      if (verify && !matchesSource(file, source)) return null;
+      if (!matchesSource(file, source)) return null;
       return file;
     } catch (_) { return null; }
   };
@@ -233,10 +295,10 @@ if (OUT) {
       if (finish) await finish();
       const parts = await Promise.all([page.coverage.stopJSCoverage().catch(() => []),
         state.saved, ...Array.from(state.frames.values(), frameEntries)]);
-      const result = parts.flatMap((entries, i) => entries.flatMap(e => {
+      const result = parts.flatMap(entries => entries.flatMap(e => {
         if (e.source?.startsWith('window.WatchFusionRoomBuild=') && localURL(e.url)
             && new URL(e.url).pathname === '/app.js') return watchFusionEntries(e);
-        const url = toFile(e, i > 0);
+        const url = toFile(e, page.context());
         return url ? [{ url, functions: e.functions }] : [];
       }));
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });
@@ -259,10 +321,16 @@ if (OUT) {
     return b; };
   const patch = (pw) => { const t = pw && pw.chromium; if (!t || t.__dexCov) return; t.__dexCov = 1;
     const l = t.launch.bind(t); t.launch = async (...a) => trackBrowser(await l(...a));
-    const lp = t.launchPersistentContext.bind(t); t.launchPersistentContext = async (...a) => trackCtx(await lp(...a)); };
+    const lp = t.launchPersistentContext.bind(t); t.launchPersistentContext = async (...a) => {
+      const ctx = await lp(...a), owned = extensionPackage(a[1]);
+      if (owned) extensionPackages.set(ctx, owned);
+      return trackCtx(ctx);
+    }; };
   const load = Module._load;
   Module._load = function (req, ...rest) { const m = load.call(this, req, ...rest);
-    if (req === 'playwright' || req === 'playwright-core' || req === '@playwright/test') patch(m); return m; };
+    // Node's ESM wrapper imports the CommonJS entry by absolute filename.
+    const pwEntry = path.isAbsolute(req) && /[\\/]node_modules[\\/](?:playwright(?:-core)?|@playwright[\\/]test)[\\/]index\.js$/i.test(req);
+    if (pwEntry || req === 'playwright' || req === 'playwright-core' || req === '@playwright/test') patch(m); return m; };
 }
 // Files a check reads (fixtures, HTML, config) belong to its footprint as much as code it runs.
 // Per-file carried passes under `node --test`: each test file runs in its own child process, which is

@@ -32,7 +32,10 @@ customElements.define('strmcx-embed',StrmFixture);
 
 async function qualifyBrowser() {
   audit(); // Reject a stale tracked manifest before preparing ignored packaging assets.
+  const trackedManifest = path.join(ROOT, 'extension/manifest.json');
+  const beforeBuild = fs.readFileSync(trackedManifest);
   build();
+  assert(beforeBuild.equals(fs.readFileSync(trackedManifest)), 'unchanged tracked manifest must survive packaging byte-for-byte');
   audit({ assets: true });
   const resultDir = path.join(ROOT, 'data/runtime/smoke-results/extension-browser');
   fs.mkdirSync(resultDir, { recursive: true });
@@ -87,6 +90,8 @@ async function qualifyBrowser() {
         viewport: { width: 1000, height: 760 },
         args: [`--disable-extensions-except=${packageDir}`, `--load-extension=${packageDir}`]
       });
+      // The DEX observer verifies the loaded package and exact source bytes before attribution.
+      context.__dexExtensionSource = variant.source;
       context.on('weberror', error => diagnostics.push(`${variant.id}: ${error.error().message}`));
       let page;
       try {
@@ -107,7 +112,16 @@ async function qualifyBrowser() {
           await hub.locator('[data-open-connector][data-connector-id="watchfusion"]').evaluate(el => {
             const r = el.getBoundingClientRect(); if (!r.width || !r.height) throw new Error('Hidden tool action');
           });
-          await hub.locator('[data-collapse^="connector:nexus-browser:"] > summary').click();
+          const nexusCard = hub.locator('[data-collapse^="connector:nexus-browser:"]');
+          await nexusCard.locator('summary').click();
+          const nexusCollapseKey = 'eveosBridgeExpandedV1:' + await nexusCard.getAttribute('data-collapse');
+          await worker.evaluate(async key => {
+            for (let attempt = 0; attempt < 40; attempt++) {
+              if ((await chrome.storage.local.get(key))[key] === true) return;
+              await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            throw new Error('Nexus connector expansion was not persisted');
+          }, nexusCollapseKey);
           assert.equal(await hub.getByRole('button', { name:'Open Nexus', exact:true }).count(), 0);
           await hub.close(); pass += 3;
           const popup = await context.newPage();
@@ -119,7 +133,9 @@ async function qualifyBrowser() {
           assert((await popup.locator('#view-nexus-browser').getAttribute('src')).startsWith('modules/nexus-browser/popup.html?windowId='));
           await popup.getByRole('tab', { name:'Tools', exact:true }).click();
           const tools = popup.frameLocator('#view-tools');
-          await tools.locator('[data-collapse^="connector:nexus-browser:"] > summary').click();
+          await tools.locator('[data-status]').filter({ hasText:'Updated' }).waitFor();
+          assert.equal(await tools.locator('[data-collapse^="connector:nexus-browser:"]').evaluate(node => node.open), true,
+            'the popup must remember the expanded connector from the standalone hub');
           await tools.locator('[data-open-connector][data-connector-id="nexus-browser"]').click();
           await popup.waitForFunction(() => document.querySelector('#tab-nexus-browser')?.getAttribute('aria-selected') === 'true');
           await popup.getByRole('tab', { name: 'WatchFusion', exact: true }).click();

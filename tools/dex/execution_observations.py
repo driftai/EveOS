@@ -9,11 +9,12 @@ Observed means executed, nothing more. It never counts as useful (that needs a v
 and never as dead. Entries are keyed by Git blob id, so evidence survives unrelated commits and
 drops out by itself when its file changes. Actual reruns can add newly reached sites to existing blobs.
 """
-import glob, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import glob, json, os, shutil, subprocess, sys, tempfile, time
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
+from observation_ranges import positive_ranges, source_matches_observation
 
 COMMAND = 'observe'
 SCHEMA = 'eveos.dex.execution-observations.v1'
@@ -169,13 +170,14 @@ def js_ranges(root, folders):
                 try: path = (Path(url) if Path(url).is_absolute() else root / url).resolve().relative_to(root).as_posix()
                 except (OSError, ValueError): continue
                 if path == '.': continue
-                spans = ranges.setdefault(path, [])
-                for fn in script['functions']: spans.extend((r['startOffset'], r['endOffset'], r['count']) for r in fn['ranges'])
+                spans = [(r['startOffset'], r['endOffset'], r['count'])
+                         for fn in script['functions'] for r in fn['ranges']]
+                ranges.setdefault(path, []).extend(positive_ranges(spans))
     return ranges
 
 
 def executed(spans, offset):
-    """Smallest enclosing range decides; with several dumps (processes) any that ran it counts."""
+    """Smallest range in one capture decides; normalized captures contain only positive spans."""
     size, hit = None, False
     for start, end, count in spans:
         if start <= offset < end:
@@ -193,26 +195,18 @@ def unit_hit(unit, lines, spans):
     return any(n in lines for n in range(unit['line'], last + 1))
 
 
-def merge(root, snap, parser, py, js, command):
-    from freshness import measurements
-    def current(path):
-        try: raw = (Path(root) / path).read_bytes()
-        except OSError: return False
-        matches = lambda data: hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() == snap.by_path[path].oid
-        if matches(raw): return True
-        normalized = raw.replace(b'\r\n', b'\n')
-        if not matches(normalized): return False
-        if path in js:
-            from runtime_statement_evidence import convert_ranges
-            translated = convert_ranges([(c, s, e) for s, e, c in js[path]], raw.decode('utf-8-sig'), normalized.decode('utf-8-sig'))
-            js[path] = [(s, e, c) for c, s, e in translated]
-        return True
-    # Only files whose working copy is the committed blob: ordinals must describe what actually ran.
-    paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and current(p))
+def observation_store_lock(root):
     from check_reuse_store import shared_root_lock
     target = Path(root).resolve() / STORE
     target.parent.mkdir(parents=True, exist_ok=True)
-    with shared_root_lock()(target, timeout=60):
+    return shared_root_lock()(target, timeout=60)
+
+
+def merge(root, snap, parser, py, js, command):
+    from freshness import measurements
+    # Only files whose working copy is the committed blob: ordinals must describe what actually ran.
+    paths = sorted(p for p in set(py) | set(js) if p in snap.by_path and source_matches_observation(root, snap, p, js))
+    with observation_store_lock(root):
         store = load(root)
         counts, dirty = blob_counts(snap), False
         for oid, row in store['blobs'].items():
@@ -276,34 +270,35 @@ def import_store(root, source_path, snap):
     incoming = json.loads(Path(source_path).read_text(encoding='utf-8'))
     if incoming.get('schema') != SCHEMA or not isinstance(incoming.get('blobs'), dict):
         raise ValueError(f'Unsupported observation store schema: {incoming.get("schema")!r}')
-    store = load(root)
-    counts = blob_counts(snap)
-    by_oid = {entry.oid: path for path, entry in snap.by_path.items() if counts[entry.oid] == 1}
-    added = files = skipped = 0
-    for oid, row in incoming['blobs'].items():
-        path = by_oid.get(oid)
-        hits = row.get('hits') if isinstance(row, dict) else None
-        if not path or row.get('ambiguous') or row.get('path') != path or not isinstance(hits, list):
-            skipped += 1
-            continue
-        valid_hits = sorted({int(n) for n in hits if isinstance(n, int) and not isinstance(n, bool) and n > 0})
-        if not valid_hits:
-            skipped += 1
-            continue
-        entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
-        if entry.get('ambiguous') or entry.get('path') != path:
-            skipped += 1
-            continue
-        before = set(entry['hits'])
-        entry['hits'] = sorted(before | set(valid_hits))
-        cmds = [c for c in row.get('commands', []) if isinstance(c, str)]
-        entry['commands'] = sorted(set(entry['commands']) | set(cmds))[-20:]
-        added += len(entry['hits']) - len(before)
-        files += 1
-    live = {entry.oid for entry in snap.by_path.values()}
-    store['blobs'] = {oid: row for oid, row in store['blobs'].items() if oid in live}
-    save(root, store)
-    return dict(files=files, newlyObserved=added, skipped=skipped, retainedBlobs=len(store['blobs']))
+    with observation_store_lock(root):
+        store = load(root)
+        counts = blob_counts(snap)
+        by_oid = {entry.oid: path for path, entry in snap.by_path.items() if counts[entry.oid] == 1}
+        added = files = skipped = 0
+        for oid, row in incoming['blobs'].items():
+            path = by_oid.get(oid)
+            hits = row.get('hits') if isinstance(row, dict) else None
+            if not isinstance(row, dict) or not path or row.get('ambiguous') or row.get('path') != path or not isinstance(hits, list):
+                skipped += 1
+                continue
+            valid_hits = sorted({int(n) for n in hits if isinstance(n, int) and not isinstance(n, bool) and n > 0})
+            if not valid_hits:
+                skipped += 1
+                continue
+            entry = store['blobs'].setdefault(oid, dict(path=path, hits=[], commands=[]))
+            if entry.get('ambiguous') or entry.get('path') != path:
+                skipped += 1
+                continue
+            before = set(entry['hits'])
+            entry['hits'] = sorted(before | set(valid_hits))
+            cmds = [c for c in row.get('commands', []) if isinstance(c, str)]
+            entry['commands'] = sorted(set(entry['commands']) | set(cmds))[-20:]
+            added += len(entry['hits']) - len(before)
+            files += 1
+        live = {entry.oid for entry in snap.by_path.values()}
+        store['blobs'] = {oid: row for oid, row in store['blobs'].items() if oid in live}
+        save(root, store)
+        return dict(files=files, newlyObserved=added, skipped=skipped, retainedBlobs=len(store['blobs']))
 
 
 def run(root, argv, carry_cases=()):
