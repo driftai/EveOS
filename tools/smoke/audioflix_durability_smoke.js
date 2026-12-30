@@ -13,6 +13,8 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
 
     // 1. Seed every user-content surface that must travel with a datapack.
     await page.evaluate(seedDurabilityFixture);
+    // The owner deliberately refuses superseded flushes. Settle the seed before testing recovery.
+    await page.waitForFunction(() => !!window.EveAudioflixState.capturePersistenceWitness(), undefined, { timeout: 10000 });
 
     // A stale monolithic config snapshot must not outrank the newer Audioflix mirror merely
     // because Soundboard/recent-play data keeps the stale snapshot technically non-empty.
