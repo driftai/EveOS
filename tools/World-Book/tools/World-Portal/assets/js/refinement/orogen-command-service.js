@@ -13,10 +13,16 @@ function requireLayer(record, id, domain = null) {
 
 export function createOrogenCommandService({ portal, autosave, engine }) {
   const record = () => portal.getActiveRecord();
+  function assertWorld(target) {
+    if (record() !== target) throw new Error("The active world changed; the refinement command was stopped.");
+  }
 
-  async function saveResult(result, options = {}) {
+  async function saveResult(target, result, options = {}) {
+    assertWorld(target);
     const blob = await engine.resultToBlob(result);
-    const layer = upsertLayer(record(), createLayerRecord({
+    const checksum = await checksumBlob(blob);
+    assertWorld(target);
+    const layer = upsertLayer(target, createLayerRecord({
       blob,
       name: options.name || `${portal.getActiveWorld().name} ${options.operation || "refinement"}`,
       type: result.type,
@@ -28,22 +34,24 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
       width: result.width,
       height: result.height,
       status: "generated",
-      checksum: await checksumBlob(blob),
+      checksum,
       analysis: result.analysis || null,
       notes: options.notes || "Generated through an allow-listed Eve or Mission operation.",
       metadata: { generatedOutput: true, operation: options.operation || null, missionId: options.missionId || null, ...(options.metadata || {}) },
     }));
-    if (options.sessionId) attachLayerToSession(record(), options.sessionId, layer.id, "output");
+    if (options.sessionId) attachLayerToSession(target, options.sessionId, layer.id, "output");
     await autosave.flush("Refinement command output saved");
+    assertWorld(target);
     return layer;
   }
 
   async function mergeMasks(options = {}) {
-    const a = requireLayer(record(), options.layerAId || options.sourceLayerId, "mask");
-    const b = requireLayer(record(), options.layerBId || options.orogenLayerId, "mask");
+    const target = record();
+    const a = requireLayer(target, options.layerAId || options.sourceLayerId, "mask");
+    const b = requireLayer(target, options.layerBId || options.orogenLayerId, "mask");
     const mode = options.mode || "intersection";
     const result = await engine.mergeMasks(a, b, mode, Number(options.tinyThreshold ?? 100));
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${portal.getActiveWorld().name} ${mode} mask`,
       operation: `mask-${mode}`, parentLayerIds: [a.id, b.id],
       sessionId: options.sessionId, missionId: options.missionId,
@@ -52,10 +60,11 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function consensusMasks(options = {}) {
+    const target = record();
     const ids = options.layerIds || [];
-    const source = ids.map((id) => requireLayer(record(), id, "mask"));
+    const source = ids.map((id) => requireLayer(target, id, "mask"));
     const result = await engine.consensus(source, Number(options.votes || Math.ceil(source.length / 2)), Number(options.tinyThreshold ?? 100));
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${portal.getActiveWorld().name} consensus mask`,
       operation: "mask-consensus", parentLayerIds: source.map((item) => item.id),
       sessionId: options.sessionId, missionId: options.missionId,
@@ -64,15 +73,16 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function fuseHeightmaps(options = {}) {
-    const source = requireLayer(record(), options.sourceHeightmapLayerId || options.sourceLayerId || options.layerAId, "heightmap");
+    const target = record();
+    const source = requireLayer(target, options.sourceHeightmapLayerId || options.sourceLayerId || options.layerAId, "heightmap");
     const orogenIds = options.orogenHeightmapLayerIds || options.orogenLayerIds || [options.orogenHeightmapLayerId || options.orogenLayerId || options.layerBId].filter(Boolean);
-    const others = orogenIds.map((id) => requireLayer(record(), id, "heightmap"));
+    const others = orogenIds.map((id) => requireLayer(target, id, "heightmap"));
     if (!others.length) throw new Error("At least one Orogen heightmap is required.");
-    const mask = options.canonicalMaskLayerId ? requireLayer(record(), options.canonicalMaskLayerId, "mask") : null;
+    const mask = options.canonicalMaskLayerId ? requireLayer(target, options.canonicalMaskLayerId, "mask") : null;
     let result;
     if (options.medianPasses && others.length > 1) {
       const median = await engine.medianHeightmaps(others, mask);
-      const medianLayer = await saveResult(median, {
+      const medianLayer = await saveResult(target, median, {
         name: `${portal.getActiveWorld().name} temporary median evidence`,
         operation: "median-height-evidence", parentLayerIds: others.map((item) => item.id),
         sessionId: options.sessionId, missionId: options.missionId,
@@ -90,7 +100,7 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
       });
     }
     const parents = [source.id, ...others.map((item) => item.id), ...(mask ? [mask.id] : [])];
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${portal.getActiveWorld().name} fused heightmap`,
       operation: "heightmap-fusion", parentLayerIds: parents,
       sessionId: options.sessionId, missionId: options.missionId,
@@ -99,11 +109,12 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function synthesizeVisual(options = {}) {
-    const visual = requireLayer(record(), options.sourceVisualLayerId || options.layerAId, "visual");
-    const derived = requireLayer(record(), options.derivedVisualLayerId || options.layerBId, "visual");
-    const mask = requireLayer(record(), options.canonicalMaskLayerId, "mask");
+    const target = record();
+    const visual = requireLayer(target, options.sourceVisualLayerId || options.layerAId, "visual");
+    const derived = requireLayer(target, options.derivedVisualLayerId || options.layerBId, "visual");
+    const mask = requireLayer(target, options.canonicalMaskLayerId, "mask");
     const result = await engine.compositeVisual(visual, derived, mask, Number(options.landInfluence ?? 1));
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${portal.getActiveWorld().name} refined visual map`,
       operation: "visual-synthesis", parentLayerIds: [visual.id, derived.id, mask.id],
       sessionId: options.sessionId, missionId: options.missionId,
@@ -113,14 +124,15 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
 
 
   async function buildFeatureMask(options = {}) {
-    const canonical = requireLayer(record(), options.canonicalMaskLayerId || options.sourceMaskLayerId, "mask");
+    const target = record();
+    const canonical = requireLayer(target, options.canonicalMaskLayerId || options.sourceMaskLayerId, "mask");
     const ids = options.evidenceMaskLayerIds || options.layerIds || [];
     const weights = options.evidenceWeights || options.weights || [];
     const evidence = ids.map((id, index) => ({
-      layer: requireLayer(record(), id, "mask"), weight: Number(weights[index] ?? 1),
+      layer: requireLayer(target, id, "mask"), weight: Number(weights[index] ?? 1),
     }));
     const result = await engine.buildFeatureMask(canonical, evidence, options.settings || options);
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${portal.getActiveWorld().name} ${options.settings?.style || options.style || "hybrid"} character mask`,
       operation: "evidence-feature-mask", parentLayerIds: [canonical.id, ...ids],
       sessionId: options.sessionId, missionId: options.missionId,
@@ -130,15 +142,16 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function assimilateEvidenceHeightmaps(options = {}) {
-    const source = requireLayer(record(), options.canonicalHeightmapLayerId || options.sourceHeightmapLayerId, "heightmap");
-    const mask = requireLayer(record(), options.maskLayerId || options.canonicalMaskLayerId, "mask");
+    const target = record();
+    const source = requireLayer(target, options.canonicalHeightmapLayerId || options.sourceHeightmapLayerId, "heightmap");
+    const mask = requireLayer(target, options.maskLayerId || options.canonicalMaskLayerId, "mask");
     const ids = options.evidenceHeightmapLayerIds || options.layerIds || [];
     const weights = options.evidenceWeights || options.weights || [];
     const evidence = ids.map((id, index) => ({
-      layer: requireLayer(record(), id, "heightmap"), weight: Number(weights[index] ?? 1),
+      layer: requireLayer(target, id, "heightmap"), weight: Number(weights[index] ?? 1),
     }));
     const result = await engine.assimilateHeightEvidence(source, evidence, mask, options.settings || options);
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${portal.getActiveWorld().name} evidence-assimilated heightmap`,
       operation: "evidence-height-assimilation", parentLayerIds: [source.id, mask.id, ...ids],
       sessionId: options.sessionId, missionId: options.missionId,
@@ -148,10 +161,11 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function clipHeightmapEvidence(options = {}) {
-    const height = requireLayer(record(), options.heightmapLayerId || options.layerId, "heightmap");
-    const mask = requireLayer(record(), options.maskLayerId || options.canonicalMaskLayerId, "mask");
+    const target = record();
+    const height = requireLayer(target, options.heightmapLayerId || options.layerId, "heightmap");
+    const mask = requireLayer(target, options.maskLayerId || options.canonicalMaskLayerId, "mask");
     const result = await engine.clipHeightmapToMask(height, mask, options);
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${height.name} clipped to canonical land`,
       operation: "clip-height-evidence", parentLayerIds: [height.id, mask.id],
       sessionId: options.sessionId, missionId: options.missionId,
@@ -160,22 +174,24 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function extractClimateMetadata(options = {}) {
-    const selected = requireLayer(record(), options.layerId);
-    const mask = options.maskLayerId ? requireLayer(record(), options.maskLayerId, "mask") : null;
-    selected.metadata = {
-      ...(selected.metadata || {}),
-      climateEvidence: await engine.extractClimateMetadata(selected, mask),
-    };
+    const target = record();
+    const selected = requireLayer(target, options.layerId);
+    const mask = options.maskLayerId ? requireLayer(target, options.maskLayerId, "mask") : null;
+    const climateEvidence = await engine.extractClimateMetadata(selected, mask);
+    assertWorld(target);
+    selected.metadata = { ...(selected.metadata || {}), climateEvidence };
     selected.updatedAt = new Date().toISOString();
     await autosave.flush("Climate evidence metadata extracted");
+    assertWorld(target);
     return { layerId: selected.id, climateEvidence: selected.metadata.climateEvidence };
   }
 
   async function buildEnvironmentalZones(options = {}) {
-    const selected = requireLayer(record(), options.layerId);
-    const mask = options.maskLayerId ? requireLayer(record(), options.maskLayerId, "mask") : null;
+    const target = record();
+    const selected = requireLayer(target, options.layerId);
+    const mask = options.maskLayerId ? requireLayer(target, options.maskLayerId, "mask") : null;
     const result = await engine.buildEnvironmentalZones(selected, mask, options);
-    const layer = await saveResult(result, {
+    const layer = await saveResult(target, result, {
       name: options.name || `${selected.name} provisional environmental zones`,
       operation: "environmental-zone-extraction",
       parentLayerIds: [selected.id, ...(mask ? [mask.id] : [])],
@@ -186,19 +202,22 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function buildEvidenceNextPass(options = {}) {
-    const canonicalMask = requireLayer(record(), options.canonicalMaskLayerId, "mask");
-    const canonicalHeight = requireLayer(record(), options.canonicalHeightmapLayerId, "heightmap");
+    const target = record();
+    const canonicalMask = requireLayer(target, options.canonicalMaskLayerId, "mask");
+    const canonicalHeight = requireLayer(target, options.canonicalHeightmapLayerId, "heightmap");
     const maskResult = await buildFeatureMask({
       canonicalMaskLayerId: canonicalMask.id, evidenceMaskLayerIds: options.maskEvidenceLayerIds || [],
       evidenceWeights: options.maskEvidenceWeights || [], settings: options.settings || {},
       sessionId: options.sessionId, missionId: options.missionId,
     });
+    assertWorld(target);
     const heightResult = await assimilateEvidenceHeightmaps({
       canonicalHeightmapLayerId: canonicalHeight.id, maskLayerId: maskResult.generatedMaskLayerId,
       evidenceHeightmapLayerIds: options.heightEvidenceLayerIds || [], evidenceWeights: options.heightEvidenceWeights || [],
       settings: options.settings || {}, sessionId: options.sessionId, missionId: options.missionId,
     });
-    const pass = createRefinementPass(record(), {
+    assertWorld(target);
+    const pass = createRefinementPass(target, {
       name: options.name || `${portal.getActiveWorld().name} evidence assimilation pass`,
       sessionId: options.sessionId || null, parentPassId: options.parentPassId || null,
       missionId: options.missionId || null, missionPassId: options.missionPassId || null,
@@ -209,10 +228,11 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
       notes: options.notes || "Canonical skeleton combined with weighted Orogen evidence; no canonical layer was replaced.",
       status: "provisional",
     });
-    const maskLayer = getLayer(record(), maskResult.generatedMaskLayerId);
-    const heightLayer = getLayer(record(), heightResult.generatedHeightmapLayerId);
+    const maskLayer = getLayer(target, maskResult.generatedMaskLayerId);
+    const heightLayer = getLayer(target, heightResult.generatedHeightmapLayerId);
     maskLayer.passId = pass.id; heightLayer.passId = pass.id;
     await autosave.flush("Evidence assimilation pass saved");
+    assertWorld(target);
     return {
       generatedMaskLayerId: maskLayer.id, generatedHeightmapLayerId: heightLayer.id,
       generatedLayerIds: [maskLayer.id, heightLayer.id], refinementPassId: pass.id,
@@ -221,7 +241,9 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
   }
 
   async function createPass(options = {}) {
-    const pass = createRefinementPass(record(), {
+    const target = record();
+    assertWorld(target);
+    const pass = createRefinementPass(target, {
       name: options.name,
       sessionId: options.sessionId || null,
       parentPassId: options.parentPassId || null,
@@ -234,6 +256,7 @@ export function createOrogenCommandService({ portal, autosave, engine }) {
       status: options.status || "provisional",
     });
     await autosave.flush("Refinement pass created");
+    assertWorld(target);
     return { refinementPassId: pass.id };
   }
 

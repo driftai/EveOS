@@ -371,3 +371,68 @@ test('World-Portal frame navigation clears stale sync authority and ignores reti
         Object.assign(globalThis, saved);
     }
 });
+test('World-Portal Orogen commands cannot write an old world result into the newly active world', async () => {
+    const { createOrogenCommandService } = await import('../tools/World-Book/tools/World-Portal/assets/js/refinement/orogen-command-service.js');
+    const { createLayerRecord, upsertLayer } = await import('../tools/World-Book/tools/World-Portal/assets/js/world/world-layer-store.js');
+    const blob = new Blob(['fixture'], {type:'image/png'});
+    const makeWorld = id => {
+        const world={id,name:id,assets:{}};
+        for(const layerId of ['mask-a','mask-b']) upsertLayer(world,createLayerRecord({id:layerId,blob,type:'binary-land-mask'}));
+        return world;
+    };
+    const a=makeWorld('world-a'), b=makeWorld('world-b');
+    let active=a, releaseMerge, releaseBlob, flushes=0;
+    const result={type:'repaired-mask',width:2,height:1,analysis:{}};
+    const engine={mergeMasks:()=>new Promise(resolve=>{releaseMerge=resolve;}), resultToBlob:async()=>blob};
+    const service=createOrogenCommandService({portal:{getActiveRecord:()=>active,getActiveWorld:()=>active},
+        engine,autosave:{flush:async()=>{flushes++;}}});
+    const pending=service.mergeMasks({layerAId:'mask-a',layerBId:'mask-b'});
+    active=b; releaseMerge(result);
+    await assert.rejects(pending,/active world changed/i);
+    assert.equal(a.assets.layers.length,2);
+    assert.equal(b.assets.layers.length,2);
+    assert.equal(flushes,0);
+    active=a; engine.mergeMasks=async()=>result; engine.resultToBlob=()=>new Promise(resolve=>{releaseBlob=resolve;});
+    const encoding=service.mergeMasks({layerAId:'mask-a',layerBId:'mask-b'});
+    await new Promise(r=>setImmediate(r)); active=b; releaseBlob(blob);
+    await assert.rejects(encoding,/active world changed/i);
+    assert.equal(b.assets.layers.length,2);
+    active=a; engine.resultToBlob=async()=>blob;
+    const saved=await service.mergeMasks({layerAId:'mask-a',layerBId:'mask-b'});
+    const output=a.assets.layers.find(layer=>layer.id===saved.generatedLayerId);
+    assert.deepEqual(output.parentLayerIds,['mask-a','mask-b']);
+    assert.equal(b.assets.layers.length,2);
+    assert.equal(flushes,1);
+});
+test('World-Portal Lab does not surface an old-world provisional candidate after switching', async () => {
+    const previous={window:globalThis.window,document:globalThis.document,Worker:globalThis.Worker,console:globalThis.console};
+    const body=makeEl('body'), listeners=new Map(), errors=[];globalThis.console={...console,error:e=>errors.push(e)};
+    globalThis.document={body,getElementById:id=>body.querySelector('#'+id),createElement:tag=>{
+        const el=makeEl(tag), setter=Object.getOwnPropertyDescriptor(el,'innerHTML').set;
+        Object.defineProperty(el,'innerHTML',{set(html){setter.call(el,html);for(const control of el.querySelectorAll('select'))
+            Object.defineProperty(control,'selectedOptions',{get:()=>control.options.filter(o=>o.value===control.value)});}});return el;
+    }};
+    globalThis.window={addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k)};
+    globalThis.Worker=class { terminate(){} };
+    let lab;
+    try {
+        const { createOrogenLab }=await import('../tools/World-Book/tools/World-Portal/assets/js/refinement/orogen-lab-controller.js');
+        const { createLayerRecord,upsertLayer }=await import('../tools/World-Book/tools/World-Portal/assets/js/world/world-layer-store.js');
+        const { WORLD_PORTAL_STATE_EVENT }=await import('../tools/World-Book/tools/World-Portal/assets/js/world/world-events.js');
+        const blob=new Blob(['fixture'],{type:'image/png'}), makeWorld=id=>{const r={id,name:id,assets:{}};
+            for(const layerId of ['a','b'])upsertLayer(r,createLayerRecord({id:layerId,type:'binary-land-mask',blob,analysis:{},analysisVersion:'2.0.0',metadata:{imageContainer:{}}}));return r;};
+        const a=makeWorld('a'), b=makeWorld('b');let active=a, release;
+        const portal={getActiveRecord:()=>active,getActiveWorld:()=>active,get activeWorldId(){return active.id;}};
+        lab=createOrogenLab({portal,state:{},sceneApi:{},autosave:{schedule(){},async flush(){}}});
+        Object.assign(lab.engine,{renderCompare:async()=>{},analyze:async()=>({}),compareAnalysis:async()=>null,drawResult(){},mergeMasks:()=>new Promise(r=>{release=r;})});
+        lab.open();
+        body.querySelector('#compareLayerA').value='a';body.querySelector('#compareLayerB').value='b';
+        body.querySelector('#buildMaskMerge').click();
+        active=b;listeners.get(WORLD_PORTAL_STATE_EVENT)({detail:{key:'activeWorldId'}});
+        release({width:2,height:1,type:'repaired-mask',gray:new Uint8Array([255,0])});
+        await new Promise(r=>setImmediate(r));
+        assert.equal(body.querySelector('#orogenResultShell').hidden,true,'old world must not create a new result in B');
+        body.querySelector('#saveProvisionalLayer').click();await new Promise(r=>setImmediate(r));
+        assert.equal(b.assets.layers.length,2);assert.equal(errors.length,1);assert.match(errors[0].message,/Generate a refinement result first/);
+    } finally {lab?.destroy();Object.assign(globalThis,previous);}
+});

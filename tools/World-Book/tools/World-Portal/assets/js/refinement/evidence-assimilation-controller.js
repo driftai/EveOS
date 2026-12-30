@@ -160,9 +160,13 @@ export function createEvidenceAssimilationController(options) {
     if (!source || !mask) throw new Error("Canonical visual map and coastline mask are required.");
     if (!selected || layerDomain(selected.type) !== "visual") throw new Error("Choose a satellite, terrain, or visual evidence layer.");
     const profile = evidenceProfile(selected);
+    const influence = Number(profile.trust.visual);
+    if (["rejected", "archived"].includes(profile.status) || !Number.isFinite(influence) || influence <= 0) {
+      throw new Error("Choose trusted visual evidence before synthesizing the land map.");
+    }
     const result = await commands.synthesizeVisual({
       sourceVisualLayerId: source.id, derivedVisualLayerId: selected.id, canonicalMaskLayerId: mask.id,
-      landInfluence: Math.max(0, Math.min(1, Number(profile.trust.visual || 0.75))),
+      landInfluence: Math.min(1, influence),
       sessionId: getActiveSessionId() || null,
       name: `${portal.getActiveWorld().name} land-only evidence synthesis`,
     });

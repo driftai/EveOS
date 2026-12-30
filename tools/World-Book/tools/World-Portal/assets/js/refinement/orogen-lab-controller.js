@@ -15,6 +15,7 @@ import { renderOrogenLayerList } from "./orogen-layer-list.js";
 import { createOrogenLabSessionActions } from "./orogen-lab-session-actions.js";
 import { createEvidenceAssimilationController } from "./evidence-assimilation-controller.js";
 import { createLabIntelligenceController } from "./lab-intelligence-controller.js";
+import { createHeightmapOperationGuard, isHeightmapOperationCancelled } from "../heightmap/heightmap-forge-operation-guard.js";
 function option(value, label) {
   const element = document.createElement("option"); element.value = value; element.textContent = label;
   return element;
@@ -36,8 +37,9 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
   const openButton = document.getElementById("openOrogenLab");
   const sidebarSummary = document.getElementById("orogenLabSummary");
   let activeSessionId = "";
-  let candidate = null;
+  let candidate = null, candidateWorld = null, taskTicket = null;
   let busy = false;
+  const operations = createHeightmapOperationGuard({ getWorldId: () => portal.activeWorldId });
   let evidenceController = null;
   let intelligenceController = null;
   const record = () => portal.getActiveRecord(); const assets = () => ensureLayerAssets(record());
@@ -145,7 +147,12 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
       setStatus(error?.message || String(error), true);
     }
   }
+  function assertTaskWorld() {
+    if (taskTicket) operations.assertCurrent(taskTicket, "The active world changed; the refinement task was stopped.");
+  }
   function setCandidate(result, name, parentLayerIds, operation) {
+    assertTaskWorld();
+    candidateWorld = record();
     candidate = { ...result, name, parentLayerIds, operation, savedLayerId: null };
     view.resultName.value = name;
     view.resultCaption.textContent = `${name} · provisional · ${result.width} × ${result.height}`;
@@ -164,40 +171,41 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
   }
   async function runTask(label, task) {
     if (busy) return;
+    taskTicket = operations.begin("lab-task");
     setBusy(true);
     setStatus(label);
     try {
       await task();
     } catch (error) {
-      console.error(error);
+      if (!isHeightmapOperationCancelled(error)) console.error(error);
       setStatus(error?.message || String(error), true);
     } finally {
+      taskTicket = null;
       setBusy(false);
       refreshSelectors();
     }
   }
   async function saveCandidate() {
-    if (!candidate) throw new Error("Generate a refinement result first.");
-    if (candidate.savedLayerId) return layerById(candidate.savedLayerId);
-    const blob = await engine.resultToBlob(candidate);
-    const layer = upsertLayer(record(), createLayerRecord({
-      blob,
-      name: view.resultName.value.trim() || candidate.name,
-      type: candidate.type,
-      category: "interpretation",
-      sourceTool: "World Portal Refinement Lab",
-      sourceVersion: "0.19.1",
-      sessionId: activeSessionId || null,
-      parentLayerIds: candidate.parentLayerIds,
-      width: candidate.width,
-      height: candidate.height,
-      status: "provisional", checksum: await checksumBlob(blob),
-      analysis: candidate.analysis || null,
-      notes: view.notes.value,
+    assertTaskWorld();
+    const target = record(), pending = candidate, sessionId = activeSessionId || null;
+    if (!pending || candidateWorld !== target) throw new Error("Generate a refinement result first.");
+    if (pending.savedLayerId) return getLayer(target, pending.savedLayerId);
+    const name = view.resultName.value.trim() || pending.name, notes = view.notes.value;
+    const blob = await engine.resultToBlob(pending);
+    const checksum = await checksumBlob(blob);
+    assertTaskWorld();
+    if (record() !== target || candidate !== pending) throw new Error("The refinement result changed before it could be saved.");
+    const layer = upsertLayer(target, createLayerRecord({
+      blob, name, type: pending.type, category: "interpretation",
+      sourceTool: "World Portal Refinement Lab", sourceVersion: "0.19.1",
+      sessionId, parentLayerIds: pending.parentLayerIds,
+      width: pending.width, height: pending.height,
+      status: "provisional", checksum, analysis: pending.analysis || null, notes,
     }));
-    candidate.savedLayerId = layer.id;
-    if (activeSessionId) attachLayerToSession(record(), activeSessionId, layer.id, "output");
+    pending.savedLayerId = layer.id;
+    if (sessionId) attachLayerToSession(target, sessionId, layer.id, "output");
     await autosave.flush("Refinement layer saved");
+    assertTaskWorld();
     refresh();
     return layer;
   }
@@ -209,9 +217,9 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
     intelligenceController?.refresh();
   }
   const sessionActions = createOrogenLabSessionActions({
-    record, view, engine, autosave, setStatus, runTask,
+    record, view, engine, autosave, setStatus, runTask, assertTaskWorld,
     setActiveSession(id) { activeSessionId = id || ""; },
-    clearCandidate() { candidate = null; view.resultShell.hidden = true; },
+    clearCandidate() { candidate = null; candidateWorld = null; view.resultShell.hidden = true; },
     refresh,
   });
   evidenceController = createEvidenceAssimilationController({
@@ -277,19 +285,22 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
   }));
   view.saveProvisional.addEventListener("click", () => runTask("Saving provisional layer…", saveCandidate));
   view.createPass.addEventListener("click", () => runTask("Creating refinement pass…", async () => {
+    const pending = candidate, target = record();
     const layer = await saveCandidate();
-    const pass = createRefinementPass(record(), {
+    assertTaskWorld();
+    const pass = createRefinementPass(target, {
       sessionId: activeSessionId || null,
       parentPassId: selectedValue(view.parentPass),
       name: view.resultName.value.trim() || `Refinement pass ${passes().length + 1}`,
-      inputLayerIds: candidate.parentLayerIds,
+      inputLayerIds: pending.parentLayerIds,
       outputLayerIds: [layer.id],
-      settings: { operation: candidate.operation },
-      validation: candidate.analysis || null,
+      settings: { operation: pending.operation },
+      validation: pending.analysis || null,
       notes: view.notes.value,
     });
     layer.passId = pass.id;
     await autosave.flush("Refinement pass created");
+    assertTaskWorld();
     setStatus(`${pass.name} saved with parent lineage intact.`);
     refresh();
   }));
@@ -341,7 +352,8 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
   openButton?.addEventListener("click", open);
   function onWorldEvent(event) {
     if (["activeWorldId", "worldAssets", "worldLibrary"].includes(event.detail?.key)) {
-      candidate = null;
+      if (event.detail?.key === "activeWorldId") operations.advanceWorld();
+      candidate = null; candidateWorld = null; view.resultShell.hidden = true;
       engine.clearCache();
       intelligenceController?.clearCache();
       updateSidebarSummary();
@@ -363,6 +375,7 @@ export function createOrogenLab({ portal, state, sceneApi, autosave }) {
       return renderComparison();
     },
     destroy() {
+      operations.destroy();
       engine.dispose();
       window.removeEventListener(WORLD_PORTAL_STATE_EVENT, onWorldEvent);
       view.overlay.remove();

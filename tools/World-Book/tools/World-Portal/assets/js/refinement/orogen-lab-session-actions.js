@@ -9,7 +9,7 @@ function resetImportForm(view) {
 }
 
 export function createOrogenLabSessionActions({
-  record, view, engine, autosave, setStatus, runTask,
+  record, view, engine, autosave, setStatus, runTask, assertTaskWorld,
   setActiveSession, clearCandidate, refresh,
 }) {
   async function importFiles(files, options = {}) {
@@ -30,15 +30,20 @@ export function createOrogenLabSessionActions({
         expectedBaseline: options.expectedBaseline || null,
         provenance: options.provenance || null,
         expectedWorldId: options.expectedWorldId || options.provenance?.worldId || targetRecord.id,
-        isWorldCurrent: options.isWorldCurrent || null,
+        isWorldCurrent(worldId) {
+          assertTaskWorld();
+          return record() === targetRecord && (!options.isWorldCurrent || options.isWorldCurrent(worldId));
+        },
         engine,
         onProgress(fraction, message) {
           setStatus(`${message} · ${Math.round(fraction * 100)}%`);
         },
       });
+      assertTaskWorld();
       setActiveSession(imported.session.id);
       resetImportForm(view);
       await autosave.flush("Orogen analysis session imported");
+      assertTaskWorld();
       setStatus(`${imported.layers.length} Orogen layers imported into ${imported.session.name}.`);
       refresh();
     });

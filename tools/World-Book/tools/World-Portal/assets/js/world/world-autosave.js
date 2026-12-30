@@ -3,7 +3,8 @@ import { emitWorldStateChange } from "./world-events.js";
 export function createWorldAutosave({ portal, state, delay = 650 }) {
   let timer = 0;
   let saving = null;
-  let queued = false;
+  let queued = null;
+  let scheduledOwner = null;
   let lastReason = "";
 
   function publish(status, message, error = null) {
@@ -23,13 +24,22 @@ export function createWorldAutosave({ portal, state, delay = 650 }) {
   async function flush(reason = lastReason || "World updated") {
     window.clearTimeout(timer);
     timer = 0;
+    scheduledOwner = null;
     if (portal.getActiveWorld().builtin) {
       publish("session", "Built-in Earth changes remain in this session until exported.");
       return null;
     }
     if (saving) {
-      queued = true;
-      return saving;
+      const owner = portal.getActiveRecord();
+      if (queued?.owner === owner) return queued.promise;
+      const request = { owner };
+      request.promise = saving.then(() => {
+        if (queued === request) queued = null;
+        if (portal.getActiveRecord() !== owner) throw new Error("The active world changed before its queued checkpoint.");
+        return flush(reason);
+      }).finally(() => { if (queued === request) queued = null; });
+      queued = request;
+      return request.promise;
     }
     portal.updateActiveViewState(state);
     publish("saving", `Saving locally… ${reason}`);
@@ -42,10 +52,6 @@ export function createWorldAutosave({ portal, state, delay = 650 }) {
       throw error;
     }).finally(() => {
       saving = null;
-      if (queued) {
-        queued = false;
-        schedule("Queued changes");
-      }
     });
     return saving;
   }
@@ -58,11 +64,17 @@ export function createWorldAutosave({ portal, state, delay = 650 }) {
     }
     window.clearTimeout(timer);
     publish("pending", `Saving soon… ${reason}`);
-    timer = window.setTimeout(() => flush(reason), immediate ? 0 : delay);
+    const owner = scheduledOwner = portal.getActiveRecord();
+    timer = window.setTimeout(() => {
+      timer = 0; scheduledOwner = null;
+      if (portal.getActiveRecord() === owner) flush(reason).catch(() => {});
+    }, immediate ? 0 : delay);
   }
 
   function handleVisibility() {
-    if (document.visibilityState === "hidden" && timer) flush("Browser state checkpoint");
+    if (document.visibilityState === "hidden" && timer && portal.getActiveRecord() === scheduledOwner) {
+      flush("Browser state checkpoint").catch(() => {});
+    }
   }
 
   document.addEventListener("visibilitychange", handleVisibility);
