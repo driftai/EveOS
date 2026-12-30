@@ -22,8 +22,9 @@ import qualification_log_evidence
 
 class DexSurvivorContracts(unittest.TestCase):
     def test_watchfusion_bundle_inputs_rejects_case_colliding_rows(self):
-        owner_path = ROOT / asset_discovery._WATCHFUSION_BUNDLE_OWNER
-        raw = owner_path.read_bytes()
+        from snapshot import git
+        # The discovery owner consumes Git blob bytes, not platform checkout newlines.
+        raw = git(ROOT, 'show', 'HEAD:' + asset_discovery._WATCHFUSION_BUNDLE_OWNER)
         base_rows = {
             asset_discovery._WATCHFUSION_BUNDLE_OWNER: {'mode': '100644', 'oid': 'owner_oid'},
             asset_discovery._WATCHFUSION_CONFIG: {'mode': '100644', 'oid': asset_discovery._WATCHFUSION_ROOT_BINDING},
