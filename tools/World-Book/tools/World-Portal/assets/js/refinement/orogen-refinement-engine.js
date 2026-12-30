@@ -15,20 +15,24 @@ function imageDataFromRgba(rgba, width, height) {
 
 export function createOrogenRefinementEngine() {
   const worker = createRefinementWorker();
-  const cache = new Map();
+  let cache = new WeakMap();
 
   async function load(layer, width = 0, height = 0) {
     if (!layer?.blob) throw new Error("The selected layer has no image data.");
-    const key = `${layer.id}:${width || layer.width || 0}x${height || layer.height || 0}`;
-    if (cache.has(key)) return cache.get(key);
-    const image = await readImageBlob(layer.blob, width, height);
+    // Layer IDs are world-local; only immutable raster bytes and requested dimensions identify a decode.
+    const blob = layer.blob;
+    const key = `${width}x${height}`;
+    let sizes = cache.get(blob);
+    if (!sizes) { sizes = new Map(); cache.set(blob, sizes); }
+    if (sizes.has(key)) return sizes.get(key);
+    const image = await readImageBlob(blob, width, height);
     const value = {
       width: image.width,
       height: image.height,
       rgba: new Uint8ClampedArray(image.rgba),
       gray: rgbaToGray(image.rgba),
     };
-    cache.set(key, value);
+    sizes.set(key, value);
     return value;
   }
 
@@ -339,7 +343,7 @@ export function createOrogenRefinementEngine() {
     blendHeightmaps, medianHeightmaps, compositeVisual,
     buildFeatureMask, assimilateHeightEvidence, clipHeightmapToMask, extractClimateMetadata,
     buildEnvironmentalZones,
-    resultToBlob, drawResult, clearCache: () => cache.clear(),
+    resultToBlob, drawResult, clearCache: () => { cache = new WeakMap(); },
     dispose: () => worker.dispose(),
   };
 }
