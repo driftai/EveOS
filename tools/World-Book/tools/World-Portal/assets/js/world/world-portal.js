@@ -171,6 +171,7 @@ async function mapWithConcurrency(items, concurrency, worker, onProgress) {
 }
 export function createWorldPortal(state) {
   const runtimes = new Map();
+  const pendingAdds = new Set();
   runtimes.set("earth", buildRuntime(createEarthRecord(), true));
   let activeWorldId = "earth";
   let projectManifest = null;
@@ -220,19 +221,16 @@ export function createWorldPortal(state) {
       refinementPassCount: ensureLayerAssets(runtime.record).refinementPasses.length,
     }));
   }
-
   function getContinent(continentOrId) {
     const id = normalizeId(continentOrId?.id ?? continentOrId);
     return activeRuntime().hierarchy.continentById.get(id) ?? null;
   }
-
   function getCountries(continentOrId) {
     const continent = getContinent(continentOrId);
     return continent
       ? activeRuntime().hierarchy.countriesByContinent.get(continent.id) ?? EMPTY_LIST
       : EMPTY_LIST;
   }
-
   function getCountry(countryOrCode) {
     const code = normalizeCode(countryOrCode?.code ?? countryOrCode);
     return activeRuntime().hierarchy.countryByCode.get(code) ?? null;
@@ -257,14 +255,16 @@ export function createWorldPortal(state) {
     return activeRuntime().world;
   }
   async function addWorld(source, { persist = false, activate = true } = {}) {
-    const record = normalizeWorldRecord(source);
-    if (!record.id || record.id === "earth") throw new Error("Custom world ID is invalid.");
-    const runtime = buildRuntime(record, false);
-    runtimes.set(record.id, runtime);
+    const id = normalizeId(source?.id);
+    if (!id || id === "earth") throw new Error("Custom world ID is invalid.");
+    if (runtimes.has(id) || pendingAdds.has(id)) throw new Error("A world with that ID already exists.");
+    const record = normalizeWorldRecord(source), runtime = buildRuntime(record, false);
     if (persist) {
-      await saveStoredWorld(record);
-      runtime.persisted = true;
+      pendingAdds.add(id);
+      try { await saveStoredWorld(record); runtime.persisted = true; }
+      finally { pendingAdds.delete(id); }
     }
+    runtimes.set(id, runtime);
     if (activate) activateWorld(record.id);
     emitWorldStateChange("worldLibrary", getWorlds(), { action: "add", world: runtime.world });
     return runtime.world;
