@@ -162,21 +162,30 @@ class VirtualTargetWindowsKeyboard:
         ctrl_scan = int(user32.MapVirtualKeyW(VK_CONTROL, 0))
         shift_scan = int(user32.MapVirtualKeyW(VK_SHIFT, 0))
         ctrl_down = shift_down = False
+        posted = []
         try:
             if ctrl:
                 self._key(VK_CONTROL, ctrl_scan); ctrl_down = True
                 self._sleep_ms(modifier_lead_ms)
-                for vk, scan in ctrl: self._key(vk, scan)
+                for vk, scan in ctrl: self._key(vk, scan); posted.append((vk, scan))
+                self._sleep_ms(modifier_tail_ms)
                 self._key(VK_CONTROL, ctrl_scan, True); ctrl_down = False
             if ctrl and (shifted or plain): self._sleep_ms(chord_spread_ms)
             if shifted:
                 self._key(VK_SHIFT, shift_scan); shift_down = True
                 self._sleep_ms(modifier_lead_ms)
-                for vk, scan in shifted: self._key(vk, scan)
+                for vk, scan in shifted: self._key(vk, scan); posted.append((vk, scan))
+                self._sleep_ms(modifier_tail_ms)
                 self._key(VK_SHIFT, shift_scan, True); shift_down = False
             if shifted and plain: self._sleep_ms(chord_spread_ms)
-            for vk, scan in plain: self._key(vk, scan)
-            if (ctrl or shifted) and modifier_tail_ms > 0: self._sleep_ms(modifier_tail_ms)
+            for vk, scan in plain: self._key(vk, scan); posted.append((vk, scan))
+        except Exception:
+            # Lifecycle ownership is recorded only after the whole press succeeds.
+            # A partial target post therefore needs local best-effort rollback.
+            for vk, scan in reversed(posted):
+                try: self._key(vk, scan, True)
+                except Exception: pass
+            raise
         finally:
             if shift_down: self._key(VK_SHIFT, shift_scan, True)
             if ctrl_down: self._key(VK_CONTROL, ctrl_scan, True)
@@ -211,12 +220,14 @@ class VirtualTargetWindowsKeyboard:
                 self._key(VK_CONTROL, ctrl_scan); ctrl_down = True
                 if not self._sleep_ms(modifier_lead_ms, cancel_check): return
                 for vk, scan in ctrl: self._key(vk, scan); down.append((vk, scan))
+                if not self._sleep_ms(modifier_tail_ms, cancel_check): return
                 self._key(VK_CONTROL, ctrl_scan, True); ctrl_down = False
             if ctrl and (shifted or plain) and not self._sleep_ms(chord_spread_ms, cancel_check): return
             if shifted:
                 self._key(VK_SHIFT, shift_scan); shift_down = True
                 if not self._sleep_ms(modifier_lead_ms, cancel_check): return
                 for vk, scan in shifted: self._key(vk, scan); down.append((vk, scan))
+                if not self._sleep_ms(modifier_tail_ms, cancel_check): return
                 self._key(VK_SHIFT, shift_scan, True); shift_down = False
             if shifted and plain and not self._sleep_ms(chord_spread_ms, cancel_check): return
             for vk, scan in plain: self._key(vk, scan); down.append((vk, scan))
@@ -225,7 +236,6 @@ class VirtualTargetWindowsKeyboard:
             for vk, scan in reversed(down): self._key(vk, scan, True)
             if shift_down: self._key(VK_SHIFT, shift_scan, True)
             if ctrl_down: self._key(VK_CONTROL, ctrl_scan, True)
-            if (ctrl or shifted) and modifier_tail_ms > 0: self._sleep_ms(modifier_tail_ms)
 
     def close(self) -> None:
         if self.closed:
