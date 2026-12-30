@@ -9,6 +9,7 @@ Replaces manual JSONL/CSV exploration with one compact command that outputs:
 import ast
 from collections import defaultdict
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -34,12 +35,12 @@ FETCH_RE = re.compile(r"""fetch\s*\(\s*['"`]([^'"`\n]{2,90})['"`]""")
 WIN_READ_RE = re.compile(r'\b(?:window|globalThis)\.([A-Z][A-Za-z0-9_$]{2,40})\b')
 
 
-def extract_exports(file_path, limit=12):
+def extract_exports(file_path, limit=12, *, source_text=None):
     """Extract concise public symbols (classes, defs, window globals, module.exports) from a source file."""
     path = Path(file_path)
-    if not path.is_file():
+    if source_text is None and not path.is_file():
         return []
-    text = path.read_text(encoding='utf-8', errors='replace')
+    text = path.read_text(encoding='utf-8', errors='replace') if source_text is None else source_text
     found, seen = [], set()
 
     def push(item):
@@ -76,6 +77,22 @@ def extract_exports(file_path, limit=12):
         push(f"{m.group(1)}({m.group(2).strip()})")
     return found[:limit]
 
+
+def score_snapshot_status(root):
+    """Only use a cells report whose HEAD and evidence fingerprint still agree."""
+    base = Path(root).resolve()
+    folder = base / 'data/runtime/dex-cells'
+    if not (folder / 'cells.csv').is_file() or not (folder / 'cells.json').is_file():
+        return 'MISSING'
+    try:
+        from snapshot import git
+        from cell_report import fingerprint
+        head = git(base, 'rev-parse', 'HEAD').decode().strip()
+        meta = json.loads((folder / 'cells.json').read_text(encoding='utf-8'))
+        return ('CURRENT_HEAD' if meta['summary']['commit'] == head and
+                meta.get('fingerprint') == fingerprint(base, head) else 'STALE')
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return 'UNVERIFIED'
 
 def load_roi(root, areas=None):
     """Rank areas by unguarded site-weight percentage using cells.csv + cells.json calibration."""
@@ -195,11 +212,11 @@ def unrun_targets(root, areas=None, max_ran_pct=25.0, min_sites=30, top=15):
     return out
 
 
-def _snippet(file_path, line_no, radius=3):
+def _snippet(file_path, line_no, radius=3, *, source_text=None):
     path = Path(file_path)
-    if not path.is_file() or line_no <= 0:
+    if line_no <= 0 or (source_text is None and not path.is_file()):
         return []
-    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+    lines = (path.read_text(encoding='utf-8', errors='replace') if source_text is None else source_text).splitlines()
     lo, hi = max(1, line_no - radius), min(len(lines), line_no + radius)
     return [f"{'>>' if i == line_no else '  '}{i:4d}: {lines[i - 1][:118]}" for i in range(lo, hi + 1)]
 
@@ -215,7 +232,7 @@ def _uniq(seq, limit=10):
     return out
 
 
-def inspect_file(root, rel_path):
+def inspect_file(root, rel_path, *, score_current=None):
     """Build a compact ~12-line deterministic test-authoring card (saves reading full 400-line files)."""
     base = Path(root).resolve()
     norm = rel_path.replace('\\', '/').lstrip('./')
@@ -226,7 +243,9 @@ def inspect_file(root, rel_path):
     lines = text.splitlines()
     cell_row = None
     csv_path = base / 'data/runtime/dex-cells/cells.csv'
-    if csv_path.is_file():
+    if score_current is None:
+        score_current = score_snapshot_status(base) == 'CURRENT_HEAD'
+    if score_current and csv_path.is_file():
         with csv_path.open(encoding='utf-8') as fh:
             for row in csv.DictReader(fh):
                 if row.get('cell') == norm:
@@ -260,12 +279,12 @@ def inspect_file(root, rel_path):
     )
 
 
-def health_alerts(root):
+def health_alerts(root, score_current=True):
     """Return actionable self-catching alerts (overlap candidates, stale reviews/docs, orphan worktrees)."""
     base = Path(root).resolve()
     alerts = []
     meta_path = base / 'data/runtime/dex-cells/cells.json'
-    if meta_path.is_file():
+    if score_current and meta_path.is_file():
         try:
             summary = json.loads(meta_path.read_text(encoding='utf-8')).get('summary') or {}
             ov = summary.get('overlapEvidence') or {}
@@ -304,71 +323,113 @@ def arguments(sub):
     p.add_argument('--json', action='store_true', help='emit structured JSON')
 
 
+def _probe_source(root, row):
+    """Bind each historical probe's snippet to its blob, not a potentially shifted current line."""
+    from snapshot import git
+    oid = row.get('blob')
+    if not isinstance(oid, str) or not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', oid):
+        return 'UNVERIFIED', None
+    def matches(raw):
+        h = hashlib.new('sha1' if len(oid) == 40 else 'sha256')
+        h.update(b'blob %d\0' % len(raw) + raw)
+        return h.hexdigest() == oid
+    try:
+        path = (root / row['path']).resolve()
+        if not path.is_relative_to(root): return 'UNVERIFIED', None
+        if path.is_file() and path.stat().st_size <= 512 * 1024:
+            raw = path.read_bytes()
+            if matches(raw): return 'MATCHED_WORKTREE_BLOB', raw.decode('utf-8', errors='replace')
+            normalized = raw.replace(b'\r\n', b'\n')
+            if matches(normalized): return 'MATCHED_WORKTREE_BLOB', normalized.decode('utf-8', errors='replace')
+        origin = (row.get('origin') or {}).get('commit')
+        if not isinstance(origin, str) or not re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', origin):
+            return 'UNVERIFIED', None
+        if git(root, 'rev-parse', f'{origin}:{row["path"]}').decode('ascii').strip() != oid:
+            return 'UNVERIFIED', None
+        if int(git(root, 'cat-file', '-s', oid)) <= 512 * 1024:
+            raw = git(root, 'cat-file', 'blob', oid)
+            if matches(raw): return 'HISTORICAL_BLOB', raw.decode('utf-8', errors='replace')
+    except (OSError, ValueError, subprocess.CalledProcessError, KeyError):
+        pass
+    return 'UNVERIFIED', None
+
+def _human_print(line):
+    """Preserve diagnostic text on UTF-8 and escape only unencodable legacy-console characters."""
+    try:
+        print(line)
+    except UnicodeEncodeError as error:
+        print(line.encode(error.encoding, 'backslashreplace').decode(error.encoding))
+
 def cli(args):
     root = Path(args.repo).resolve()
+    score_snapshot = score_snapshot_status(root)
+    current = score_snapshot == 'CURRENT_HEAD'
     if getattr(args, 'inspect', None):
-        cards = [inspect_file(root, p) for p in args.inspect]
+        cards = [dict(inspect_file(root, p, score_current=current), scoreSnapshot=score_snapshot) for p in args.inspect]
         if args.json:
             print(json.dumps(cards, indent=2))
             return
         for c in cards:
             stat = f"sites={c['sites']} ran={c['ranPct']}% guarded={c['guardedPct']}% band={c['band']}" if c['sites'] is not None else 'unindexed'
-            print(f"DEX_INSPECT {c['path']} [{c['area']}] lines={c['lines']} {stat}")
+            _human_print(f"DEX_INSPECT {c['path']} [{c['area']}] lines={c['lines']} {stat} snapshot={c['scoreSnapshot']}")
             for label, key in (('exports', 'exports'), ('globals', 'globals'), ('domIds', 'domIds'),
                                ('selectors', 'selectors'), ('events', 'events'),
                                ('storage', 'storageKeys'), ('fetch', 'fetchPaths'), ('checks', 'checks')):
                 if c[key]:
-                    print(f"  {label}: {', '.join(c[key])}")
+                    _human_print(f"  {label}: {', '.join(c[key])}")
         return
-    alerts = health_alerts(root)
+    alerts = health_alerts(root, score_current=current)
+    if not current: alerts.append(f'cellsSnapshot={score_snapshot}; refresh with dex cells')
     verbose = bool(getattr(args, 'verbose', False))
     top = args.top if args.top is not None else (20 if verbose else 8)
     context = args.context if args.context is not None else (4 if verbose else 2)
-    roi, _, total_sites = load_roi(root, areas=args.area)
+    roi, _, total_sites = load_roi(root, areas=args.area) if current else ([], {}, None)
     if args.unrun:
-        items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=top)
+        items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=top) if current else []
         if args.json:
-            print(json.dumps(dict(alerts=alerts, totalSites=total_sites, roi=roi[:10], unrun=items), indent=2))
+            print(json.dumps(dict(alerts=alerts, scoreSnapshot=score_snapshot, totalSites=total_sites, roi=roi[:10], unrun=items), indent=2))
             return
         if alerts:
-            print(f"DEX_BRIEF_HEALTH {' '.join(alerts)}")
-        print(f"DEX_BRIEF_ROI totalSites={total_sites}")
+            _human_print(f"DEX_BRIEF_HEALTH {' '.join(alerts)}")
+        _human_print(f"DEX_BRIEF_ROI totalSites={total_sites}")
         for r in roi[:8]:
             c = f"{r['catchKilled']}/{r['catchMeasured']} ({r['catchPct']}%)" if r['catchMeasured'] else 'unprobed'
-            print(f"  {r['area']:24s} sites={r['sites']:6d} ran={r['ranPct']:5.1f}% catch={c:16s} unguarded={r['unguardedPct']:4.2f}%")
-        print(f"DEX_BRIEF_UNRUN count={len(items)} (ran<={args.max_ran}%)")
+            _human_print(f"  {r['area']:24s} sites={r['sites']:6d} ran={r['ranPct']:5.1f}% catch={c:16s} unguarded={r['unguardedPct']:4.2f}%")
+        _human_print(f"DEX_BRIEF_UNRUN count={len(items)} (ran<={args.max_ran}%)")
         for it in items:
             exp = ', '.join(it['exports']) or '(none detected)'
-            print(f"  {it['path']} [{it['area']}] sites={it['sites']} ran={it['ranPct']}% unrun~={it['unrunSites']} | exports: {exp}")
+            _human_print(f"  {it['path']} [{it['area']}] sites={it['sites']} ran={it['ranPct']}% unrun~={it['unrunSites']} | exports: {exp}")
         return
 
     survivors, sources = active_survivors(root, areas=args.area)
     enriched = []
     for row in survivors[:top]:
         fp = root / row['path']
+        binding, source_text = _probe_source(root, row)
         enriched.append(dict(
             path=row['path'], area=row['area'], line=row.get('line'), ordinal=row.get('ordinal'),
             kind=row.get('kind'), verdict=row.get('verdict'), sourceFile=row.get('sourceFile'),
             checks=(row.get('ran') or [])[:2],
-            exports=extract_exports(fp, limit=8),
-            snippet=_snippet(fp, int(row.get('line') or 0), radius=context),
+            sourceBinding=binding, sourceBlob=row.get('blob'),
+            exports=extract_exports(fp, limit=8, source_text=source_text) if source_text is not None else [],
+            snippet=_snippet(fp, int(row.get('line') or 0), radius=context, source_text=source_text) if source_text is not None else [],
         ))
     if args.json:
-        print(json.dumps(dict(alerts=alerts, totalSites=total_sites, roi=roi[:10], totalSurvivors=len(survivors),
+        print(json.dumps(dict(alerts=alerts, scoreSnapshot=score_snapshot, totalSites=total_sites, roi=roi[:10], totalSurvivors=len(survivors),
                               sources=sources, survivors=enriched), indent=2))
         return
     if alerts:
-        print(f"DEX_BRIEF_HEALTH {' '.join(alerts)}")
-    print(f"DEX_BRIEF_ROI totalSites={total_sites}")
+        _human_print(f"DEX_BRIEF_HEALTH {' '.join(alerts)}")
+    _human_print(f"DEX_BRIEF_ROI totalSites={total_sites}")
     for r in roi[:8]:
         c = f"{r['catchKilled']}/{r['catchMeasured']} ({r['catchPct']}%)" if r['catchMeasured'] else 'unprobed'
-        print(f"  {r['area']:24s} sites={r['sites']:6d} ran={r['ranPct']:5.1f}% catch={c:16s} unguarded={r['unguardedPct']:4.2f}%")
-    print(f"DEX_BRIEF_SURVIVORS shown={len(enriched)}/{len(survivors)}")
+        _human_print(f"  {r['area']:24s} sites={r['sites']:6d} ran={r['ranPct']:5.1f}% catch={c:16s} unguarded={r['unguardedPct']:4.2f}%")
+    _human_print(f"DEX_BRIEF_SURVIVORS shown={len(enriched)}/{len(survivors)}")
     for item in enriched:
-        print(f"--- {item['path']}:{item['line']} (ord={item['ordinal']}, {item['kind']}, {item['verdict']}, {item['area']}, from={item['sourceFile']}) ---")
+        _human_print(f"--- {item['path']}:{item['line']} (ord={item['ordinal']}, {item['kind']}, {item['verdict']}, {item['area']}, from={item['sourceFile']}, source={item['sourceBinding']}) ---")
         if item['exports']:
-            print(f"  exports: {', '.join(item['exports'])}")
+            _human_print(f"  exports: {', '.join(item['exports'])}")
         if item['checks']:
-            print(f"  checks: {', '.join(item['checks'])}")
+            _human_print(f"  checks: {', '.join(item['checks'])}")
         for ln in item['snippet']:
-            print(f"  {ln}")
+            _human_print(f"  {ln}")

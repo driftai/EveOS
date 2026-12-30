@@ -137,6 +137,49 @@ class DexAutomationContracts(unittest.TestCase):
             surv, _src = brief.active_survivors(root, areas=['js/a'])
             self.assertEqual([s['path'] for s in surv], ['js/a/f1.js'])
 
+    def test_brief_human_output_survives_legacy_console_without_changing_json(self):
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); source=root/'mod.js'
+            source.write_text('\ufeffwindow.EveDemo = "\U0001f680";\n',encoding='utf-8')
+            row=dict(path='mod.js',area='js',line=1,ordinal=1,kind='ExpressionStatement',verdict='SURVIVED',sourceFile='probe.jsonl',blob=usefulness.blob_id(source.read_bytes()))
+            args=SimpleNamespace(repo=tmp,inspect=None,json=False,verbose=False,top=1,context=1,area=None,unrun=False)
+            with patch.object(brief,'health_alerts',return_value=[]), patch.object(brief,'load_roi',return_value=([],{},0)), \
+                    patch.object(brief,'active_survivors',return_value=([row],[])):
+                raw=io.BytesIO()
+                with io.TextIOWrapper(raw,encoding='cp1252',errors='strict',write_through=True) as legacy:
+                    with redirect_stdout(legacy): brief.cli(args)
+                    human=raw.getvalue().decode('cp1252')
+                    self.assertIn('DEX_BRIEF_SURVIVORS shown=1/1',human)
+                    self.assertIn('\\ufeff',human); self.assertIn('\\U0001f680',human)
+                args.json=True; stream=io.StringIO()
+                with redirect_stdout(stream): brief.cli(args)
+                self.assertIn('\ufeffwindow.EveDemo = "\U0001f680";',json.loads(stream.getvalue())['survivors'][0]['snippet'][0])
+    def test_brief_survivor_context_binds_old_blob_instead_of_current_wrong_line(self):
+        import io
+        from contextlib import redirect_stdout
+        from snapshot import git
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); git(root,'init','-q'); git(root,'config','user.email','fixture@example.invalid'); git(root,'config','user.name','Fixture')
+            path=root/'mod.js'; path.write_text('function oldGuard() { return false; }\n',encoding='utf-8')
+            git(root,'add','mod.js'); git(root,'commit','-qm','old'); old=git(root,'rev-parse','HEAD').decode().strip(); blob=git(root,'rev-parse','HEAD:mod.js').decode().strip()
+            path.write_text('function unrelatedNewLine() {}\n',encoding='utf-8'); git(root,'add','mod.js'); git(root,'commit','-qm','new')
+            row=dict(path='mod.js',area='js',line=1,ordinal=1,kind='ReturnStatement',verdict='SURVIVED',blob=blob,origin={'commit':old},sourceFile='probe.jsonl')
+            args=SimpleNamespace(repo=tmp,inspect=None,json=True,verbose=False,top=1,context=1,area=None,unrun=False)
+            def run(probe):
+                stream=io.StringIO()
+                with patch.object(brief,'health_alerts',return_value=[]), patch.object(brief,'load_roi',return_value=([],{},0)), \
+                        patch.object(brief,'active_survivors',return_value=([probe],[])), redirect_stdout(stream): brief.cli(args)
+                return json.loads(stream.getvalue())['survivors'][0]
+            result=run(row)
+            self.assertEqual(result['sourceBinding'],'HISTORICAL_BLOB')
+            self.assertIn('oldGuard',result['snippet'][0]); self.assertNotIn('unrelatedNewLine',result['snippet'][0])
+            self.assertIn('oldGuard()',result['exports'])
+            unknown=run(dict(row,blob='0'*40)); self.assertEqual(unknown['sourceBinding'],'UNVERIFIED'); self.assertEqual(unknown['snippet'],[])
+            current_blob=git(root,'rev-parse','HEAD:mod.js').decode().strip()
+            current=run(dict(row,blob=current_blob,origin={'commit':git(root,'rev-parse','HEAD').decode().strip()}))
+            self.assertEqual(current['sourceBinding'],'MATCHED_WORKTREE_BLOB');self.assertIn('unrelatedNewLine',current['snippet'][0])
     def test_cycle_command_for_test_and_is_runnable_test_rules(self):
         self.assertTrue(cycle.is_runnable_test('tests/demo_contracts.test.cjs'))
         self.assertTrue(cycle.is_runnable_test('tools/dex/test_demo_contracts.py'))
@@ -182,6 +225,44 @@ class DexAutomationContracts(unittest.TestCase):
                 usefulness.report(probe_file, verbose=True)
             self.assertEqual(verb_buf.getvalue().count('DEX_USEFUL survivor '), 12)
 
+
+    def test_brief_does_not_rank_a_stale_cells_snapshot_as_current(self):
+        import io
+        from contextlib import redirect_stdout
+        from snapshot import git
+        from cell_report import fingerprint, EVIDENCE
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            git(root,'init','-q'); git(root,'config','user.email','fixture@example.invalid'); git(root,'config','user.name','Fixture')
+            (root/'mod.js').write_text('function example() {}\n',encoding='utf-8')
+            git(root,'add','mod.js');git(root,'commit','-qm','source')
+            head=git(root,'rev-parse','HEAD').decode().strip()
+            report=root/'data/runtime/dex-cells';report.mkdir(parents=True)
+            (report/'cells.csv').write_text('cell,sites,ran_pct,guarded_pct,band\nmod.js,100,10,5,THIN\n',encoding='utf-8')
+            def seal():
+                (report/'cells.json').write_text(json.dumps({'summary':{'commit':head},'fingerprint':fingerprint(root,head)}),encoding='utf-8')
+            seal()
+            args=SimpleNamespace(repo=tmp,inspect=None,json=True,verbose=False,top=5,context=1,area=None,unrun=True,max_ran=25)
+            def run():
+                stream=io.StringIO()
+                with redirect_stdout(stream): brief.cli(args)
+                return json.loads(stream.getvalue())
+            current=run()
+            self.assertEqual(current['scoreSnapshot'],'CURRENT_HEAD')
+            self.assertEqual(current['unrun'][0]['path'],'mod.js')
+            evidence=root/EVIDENCE[0];evidence.parent.mkdir(parents=True);evidence.write_text('{}',encoding='utf-8')
+            stale=run()
+            self.assertEqual(stale['scoreSnapshot'],'STALE')
+            self.assertEqual(stale['unrun'],[]);self.assertEqual(stale['roi'],[])
+            args.inspect=['mod.js'];card=run()[0]
+            self.assertEqual(card['scoreSnapshot'],'STALE')
+            self.assertIsNone(card['sites'])
+            self.assertIn('example()',card['exports'])
+            args.inspect=None;seal()
+            self.assertEqual(run()['scoreSnapshot'],'CURRENT_HEAD')
+            (root/'mod.js').write_text('function different() {}\n',encoding='utf-8')
+            git(root,'add','mod.js');git(root,'commit','-qm','different')
+            self.assertEqual(run()['scoreSnapshot'],'STALE')
 
 if __name__ == '__main__':
     unittest.main()
