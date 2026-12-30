@@ -83,78 +83,55 @@ ThumbnailLoader.loadFandomThumbnails = async function (results, containerSelecto
     const containerDiv = document.querySelector(containerSelector);
     if (!containerDiv) return;
 
-    // Filter results that don't have thumbnails yet
-    const resultsToLoad = results.filter(r =>
-        (r.domain || r.url) &&
-        !r.thumbnail &&
-        !r.hasTriedThumbnail
-    );
+    // The real transport facade exposes fetch, not getProxyUrl. On file pages,
+    // do not bypass an unavailable transport with direct cross-origin requests.
+    const proxy = window.CORSProxyManager;
+    const fetcher = typeof proxy?.fetch === 'function'
+        ? url => proxy.fetch(url)
+        : window.location.protocol !== 'file:' ? url => fetch(url) : null;
+    if (!fetcher) return;
 
-    if (resultsToLoad.length === 0) return;
-
-    // Check environment - prevent spam on file:// if no proxy
-    const isLocal = window.location.protocol === 'file:';
-    const hasProxy = window.CorsProxyManager && CorsProxyManager.getProxyUrl;
-
-    // If local and the proxy manager says proxies won't work (which it does on file://), 
-    // and we are trying to hit Fandom APIs which notoriously dislike Origin: null, we should skip.
-    // However, if the user has a local proxy server set up (rare), it might work.
-    // Given the specific 404 errors observed, it's safer to skip or limit this on file://
-    if (isLocal && (!hasProxy || (window.CorsProxyManager && window.CorsProxyManager.proxyStrategy === 'none'))) {
-        console.warn('ThumbnailLoader: Skipping Fandom thumbnail fetch on file:// protocol (CORS restricted).');
-        return;
+    const grouped = new Map();
+    for (const result of results) {
+        if (!result || result.thumbnail || result.hasTriedThumbnail) continue;
+        try {
+            const raw = String(result.domain || result.url || '').trim();
+            const url = new URL(result.domain && !/^https?:\/\//i.test(raw) ? `https://${raw}` : raw);
+            if (!['https:', 'http:'].includes(url.protocol)) continue;
+            const domain = url.hostname;
+            if (!(domain === 'fandom.com' || domain.endsWith('.fandom.com') ||
+                domain === 'wikia.com' || domain.endsWith('.wikia.com'))) continue;
+            if (!grouped.has(domain)) grouped.set(domain, []);
+            grouped.get(domain).push(result);
+            result.hasTriedThumbnail = true;
+        } catch (error) {
+            // One incomplete result cannot prevent other valid domains from loading.
+        }
     }
 
-    console.log(`ThumbnailLoader: Lazy loading thumbnails for ${resultsToLoad.length} Fandom results`);
-
-    for (const result of resultsToLoad) {
-        result.hasTriedThumbnail = true;
-        const domain = result.domain || new URL(result.url).hostname;
-
-        // Deduplication: Don't fetch the same domain's wiki info 50 times
-        if (ThumbnailLoader._fandomDomainCache.has(domain)) {
-            // If already fetched (or fetching), use the cached result
-            const cachedImage = await ThumbnailLoader._fandomDomainCache.get(domain);
-            if (cachedImage) {
-                ThumbnailLoader.applyFandomThumbnail(result, cachedImage, containerDiv);
-            }
-            continue;
-        }
-
-        // Start fetch and cache the promise to handle concurrent requests for same domain
-        const fetchPromise = (async () => {
-            try {
-                // Fandom API for details - Note: 'Mercury' endpoint is legacy/undocumented.
-                // If it frequently 404s, we should consider removing it or falling back.
-                const apiUrl = `https://${domain}/api/v1/Mercury/Wiki/Details`;
-
-                let fetchUrl = apiUrl;
-                if (window.CORSProxyManager) {
-                    fetchUrl = CORSProxyManager.getProxyUrl(apiUrl);
-                }
-
-                const response = await fetch(fetchUrl);
-                if (!response.ok) {
-                    // console.warn(`ThumbnailLoader: Failed to fetch for ${domain} (${response.status})`);
+    for (const [domain, rows] of grouped) {
+        let fetchPromise = ThumbnailLoader._fandomDomainCache.get(domain);
+        if (!fetchPromise) {
+            fetchPromise = (async () => {
+                try {
+                    const apiUrl = `https://${domain}/api/v1/Mercury/Wiki/Details`;
+                    const response = await fetcher(apiUrl);
+                    if (!response.ok) return null;
+                    const data = await response.json();
+                    return data.image || null;
+                } catch (error) {
                     return null;
                 }
-
-                const data = await response.json();
-                if (data.image) {
-                    return data.image;
-                }
-            } catch (e) {
-                // console.warn(`ThumbnailLoader: Error fetching for ${domain}`, e);
-            }
-            return null;
-        })();
-
-        ThumbnailLoader._fandomDomainCache.set(domain, fetchPromise);
-
-        // Await the result and apply
+            })();
+            ThumbnailLoader._fandomDomainCache.set(domain, fetchPromise);
+        }
         const image = await fetchPromise;
-        if (image) {
-            ThumbnailLoader.applyFandomThumbnail(result, image, containerDiv);
+        if (!image && ThumbnailLoader._fandomDomainCache.get(domain) === fetchPromise) {
+            ThumbnailLoader._fandomDomainCache.delete(domain);
+        }
+        for (const result of rows) {
+            if (image) ThumbnailLoader.applyFandomThumbnail(result, image, containerDiv);
+            else result.hasTriedThumbnail = false;
         }
     }
 };
@@ -166,7 +143,8 @@ ThumbnailLoader.applyFandomThumbnail = function (result, imageUrl, containerDiv)
     result.thumbnail = imageUrl;
     result.hasImage = true;
 
-    const link = containerDiv.querySelector(`a[href="${result.url}"]`);
+    const link = Array.from(containerDiv.querySelectorAll('a[href]'))
+        .find(anchor => anchor.getAttribute('href') === result.url);
     if (link) {
         const item = link.closest('.result-item, .search-result-item');
         if (item && !item.querySelector('.result-thumbnail')) {

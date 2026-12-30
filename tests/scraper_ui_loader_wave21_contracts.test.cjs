@@ -217,3 +217,104 @@ test('LoadCore wires listeners, completes loading, deduplicates timestamped scri
     head.children.at(-1).onerror(new Error('net'));
     await assert.rejects(() => failP, /Failed to load script/);
 });
+
+test('Fandom lazy thumbnails use the actual proxy owner on file pages and retry a failed domain later', async () => {
+    const calls=[], inserted=[]; let fail=true;
+    const links=new Map();
+    const container={querySelector(selector){ return selector==='a[href]'?null:links.get(selector.slice(8,-2))||null; },
+        querySelectorAll(){return Array.from(links.values());}};
+    function addLink(url){
+        const item={firstChild:null,querySelector:()=>null,insertBefore:img=>inserted.push([url,img.src]),classList:{add(){}}};
+        links.set(url,{getAttribute:key=>key==='href'?url:null,closest:()=>item});
+    }
+    const a={domain:'one.fandom.com',url:'https://one.fandom.com/wiki/First'};
+    const b={url:'https://one.fandom.com/wiki/Second'};
+    const c={url:'https://two.fandom.com/wiki/Next'};
+    const malformed={url:'not a URL'};
+    const unrelated={url:'https://fandom.com.example/wiki/Misleading'};
+    for(const row of [a,b,c])addLink(row.url);
+    const ctx=vm.createContext({URL, console:{log(){},warn(){},error(){}},location:{protocol:'file:'},
+        document:{querySelector:()=>container,createElement:()=>({style:{}})},
+        CORSProxyManager:{async fetch(url){calls.push(url);if(fail&&url.includes('one.fandom.com'))return {ok:false};
+            return {ok:true,json:async()=>({image:'https://images.example.test/'+new URL(url).hostname})};}},
+        fetch:async()=>{throw new Error('raw file-page fetch must not bypass proxy owner');}});
+    ctx.window=ctx;
+    runFile('js/modules/features/scraper/search/shared/thumbnail-loader.js', ctx);
+    await ctx.ThumbnailLoader.loadFandomThumbnails([malformed,unrelated,a,b,c]);
+    assert.equal(calls.length,2,'one request per valid domain');
+    assert.equal(c.thumbnail,'https://images.example.test/two.fandom.com');
+    assert.equal(a.thumbnail,undefined);assert.equal(b.thumbnail,undefined);
+    assert.equal(a.hasTriedThumbnail,false,'transient failure must not poison later retry');
+    fail=false;
+    await ctx.ThumbnailLoader.loadFandomThumbnails([a,b,c]);
+    assert.equal(calls.length,3,'one retry for failed domain, successful domain remains cached');
+    assert.equal(a.thumbnail,'https://images.example.test/one.fandom.com');
+    assert.equal(b.thumbnail,a.thumbnail);
+    assert.equal(inserted.length,3);
+    assert.ok(inserted.some(row=>row[0]===b.url),'each distinct article row receives the shared domain image');
+    const cached={domain:'ONE.FANDOM.COM',url:'https://one.fandom.com/wiki/Quote"Part'};
+    addLink(cached.url);
+    await ctx.ThumbnailLoader.loadFandomThumbnails([cached]);
+    assert.equal(calls.length,3,'same normalized domain reuses the successfully fetched image');
+    assert.ok(inserted.some(row=>row[0]===cached.url),'quoted href is matched as data, not a selector');
+    delete ctx.CORSProxyManager;
+    const noTransport={url:'https://three.fandom.com/wiki/Skip'};
+    await ctx.ThumbnailLoader.loadFandomThumbnails([noTransport]);
+    assert.equal(noTransport.hasTriedThumbnail,undefined,'unavailable transport must not poison result');
+});
+
+test('ordinary Wiki export uses one captured storage scope and refuses a switched export', async () => {
+    let switched=true; const scopes=[], dialogs=[], notices=[];
+    const manager={categoryContext:'Alpha',KEYS:{FANDOM_DOMAINS:'fandomDomains',WIKI_ENTRIES:'wikiEntries',
+        WIKI_DATA_STORE:'wikiDataStore',WIKI_CACHE_STORE:'wikiCacheStore',WIKI_CATEGORIES:'wikiCategories'},
+        async loadDataAsync(key,fallback,context){scopes.push([key,context]);
+            if(switched&&key==='fandomDomains')this.categoryContext='Beta';
+            return Array.isArray(fallback)?[{scope:context||this.categoryContext}]:{scope:context||this.categoryContext};},
+        loadFandomDomains(){return this.loadDataAsync('fandomDomains',[],this.categoryContext);},
+        loadWikiEntries(){return this.loadDataAsync('wikiEntries',[],this.categoryContext);},
+        loadFromDataStore(){return this.loadDataAsync('wikiDataStore',{},this.categoryContext);},
+        loadFromCacheStore(){return this.loadDataAsync('wikiCacheStore',{},this.categoryContext);}
+    };
+    const ctx=vm.createContext({StorageManager:manager,location:{protocol:'file:'},console:{log(){},warn(){},error(){}},
+        DMUtils:{showToast:(...args)=>notices.push(args)}});ctx.window=ctx;
+    runFile('js/modules/features/scraper/data/data-manager-components/dm-export.js', ctx);
+    runFile('js/modules/features/scraper/data/data-manager.js', ctx);
+    ctx.DMExport._showExportDialog=(raw,name)=>dialogs.push([JSON.parse(raw),name]);
+    assert.equal(await ctx.DataManager.exportData(),false,'A card switch cannot produce a mixed backup');
+    assert.equal(dialogs.length,0);
+    assert.equal(notices.at(-1)[1],'error');
+    manager.categoryContext='Alpha';switched=false;scopes.length=0;
+    assert.equal(await ctx.DataManager.exportData(),true);
+    assert.equal(dialogs.length,1);
+    assert.equal(dialogs[0][1],'wiki-data-backup.json');
+    assert.deepEqual(scopes.map(row=>row[1]),Array(5).fill('Alpha'));
+    const data=dialogs[0][0];
+    assert.equal(data.fandomDomains[0].scope,'Alpha');
+    assert.equal(data.wikiEntries[0].scope,'Alpha');
+    assert.equal(data.wikiDataStore.scope,'Alpha');
+    assert.equal(data.wikiCacheStore.scope,'Alpha');
+    assert.equal(data.wikiCategories[0].scope,'Alpha');
+    manager.loadDataAsync=async()=>{throw new Error('synthetic read failure');};
+    assert.equal(await ctx.DataManager.exportData(),false);
+    assert.equal(dialogs.length,1,'a failed read cannot create another export dialog');
+    assert.equal(notices.at(-1)[1],'error');
+});
+
+test('Wiki export text stays literal and clipboard failure is not a successful copy', () => {
+    const nodes=new Map(); const notices=[]; let copied=false, inner='';
+    function element(){return {style:{},appendChild(){},remove(){},select(){},querySelector(selector){return nodes.get(selector.slice(1));},
+        set innerHTML(value){inner=value;},get innerHTML(){return inner;}};}
+    for(const id of ['export-textarea','export-filename','export-copy-btn','export-download-btn','export-close-btn'])nodes.set(id,element());
+    const doc={createElement:element,body:element(),getElementById:id=>nodes.get(id)||null,execCommand:()=>copied};
+    const ctx=vm.createContext({document:doc,console:{log(){},warn(){},error(){}},DMUtils:{showToast:(...args)=>notices.push(args)}});
+    ctx.window=ctx;
+    runFile('js/modules/features/scraper/data/data-manager-components/dm-export.js', ctx);
+    const raw=JSON.stringify({title:'</textarea><img src=x onerror="unwanted()"> & text'});
+    ctx.DMExport._showExportDialog(raw,'wiki-data-backup.json');
+    assert.equal(nodes.get('export-textarea').value,raw,'Every export byte belongs to textarea value');
+    assert.doesNotMatch(inner,/unwanted\(\)/,'Export content must never enter HTML markup');
+    nodes.get('export-copy-btn').onclick();
+    assert.equal(notices.at(-1)[1],'warning');
+    copied=true;nodes.get('export-copy-btn').onclick();
+    assert.equal(notices.at(-1)[1],'success');
+});

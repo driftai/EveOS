@@ -10,19 +10,26 @@ const DMExport = {};
 DMExport.exportData = async function () {
     console.log('Exporting data...');
 
-    // Gather all data from StorageManager/CacheManager
-    const data = {
-        version: '1.0',
-        exportDate: new Date().toISOString(),
-        fandomDomains: await StorageManager.loadFandomDomains(),
-        wikiEntries: await StorageManager.loadWikiEntries(),
-        wikiDataStore: await StorageManager.loadFromDataStore(),
-        wikiCacheStore: await StorageManager.loadFromCacheStore(),
-        wikiCategories: await StorageManager.loadDataAsync('wikiCategories', [])
-    };
-
-
+    // Read the exact card's existing storage keys. Delegated convenience reads
+    // otherwise pick up a newly active category between awaited operations.
+    const manager = window.StorageManager;
+    const context = manager?.categoryContext || 'global';
+    const db = window.IDBStore, runtime = window.EveStorageRuntime;
+    const current = () => manager && manager === window.StorageManager &&
+        context === (manager.categoryContext || 'global') && db === window.IDBStore &&
+        runtime === window.EveStorageRuntime && !window.__eveCoreStartupHold;
     try {
+        if (!current() || typeof manager.loadDataAsync !== 'function') throw new Error('Storage is not ready');
+        const data = { version: '1.0', exportDate: new Date().toISOString() };
+        for (const [field, keyName, fallback] of [
+            ['fandomDomains', 'FANDOM_DOMAINS', []], ['wikiEntries', 'WIKI_ENTRIES', []],
+            ['wikiDataStore', 'WIKI_DATA_STORE', {}], ['wikiCacheStore', 'WIKI_CACHE_STORE', {}],
+            ['wikiCategories', 'WIKI_CATEGORIES', []]
+        ]) {
+            if (!current()) throw new Error('Active card or storage changed; retry export');
+            data[field] = await manager.loadDataAsync(manager.KEYS?.[keyName] || field, fallback, context);
+        }
+        if (!current()) throw new Error('Active card or storage changed; retry export');
         const jsonStr = JSON.stringify(data, null, 2);
         const filename = 'wiki-data-backup.json';
 
@@ -63,6 +70,7 @@ DMExport.exportData = async function () {
  * Show export dialog for file:// protocol with copy-to-clipboard option
  */
 DMExport._showExportDialog = function (jsonStr, filename) {
+    document.getElementById('export-modal-overlay')?.remove();
     // Create modal overlay
     const overlay = document.createElement('div');
     overlay.id = 'export-modal-overlay';
@@ -85,9 +93,9 @@ DMExport._showExportDialog = function (jsonStr, filename) {
                 💾 Download
             </button>
         </div>
-        <textarea id="export-textarea" readonly style="flex:1;min-height:200px;font-family:monospace;font-size:12px;padding:10px;border:1px solid #ddd;border-radius:4px;resize:vertical;">${jsonStr}</textarea>
+        <textarea id="export-textarea" readonly style="flex:1;min-height:200px;font-family:monospace;font-size:12px;padding:10px;border:1px solid #ddd;border-radius:4px;resize:vertical;"></textarea>
         <p style="margin:10px 0 0 0;color:#888;font-size:12px;">
-            Save as: <strong>${filename}</strong>
+            Save as: <strong id="export-filename"></strong>
         </p>
         <button id="export-close-btn" style="margin-top:15px;padding:8px 20px;background:#9e9e9e;color:white;border:none;border-radius:4px;cursor:pointer;align-self:flex-end;">
             Close
@@ -97,15 +105,21 @@ DMExport._showExportDialog = function (jsonStr, filename) {
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
 
-    // Event handlers
-    document.getElementById('export-copy-btn').onclick = () => {
-        const textarea = document.getElementById('export-textarea');
+    // Export values are data, not markup, including literal </textarea> text.
+    const textarea = modal.querySelector('#export-textarea');
+    textarea.value = jsonStr;
+    modal.querySelector('#export-filename').textContent = filename;
+
+    modal.querySelector('#export-copy-btn').onclick = () => {
         textarea.select();
-        document.execCommand('copy');
-        if (window.DMUtils) DMUtils.showToast('Data copied to clipboard! Save as ' + filename, 'success');
+        let copied = false;
+        try { copied = document.execCommand('copy') === true; } catch (error) { /* manual copy remains available */ }
+        if (window.DMUtils) DMUtils.showToast(copied
+            ? 'Data copied to clipboard! Save as ' + filename
+            : 'Copy was not confirmed. Copy the selected text manually.', copied ? 'success' : 'warning');
     };
 
-    document.getElementById('export-download-btn').onclick = async () => {
+    modal.querySelector('#export-download-btn').onclick = async () => {
         // Try File System Access API first (modern browsers)
         if (window.showSaveFilePicker) {
             try {
@@ -125,8 +139,9 @@ DMExport._showExportDialog = function (jsonStr, filename) {
             } catch (err) {
                 if (err.name !== 'AbortError') {
                     console.error('Save failed:', err);
+                    if (window.DMUtils) DMUtils.showToast('File was not saved. You can still copy the data.', 'error');
                 }
-                // User cancelled or error - fall through silently
+                // Keep the data available for another attempt or manual copy.
             }
         } else {
             // Fallback: show instructions
@@ -134,7 +149,7 @@ DMExport._showExportDialog = function (jsonStr, filename) {
         }
     };
 
-    document.getElementById('export-close-btn').onclick = () => {
+    modal.querySelector('#export-close-btn').onclick = () => {
         overlay.remove();
     };
 
