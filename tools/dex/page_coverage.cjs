@@ -184,6 +184,45 @@ if (OUT) {
       return file;
     } catch (_) { return null; }
   };
+  // A bundle-level hit and a smaller uncalled function can clip to identical
+  // offsets. Keep the innermost range, as in execution_observations.executed.
+  const clipRanges = (functions, start, end) => {
+    const clipped = new Map();
+    for (const fn of functions) for (const r of fn.ranges) {
+      const a = Math.max(start, r.startOffset), b = Math.min(end, r.endOffset);
+      if (b <= a) continue;
+      const key = a + ':' + b, size = r.endOffset - r.startOffset, old = clipped.get(key);
+      if (!old || size < old.size || (size === old.size && r.count > old.count))
+        clipped.set(key, { startOffset: a - start, endOffset: b - start, count: r.count, size });
+    }
+    return [...clipped.values()].map(({ size, ...range }) => range);
+  };
+  const watchFusionEntries = ({ source, functions }) => {
+    // Never execute the server to obtain a manifest. Accept only its literal
+    // list, full byte-for-byte concatenation and matching runtime build stamp.
+    try {
+      const root = path.join(ROOT, 'tools/WatchFusion');
+      const server = fs.readFileSync(path.join(root, 'src/server/static-files.js'), 'utf8');
+      const list = /const clientFiles\s*=\s*\[([^\]]+)\];/.exec(server)?.[1];
+      if (!list) return [];
+      const names = list.split(',').map(s => /^\s*'((?:client\/)?[\w-]+\.js)'\s*$/.exec(s)?.[1]);
+      if (names.includes(undefined) || new Set(names).size !== names.length) return [];
+      const files = names.map(name => path.join(root, 'public', name));
+      const parts = files.map(file => fs.readFileSync(file, 'utf8'));
+      if (parts.some(p => !p)) return [];
+      const body = parts.join('\n\n') + '\n';
+      const id = require('node:crypto').createHash('sha256').update('\0' + body).digest('hex').slice(0, 40);
+      const prefix = 'window.WatchFusionRoomBuild="wf-rc' + id + '";\n';
+      if (source !== prefix + body) return [];
+      let cursor = prefix.length;
+      return files.map((url, i) => {
+        const end = cursor + parts[i].length;
+        const ranges = clipRanges(functions, cursor, end);
+        cursor = end + 2;
+        return { url, functions: [{ ranges }] };
+      });
+    } catch (_) { return []; }
+  };
   const flush = async (page) => {
     const state = pages.get(page);
     if (!state) return;
@@ -194,9 +233,12 @@ if (OUT) {
       if (finish) await finish();
       const parts = await Promise.all([page.coverage.stopJSCoverage().catch(() => []),
         state.saved, ...Array.from(state.frames.values(), frameEntries)]);
-      const result = parts.flatMap((entries, i) => entries.map(e => ({
-        url: toFile(e, i > 0), functions: e.functions
-      }))).filter(e => e.url);
+      const result = parts.flatMap((entries, i) => entries.flatMap(e => {
+        if (e.source?.startsWith('window.WatchFusionRoomBuild=') && localURL(e.url)
+            && new URL(e.url).pathname === '/app.js') return watchFusionEntries(e);
+        const url = toFile(e, i > 0);
+        return url ? [{ url, functions: e.functions }] : [];
+      }));
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });
         fs.writeFileSync(path.join(OUT, `page-${process.pid}-${Date.now()}-${n++}.json`), JSON.stringify({ result })); }
     } catch (_) {} };

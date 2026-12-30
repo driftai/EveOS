@@ -57,6 +57,12 @@ class ExecutionObservations(unittest.TestCase):
         for folder in (piano, root / 'assets'):
             (folder / 'shared.js').write_text('same();')
         module = root / 'node_modules/playwright'
+        wf = root / 'tools/WatchFusion'
+        (wf / 'src/server').mkdir(parents=True)
+        (wf / 'public/client').mkdir(parents=True)
+        (wf / 'src/server/static-files.js').write_text("const clientFiles = ['client/a.js', 'playback-sync.js'];")
+        (wf / 'public/client/a.js').write_bytes("a('\U0001f30d');".encode())
+        (wf / 'public/playback-sync.js').write_bytes(b'b();')
         module.mkdir(parents=True)
         (module / 'index.js').write_text(r"""
 const entry = (url, source, count) => ({ url, source,
@@ -69,7 +75,14 @@ const page = Object.assign(new (require('node:events').EventEmitter)(), {
     startJSCoverage: async () => {},
     stopJSCoverage: async () => {
       if (closed) throw Error('page already closed');
+      const body = "a('\u{1f30d}');\n\nb();\n";
+      const id = require('crypto').createHash('sha256').update('\0' + body).digest('hex').slice(0, 40);
+      const source = 'window.WatchFusionRoomBuild="wf-rc' + id + '";\n' + body;
+      const bundle = entry('http://localhost:19485/app.js', source, 1);
+      bundle.functions[0].ranges[0].endOffset = source.length;
+      bundle.functions[0].ranges.push({ startOffset: source.indexOf('b();'), endOffset: source.length - 1, count: 0 });
       return [
+        bundle, entry(bundle.url, source.replace('b();', 'c();'), 7), entry(bundle.url, source.replace(id, 'old'), 8),
         entry('http://127.0.0.1:41234/assets/app.js?v=3', 'play();\r\n', 1),
         entry('http://localhost:8771/assets/api.js', 'fetchSongs();', 2),
         entry('http://localhost:9000/assets/api.js', 'other();', 3),
@@ -141,6 +154,9 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
         self.assertEqual(js.get('tools/World-Book/app/assets/js/viewer.js'), [(0, 6, 13)])
         self.assertEqual(js.get('tools/World-Book/tools/World-Portal/assets/js/viewer.js'), [(0, 6, 14)])
         self.assertFalse(any(p.endswith(('both.js', 'frame-host.js')) for p in js))
+        self.assertTrue(eo.executed(js.get('tools/WatchFusion/public/client/a.js', []), 0))
+        self.assertEqual(js.get('tools/WatchFusion/public/playback-sync.js'), [(0, 4, 0)])
+        self.assertNotIn('app.js', js)
 
     @unittest.skipUnless(shutil.which('node'), 'Node required')
     def test_explicit_page_close_flushes_once_before_browser_close(self):
