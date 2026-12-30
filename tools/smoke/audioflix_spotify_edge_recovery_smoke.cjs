@@ -13,7 +13,7 @@ const uri = `spotify:track:${'R'.repeat(22)}`;
 const item = { id: 'recovered', type: 'music', title: 'Recovered card',
   spotifyUri: uri, duration: 180, volume: 0.7 };
 const events = [], commands = [];
-let interval = null;
+let interval = null, statusRequests = 0;
 let status = { ok: true, running: true, mediaRevision: 4, endedRevision: -1,
   identity: uri, status: 'cable-routed', routeConfirmed: true,
   state: { paused: false, currentTime: 27, duration: 180, ended: false } };
@@ -38,7 +38,7 @@ const window = {
   EveAudioflix: { queueConnection: { snapshot: () => ({ isPlaying: true,
     currentIndex: 0, entries: [{ id: item.id, title: item.title }] }) } },
   EveAudioflixNative: { ready: true, async request(url, options = {}) {
-    if (url.endsWith('/spotify-edge/status')) return status;
+    if (url.endsWith('/spotify-edge/status')) { statusRequests++; return status; }
     const body = JSON.parse(options.body || '{}'); commands.push(body);
     if (body.action === 'switch') {
       status = { ...status, mediaRevision: 5, endedRevision: -1,
@@ -64,6 +64,26 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await Promise.resol
   assert.equal(snapshot.item.id, item.id);
   assert.equal(audio.getPlaybackState().currentTime, 27);
   assert.equal(commands.length, 0, 'read-only adoption cannot issue provider commands');
+
+  const exactStatus = status;
+  status = { ...exactStatus, identity: `spotify:track:${'X'.repeat(22)}`, mediaRevision: 999,
+    state: { paused: false, currentTime: 99, duration: 180 } };
+  await interval();
+  assert.equal(audio.getPlaybackState().currentTime, 27, 'foreign status cannot overwrite progress');
+  await audio.seek(31); await settle();
+  assert.equal(commands.find(command => command.action === 'seek').payload.revision, 4,
+    'a rejected foreign identity cannot overwrite the revision of the owned track');
+
+  let releaseStatus;
+  status = new Promise(resolve => { releaseStatus = resolve; });
+  const startingRequests = statusRequests;
+  const firstPoll = interval();
+  const secondPoll = interval();
+  assert.equal(statusRequests - startingRequests, 1, 'slow status requests cannot overlap and reorder');
+  releaseStatus(exactStatus);
+  await Promise.all([firstPoll, secondPoll]);
+  status = exactStatus;
+
 
   status = { ok: true, running: false };
   await interval(); await interval();

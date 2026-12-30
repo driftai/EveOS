@@ -13,7 +13,7 @@ window.EveAudioflixSpotifyEdge = window.EveAudioflixSpotifyEdge || {};
   const gain = value => window.EveAudioflixSpotifyVolume?.effectiveGain?.(value)
     ?? Math.max(0, Math.min(1, Number(value) || 0));
   let installed = false, active = false, starting = false, item = null;
-  let epoch = 0, pollTimer = 0, lastState = '', lastRoute = false, missingStatuses = 0;
+  let epoch = 0, pollTimer = 0, pollFlight = false, lastState = '', lastRoute = false, missingStatuses = 0;
   let volumeFlight = false, volumePending = null, seekFlight = false, seekPending = null, playbackRevision = 0;
   let lastEndedRevision = -1, windowToggle = null, windowHidden = false, edgePanel = null, edgePanelExpanded = false;
   let playback = { item: null, paused: true, currentTime: 0, duration: 0, ended: false,
@@ -158,9 +158,9 @@ window.EveAudioflixSpotifyEdge = window.EveAudioflixSpotifyEdge || {};
     return true;
   }
   function update(status) {
+    if (status?.identity && spotify(item)?.spotifyUri !== status.identity) return;
     if (Number.isSafeInteger(status?.mediaRevision)) playbackRevision = status.mediaRevision;
     const state = status?.state || {};
-    if (status?.identity && spotify(item)?.spotifyUri !== status.identity) return;
     windowHidden = status?.windowHidden === true;
     if (active) updateWindowToggle();
     playback.currentTime = Math.max(0, Number(state.currentTime || 0));
@@ -218,7 +218,7 @@ window.EveAudioflixSpotifyEdge = window.EveAudioflixSpotifyEdge || {};
   }
   function ensurePolling() { if (!pollTimer) pollTimer = setInterval(poll, 1000); }
   async function poll() {
-    const observed = epoch;
+    if (pollFlight) return; pollFlight = true; const observed = epoch;
     try {
       const result = await native()?.request?.('/api/audioflix/spotify-edge/status',
         { method: 'GET', timeout: 2500 });
@@ -231,7 +231,7 @@ window.EveAudioflixSpotifyEdge = window.EveAudioflixSpotifyEdge || {};
         missingStatuses = 0;
         if (!window.EveAudioflixSpotifyEdgeQueue?.reconcile?.(result)) { if (active) update(result); else adopt(result); }
       }
-    } catch { /* Preserve a running provider during a transient server status failure. */ }
+    } catch { /* Preserve a running provider during a transient server status failure. */ } finally { pollFlight = false; }
   }
   async function stopEdge() {
     volumePending = null; seekPending = null;
