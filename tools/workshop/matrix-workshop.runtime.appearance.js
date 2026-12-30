@@ -72,13 +72,17 @@
             updateColor(`#${Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')}`);
         }
 
-        function cycleMatrixColor() {
-            // Preserve the saturated 100% / 50% hue cycle in picker-compatible RGB.
-            const sector = Math.random() * 6;
+        function matrixHueHex(hue) {
+            const sector = ((hue % 360 + 360) % 360) / 60;
             const x = Math.round(255 * (1 - Math.abs(sector % 2 - 1)));
             const rgb = [[255, x, 0], [x, 255, 0], [0, 255, x],
                 [0, x, 255], [x, 0, 255], [255, 0, x]][Math.floor(sector)];
-            updateColor('#' + rgb.map(value => value.toString(16).padStart(2, '0')).join(''));
+            return '#' + rgb.map(value => value.toString(16).padStart(2, '0')).join('');
+        }
+
+        function cycleMatrixColor() {
+            // Preserve the saturated 100% / 50% hue cycle in picker-compatible RGB.
+            updateColor(matrixHueHex(Math.random() * 360));
         }
 
         function syncWidgetColors() {
@@ -114,22 +118,26 @@
             window.EveMatrixDatapackPhone?.syncColor?.(color);
         }
 
-        function normalizeMatrixHex(value) {
-            if (typeof value !== 'string' || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) return null;
+        function normalizeMatrixColor(value) {
+            if (typeof value !== 'string') return null;
+            // Older Matrix settings could export the original saturated hue cycle as HSL.
+            const legacy = /^hsl\(([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?),\s*100%,\s*50%\)$/i.exec(value);
+            if (legacy && Number.isFinite(Number(legacy[1]))) return matrixHueHex(Number(legacy[1]));
+            if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) return null;
             const hex = value.slice(1).toLowerCase();
             return '#' + (hex.length === 3 ? [...hex].map(c => c + c).join('') : hex);
         }
 
         // Helper: hex color to "r, g, b" string
         function hexToRgbStr(hex) {
-            const normalized = normalizeMatrixHex(hex);
+            const normalized = normalizeMatrixColor(hex);
             if (!normalized) return '0, 255, 0'; // fallback for HSL animation
             const n = parseInt(normalized.slice(1), 16);
             return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
         }
 
         function updateColor(newColor) {
-            const normalized = normalizeMatrixHex(newColor);
+            const normalized = normalizeMatrixColor(newColor);
             if (!normalized) return false;
             color = normalized;
             document.getElementById('colorPicker').value = color;
@@ -147,7 +155,7 @@
         }
 
         function getContrastColor(hexcolor) {
-            const normalized = normalizeMatrixHex(hexcolor);
+            const normalized = normalizeMatrixColor(hexcolor);
             if (!normalized) return 'white';
             const [r, g, b] = hexToRgbStr(normalized).split(', ').map(Number);
             const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
@@ -171,7 +179,7 @@
             fadeSpeed = parseFloat(newSpeed);
         }
 
-        function updateCharacterSet(set) {
+        function updateCharacterSet(set, restoredSelection) {
             const customControls = document.getElementById('customCharSetControls');
 
             switch (set) {
@@ -200,8 +208,11 @@
                     customControls.style.display = 'none';
             }
 
-            // Reset character selection
-            selectedChars = new Set(alphabet.split(''));
+            // Normal changes select the new alphabet; settings restore only valid saved characters.
+            const available = new Set(alphabet.split(''));
+            const retained = Array.isArray(restoredSelection)
+                ? new Set(restoredSelection.filter(char => available.has(char))) : null;
+            selectedChars = retained?.size ? retained : available;
             updateCharacterSelector();
             updateCharacterChangeIntervalState();
 

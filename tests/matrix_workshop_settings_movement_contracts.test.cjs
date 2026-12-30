@@ -142,6 +142,9 @@ test('Matrix Workshop settings, controls, movement, and slideshow runtime module
         bouncyDotsEnabled: false,
         bouncyDotsMode: 'bounce',
         bouncyPhoneWidget: makeFakeElement('bouncyPhoneWidget'),
+        interactiveParticleCanvas: makeFakeElement('interactiveParticleCanvas'),
+        gridCanvas: makeFakeElement('gridCanvas'),
+        bouncyDotsCanvas: makeFakeElement('bouncyDotsCanvas'),
         gradientColors: null,
         gridColor: '#00ff00',
         gridOpacity: 0.15,
@@ -178,7 +181,7 @@ test('Matrix Workshop settings, controls, movement, and slideshow runtime module
         columnGaps: [16, 16, 16, 16],
         ctx: { clearRect() {} },
         getRandomSelectedChar: () => 'A',
-        updateColor(value) { ctx.color = value; getEl('colorPicker').value = value; },
+        updateColor(value) { ctx.color = value; getEl('colorPicker').value = value; return true; },
         updateSpeed() {},
         updateFontSize() {},
         updateFadeSpeed() {},
@@ -223,6 +226,7 @@ test('Matrix Workshop settings, controls, movement, and slideshow runtime module
         datapackPhone: { open: false },
         backgroundLockEnabled: true,
     });
+    assert.deepEqual(alerts, [], 'settings must complete without silently catching an error');
     assert.equal(ctx.color, '#00ffff');
     assert.equal(ctx.speed, 75);
     assert.equal(ctx.gradientMode, true);
@@ -236,6 +240,7 @@ test('Matrix Workshop settings, controls, movement, and slideshow runtime module
     assert.equal(ctx.gradientMode, false);
     assert.equal(bgLock, false);
     assert.ok(columnsInitialized >= 1);
+    assert.deepEqual(alerts, [], 'settings and reset must finish without errors');
 
     // applySettings leaves sec1 open; toggling sec2 closes sec1 and opens sec2; toggling sec1 re-opens sec1
     assert.equal(sec1._content.classList.contains('visible'), true);

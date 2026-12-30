@@ -120,15 +120,13 @@
                 }
 
                 // Apply basic settings with validation
-                if (settings.color) color = settings.color;
                 if (settings.speed) speed = parseInt(settings.speed);
                 if (settings.fontSize) fontSize = parseInt(settings.fontSize);
                 if (settings.fadeSpeed) fadeSpeed = parseFloat(settings.fadeSpeed);
                 if (settings.lineChangeRate) lineChangeRate = parseInt(settings.lineChangeRate);
                 if (settings.minLineChange) minLineChange = parseInt(settings.minLineChange);
                 if (settings.maxLineChange) maxLineChange = parseInt(settings.maxLineChange);
-                if (settings.alphabet) alphabet = settings.alphabet;
-                if (settings.selectedChars) selectedChars = new Set(settings.selectedChars);
+                if (typeof settings.alphabet === 'string' && settings.alphabet) alphabet = settings.alphabet;
 
                 // Apply effect settings
                 gradientMode = Boolean(settings.gradientMode);
@@ -243,13 +241,17 @@
                 // Update dropdowns and custom input safely
                 if (elements.charSetSelect) elements.charSetSelect.value = settings.charSetType || 'matrix';
                 if (elements.customControls) elements.customControls.style.display = settings.charSetType === 'custom' ? 'block' : 'none';
-                if (elements.customCharInput && settings.customCharacters) elements.customCharInput.value = settings.customCharacters;
+                if (elements.customCharInput) {
+                    if (typeof settings.customCharacters === 'string') elements.customCharInput.value = settings.customCharacters;
+                    else if (settings.charSetType === 'custom') elements.customCharInput.value =
+                        typeof settings.alphabet === 'string' ? settings.alphabet : '';
+                }
                 if (elements.themeSelect) elements.themeSelect.value = settings.themeType || 'matrix';
                 if (elements.gradientPresetSelect) elements.gradientPresetSelect.value = settings.gradientPreset || 'custom';
 
                 // Apply all changes
-                updateCharacterSet(settings.charSetType || 'matrix');
-                updateTheme(settings.themeType || 'matrix');
+                updateCharacterSet(settings.charSetType || 'matrix', settings.selectedChars);
+                if (!updateColor(settings.color)) updateTheme(settings.themeType || 'matrix');
                 updateSpeed(speed);
                 updateFontSize(fontSize);
                 updateFadeSpeed(fadeSpeed);

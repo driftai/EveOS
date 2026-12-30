@@ -375,3 +375,63 @@ test('settings open the first section on load and collapse it when another opens
     assert.ok(second.content.classList.contains('visible'));
     assert.deepEqual([first.arrow.textContent, second.arrow.textContent], ['▶', '▼']);
 });
+
+
+test('settings restore the saved custom color, selected characters and coherent live controls', () => {
+    const { ctx, elements, load, evaluate } = workshop();
+    const alerts = [];
+    function element() {
+        return { value: '', style: {}, children: [],
+            classList: { add() {}, remove() {} },
+            setAttribute(key, value) { this[key] = value; },
+            appendChild(child) { this.children.push(child); }
+        };
+    }
+    ctx.document.getElementById = id => elements[id] ||= element();
+    ctx.document.querySelector = () => null; ctx.document.querySelectorAll = () => [];
+    ctx.document.createElement = element;
+    ctx.bouncyDotsEnabled = false; ctx.bouncyDotsMode = 'bounce';
+    ctx.bouncyDotsCanvas = element(); ctx.bouncyPhoneWidget = element();
+    ctx.alert = message => alerts.push(message);
+    ctx.console = { log() {}, error() {} };
+    load('settings');
+    ctx.applySettings({
+        color: '#123456', themeType: 'matrix', alphabet: 'ABC',
+        charSetType: 'custom', customCharacters: 'ABC', selectedChars: ['B'],
+        gradientMode: true, gradientPreset: 'custom',
+        gradientColors: ['#123456', '#00ff88', '#123456'], speed: 50,
+        fontSize: 16, lineChangeRate: 2, minLineChange: 1, maxLineChange: 4
+    });
+    assert.deepEqual(alerts, [], 'settings must finish without an error dialog');
+    assert.equal(evaluate('color'), '#123456', 'saved color must win over the preset label');
+    assert.deepEqual([elements.colorPicker.value, elements.toggleToolbar.style.backgroundColor], ['#123456', '#123456']);
+    assert.deepEqual(plain(evaluate('gradientColors')), ['#123456', '#00ff88', '#123456']);
+    assert.equal(evaluate('alphabet'), 'ABC');
+    assert.deepEqual(plain(evaluate('Array.from(selectedChars)')), ['B']);
+    assert.ok(plain(evaluate('rainDropsChars')).every(char => char === 'B'));
+    assert.deepEqual([elements.characterChangeIntervalControls['aria-disabled'], elements.lineChangeSlider.disabled], ['true', true]);
+    let exported;
+    ctx.Blob = function(parts) { exported = JSON.parse(parts[0]); };
+    ctx.URL = { createObjectURL: () => 'blob:test', revokeObjectURL() {} };
+    ctx.document.body = { appendChild() {}, removeChild() {} };
+    ctx.document.createElement = () => ({ ...element(), click() {} });
+    ctx.saveSettings();
+    assert.deepEqual(alerts, [], 'export must complete without errors');
+    assert.deepEqual([exported.color, exported.selectedChars], ['#123456', ['B']]);
+    assert.deepEqual(exported.gradientColors, ['#123456', '#00ff88', '#123456']);
+    // Older files saved HSL directly; valid subset survives, stale characters are discarded.
+    ctx.applySettings({
+        color: 'hsl(180, 100%, 50%)', themeType: 'matrix', alphabet: 'PQ',
+        charSetType: 'custom', selectedChars: ['Q', '!'], gradientMode: true,
+        gradientPreset: 'custom'
+    });
+    assert.deepEqual(alerts, []);
+    assert.deepEqual([evaluate('color'), elements.colorPicker.value], ['#00ffff', '#00ffff']);
+    assert.deepEqual(plain(evaluate('[alphabet, Array.from(selectedChars)]')), ['PQ', ['Q']]);
+    assert.deepEqual(plain(evaluate('gradientColors')), ['#00ffff', '#00ff88', '#00ffff']);
+    // A legacy file with no saved color uses its preset, but cannot restore an empty selection.
+    ctx.applySettings({ themeType: 'monochrome', charSetType: 'binary', selectedChars: ['!'] });
+    assert.deepEqual(alerts, []);
+    assert.deepEqual(plain(evaluate('[color, Array.from(selectedChars)]')), ['#ffffff', ['0', '1']]);
+    assert.equal(elements.lineChangeSlider.disabled, false);
+});
