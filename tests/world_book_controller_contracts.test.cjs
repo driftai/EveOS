@@ -117,3 +117,95 @@ test('World Book API encodes paths, preserves write content and surfaces server 
     assert.deepEqual(JSON.parse(calls[1][1].body), { path: 'a', content: 'draft\n' });
     await assert.rejects(API.search('a & b'), /Unavailable/);
 });
+
+async function openBook(page, app) {
+    const entry = (id, name, type = 'file') => ({
+        id, type, name, status: 'draft', tags: [], sharedTags: [], visibleTags: [], links: [],
+        content: '', open: true, children: [], createdAt: '2026-01-01', updatedAt: '2026-01-01'
+    });
+    const file = { ...entry('prose', 'Lantern'), content: 'Original passage', tags: ['Harbour'] };
+    let state = {
+        project: { title: 'Fixture book' }, fileMeta: {}, imports: [], selectedVirtualId: 'root',
+        virtualRoot: { ...entry('root', 'World Book', 'folder'), children: [file, entry('empty', 'Empty district')] },
+        tagDefinitions: [], statusDefinitions: [], ui: {}, history: { deleted: [] }
+    };
+    const writes = [], errors = [], seen = new Set();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', async route => {
+        const request = route.request();
+        const { origin, pathname } = new URL(request.url());
+        if (origin !== 'http://127.0.0.1:32070') return route.abort();
+        if (pathname.startsWith('/api/')) {
+            if (pathname === '/api/state' && request.method() === 'POST') {
+                state = request.postDataJSON().state;
+                writes.push(state);
+            }
+            const replies = { '/api/state': { state }, '/api/config': { config: { rootPath: '' } },
+                '/api/tag-index': { entries: [] }, '/api/imports': { imports: [] }, '/api/narration/documents': { documents: [] } };
+            if (replies[pathname]) return route.fulfill({ json: replies[pathname] });
+            seen.add(pathname);
+            return route.fulfill({ status: 404, json: { error: 'Unexpected operation' } });
+        }
+        const target = path.join(app, pathname);
+        if (!target.startsWith(app + path.sep) || !fs.existsSync(target)) return route.abort();
+        return route.fulfill({ path: target });
+    });
+    await page.goto('http://127.0.0.1:32070/index.html');
+    await page.waitForFunction(() => document.title.startsWith('Fixture book'));
+    return { writes, errors, seen };
+}
+
+test('World Book restores edited content, tags and sibling order after deleting and reopening', async t => {
+    const browser = await require('playwright').chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10000);
+    const h = await openBook(page, path.resolve(__dirname, '../tools/World-Book/app'));
+    const tab = name => page.locator('[data-view=' + name + ']').click();
+    const lantern = page.getByText('Lantern', { exact: true }).first();
+    const editor = page.locator('#entry-notes');
+    const saved = predicate => page.waitForResponse(r => new URL(r.url()).pathname === '/api/state'
+        && r.request().method() === 'POST' && r.ok() && predicate(r.request().postDataJSON().state));
+    await tab('worldbook');
+    await lantern.click();
+    assert.equal(await editor.inputValue(), 'Original passage');
+    const changed = saved(s => s.virtualRoot.children[0].content === 'Recovered passage');
+    await editor.fill('Recovered passage');
+    await tab('tags');
+    await changed;
+    assert.equal(h.writes.at(-1).virtualRoot.children[0].content, 'Recovered passage');
+    const results = page.locator('#tag-result-list');
+    await results.getByText('Lantern', { exact: true }).waitFor();
+    assert.match(await results.innerText(), /Harbour/);
+    await tab('integrity');
+    await page.getByRole('button', { name: 'Open: Lantern' }).click();
+    assert.equal(await editor.inputValue(), 'Recovered passage');
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.locator('#delete-virtual-btn').click();
+    assert.equal(await editor.inputValue(), 'Recovered passage');
+    assert.equal(await page.locator('#undo-delete-btn').isDisabled(), true);
+    const removed = saved(s => s.history.deleted.length === 1);
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#delete-virtual-btn').click();
+    await removed;
+    const snapshot = h.writes.at(-1);
+    assert.deepEqual(snapshot.virtualRoot.children.map(n => n.id), ['empty']);
+    assert.equal(snapshot.history.deleted.length, 1);
+    await page.reload();
+    await page.waitForFunction(() => document.title.startsWith('Fixture book'));
+    await tab('worldbook');
+    const restored = saved(s => s.history.deleted.length === 0 && s.virtualRoot.children.length === 2);
+    await page.locator('#undo-delete-btn').click();
+    await restored;
+    const after = h.writes.at(-1);
+    assert.deepEqual(after.virtualRoot.children.map(n => n.id), ['prose', 'empty']);
+    assert.equal(after.history.deleted.length, 0);
+    assert.deepEqual(after.virtualRoot.children[0].tags, ['Harbour']);
+    await page.reload();
+    await page.waitForFunction(() => document.title.startsWith('Fixture book'));
+    await tab('worldbook');
+    await lantern.click();
+    assert.equal(await editor.inputValue(), 'Recovered passage');
+    assert.deepEqual(h.errors, []);
+    assert.deepEqual([...h.seen], []);
+});
