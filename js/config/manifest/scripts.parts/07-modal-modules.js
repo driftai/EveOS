@@ -43,6 +43,6 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/modals/modal-category-settings.folders.js?v=3523e7285568",
     "js/modules/modals/modal-category-settings.actions.js?v=b010acdac221",
     "js/modules/modals/modal-category-settings.helpers.js?v=caedb9511325",
-    "js/modules/modals/modal-category-settings.audioflix.js?v=5803122ddb3e",
+    "js/modules/modals/modal-category-settings.audioflix.js?v=ee6f95262172",
     "js/modules/modals/modal-category-settings.js?v=5a4bf8af88db"
 ]);

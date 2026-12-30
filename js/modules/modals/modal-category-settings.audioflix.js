@@ -72,7 +72,7 @@
         api.setPendingScope(scope);
         window.closeModals?.();
         if (typeof window.EveAudioflix?.openNexus === 'function') {
-            window.EveAudioflix.openNexus('music');
+            window.EveAudioflix.openNexus('music', true);
             return;
         }
         window.EveAudioflix?.open?.();

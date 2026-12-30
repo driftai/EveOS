@@ -122,6 +122,7 @@ window.WorldBookNarrationManagerAgentic = window.WorldBookNarrationManagerAgenti
             if (field.type === 'checkbox') field.checked = current === true;
             else field.value = current ?? '';
         });
+        window.EveWorldBookNarrationAgentic?.sync?.();
         if (typeof dialog.showModal === 'function') dialog.showModal();
         else dialog.setAttribute('open', '');
     }

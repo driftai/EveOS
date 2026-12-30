@@ -177,8 +177,11 @@ function assert(condition, message) {
                 categoryName: 'Audioflix Smoke',
                 bookmarkId: 'audioflix-focus-bookmark'
             }, 'music');
-            window.bookmarkFocusOpenAudioflixLinker();
+            window.openBookmarkFocusModal('audioflix-focus-bookmark');
         });
+        await modal.waitFor({ state: 'visible' });
+        if (!await section.evaluate(node => node.open)) await section.locator('summary').click();
+        await section.getByRole('button', { name: 'Link Tracks in Audioflix' }).click();
         await page.waitForFunction(() => (
             document.getElementById('audioflix-overlay')?.hidden === false
             && window.EveAudioflixLinks.getPendingScope()?.bookmarkId === 'audioflix-focus-bookmark'

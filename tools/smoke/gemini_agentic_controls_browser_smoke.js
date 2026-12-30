@@ -1,5 +1,6 @@
 const path = require('path');
 const { chromium } = require('playwright');
+const { openGeminiWorkspace } = require('./helpers/gemini-workspace.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const FILE_URL = 'file:///' + path.join(REPO_ROOT, 'EveOS.html').replace(/\\/g, '/');
@@ -127,8 +128,7 @@ async function main() {
         await page.waitForFunction(() => !!window.SearchMonitorBoot && !!window.GeminiServerControl, undefined, {
             timeout: 120000
         });
-        await page.evaluate(() => window.SearchMonitorBoot.expand());
-        await page.click('[data-gemini-monitor-view-btn="full"]');
+        await openGeminiWorkspace(page);
         await page.waitForFunction(() => (
             !!window.__GEMINI_WORKSPACE_READY
             && !!document.getElementById('sessionControlsDialog')

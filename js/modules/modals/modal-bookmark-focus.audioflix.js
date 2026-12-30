@@ -72,7 +72,7 @@ window.EveBookmarkFocus = window.EveBookmarkFocus || {};
         window.closeBookmarkFocusModal?.();
         api.setPendingScope(scope);
         if (typeof window.EveAudioflix?.openNexus === 'function') {
-            window.EveAudioflix.openNexus('music');
+            window.EveAudioflix.openNexus('music', true);
             return;
         }
         window.EveAudioflix?.open?.();
