@@ -367,3 +367,53 @@ test('content recovery tracks only new results, restores the matching remounted 
   assert.deepEqual(gestures, toggled.flatMap(index =>
     ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map(type => [index, type])));
 });
+
+test('search results UI only settles the currently open request and exact search stage', () => {
+  function element(tag) {
+    return { tag, children: [], dataset: {}, listeners: {}, hidden: false, textContent: '',
+      setAttribute(key, value) { this[key] = value; },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = nodes; },
+      addEventListener(type, handler) { this.listeners[type] = handler; }
+    };
+  }
+  const body = element('body'), context = { globalThis: {}, URL, document: { body, createElement: element } };
+  const filename = require('node:path').join(__dirname, '..', 'public', 'search-results.js');
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
+  const ui = context.globalThis.BrowserAiBridgeSearchResultsUi;
+  const response = (requestId, searchIndex, title) => ({ requestId, searchIndex, ok: true,
+    expectedCount: 2, results: [{ title, domain: 'example.test', href: 'https://example.test/a', snippet: 'Summary' }] });
+  ui.render(response('unrequested', 0, 'Unrequested'));
+  assert.equal(body.children.length, 0, 'unsolicited response cannot open the modal');
+  ui.showLoading('r1', 1, { label: 'First stage', count: 2 });
+  const backdrop = body.children[0], dialog = backdrop.children[0], header = dialog.children[0];
+  const heading = header.children[0].children[1], meta = header.children[0].children[2], content = dialog.children[1];
+  assert.equal(ui.isOpenForRequest('r1'), true);
+  ui.render(response('r1', 1, 'First page'));
+  assert.equal(meta.textContent, '1 of 2 pages captured');
+  assert.equal(content.children[0].children[1].textContent, 'First page');
+  assert.equal(content.children[0].children[1].href, 'https://example.test/a');
+  ui.showLoading('r1', 2, { label: 'Second stage' });
+  ui.render(response('r1', 1, 'Late first page'));
+  ui.render(response('r2', 2, 'Foreign response'));
+  assert.equal(heading.textContent, 'Second stage');
+  assert.equal(content.children[0].className, 'search-results-loading');
+  ui.render(response('r1', 2, 'Second page'));
+  assert.equal(content.children[0].children[1].textContent, 'Second page');
+  header.children[1].listeners.click();
+  assert.equal(backdrop.hidden, true);
+  ui.render(response('r1', 2, 'After dismiss'));
+  assert.equal(backdrop.hidden, true, 'late response cannot reopen dismissed modal');
+  ui.showLoading('r3', 0, { label: 'New request' });
+  ui.render({ requestId: 'r3', searchIndex: 0, ok: false, error: 'Synthetic failure' });
+  assert.equal(content.children[0].textContent, 'Synthetic failure');
+  ui.showLoading('r4', 0, { label: 'Link validation' });
+  ui.render({ requestId: 'r4', searchIndex: 0, ok: true, results: [
+    { title: 'Unusable result', href: 'javascript:unwanted()' },
+    { title: 'Relative result', href: '/not-local' }
+  ] });
+  assert.ok(content.children.every(card => card.children[0].tag === 'div'));
+  assert.equal(content.children[0].children[0].textContent, 'Unusable result');
+  ui.close();
+  assert.equal(ui.isOpenForRequest('r4'), false);
+});

@@ -57,8 +57,8 @@
   function showLoading(requestId, searchIndex, event) {
     const current = ensureModal();
     current.backdrop.hidden = false;
-    current.backdrop.dataset.requestId = requestId;
-    current.backdrop.dataset.searchIndex = String(searchIndex);
+    current.backdrop.dataset.requestId = String(requestId || '');
+    current.backdrop.dataset.searchIndex = String(searchIndex ?? 0);
     current.heading.textContent = event?.label || 'Search results';
     current.meta.textContent = event?.count
       ? `DeepSeek reported ${event.count} web pages`
@@ -72,10 +72,11 @@
   }
 
   function render(msg) {
-    const current = ensureModal();
-    current.backdrop.hidden = false;
-    current.backdrop.dataset.requestId = msg.requestId || '';
-    current.backdrop.dataset.searchIndex = String(msg.searchIndex ?? 0);
+    // Search replies can arrive after a new stage/request or after dismissal.
+    // Only the explicit user's currently open stage owns the display.
+    if (!msg || !isOpenForRequest(msg.requestId) ||
+        modal.backdrop.dataset.searchIndex !== String(msg.searchIndex ?? 0)) return;
+    const current = modal;
     current.heading.textContent = msg.label || 'Search results';
     current.body.replaceChildren();
 
@@ -119,9 +120,14 @@
 
       const titleText = result.title || result.domain || result.href || 'Search result';
       let title;
-      if (result.href) {
+      let href = '';
+      try {
+        const url = new URL(String(result.href || ''));
+        if (url.protocol === 'http:' || url.protocol === 'https:') href = url.href;
+      } catch {}
+      if (href) {
         title = document.createElement('a');
-        title.href = result.href;
+        title.href = href;
         title.target = '_blank';
         title.rel = 'noopener noreferrer';
       } else {
