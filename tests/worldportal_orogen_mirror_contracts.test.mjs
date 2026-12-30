@@ -331,3 +331,43 @@ test('World-Portal resumes candidate review without regenerating or exporting an
     assert.deepEqual(record.assets.canonical, original);
     assert.equal(saves.at(-1), 'Mission next Orogen input prepared');
 });
+test('World-Portal frame navigation clears stale sync authority and ignores retired frame loads', async () => {
+    const saved = { window: globalThis.window, document: globalThis.document };
+    try {
+        const base = 'http://127.0.0.1:8766/';
+        globalThis.window = { location: new URL(base) };
+        let actual = 'about:blank', inaccessible = false, callback;
+        const element = {
+            src: '', setAttribute() {}, remove() {},
+            addEventListener(type, cb) { if (type === 'load') callback = cb; },
+            contentWindow: { get location() {
+                if (inaccessible) throw new Error('cross-origin');
+                return { href: actual };
+            } },
+        };
+        globalThis.document = { createElement: () => element };
+        const { createOuterToolFrame, matchOuterToolFrameContext } = await import(
+            '../tools/World-Book/tools/World-Portal/assets/js/outer/outer-tool-frame.js'
+        );
+        const ctx = { worldKey: 'a', worldName: 'A', revision: 3, syncToken: 'token',
+            handoffId: 'handoff', toolId: 'orogen', sourceCommit: COMMIT };
+        const frame = createOuterToolFrame();
+        frame.load('orogen', 'outer/orogen/import.html', { context: ctx });
+        callback(); // Initial about:blank before the requested page completes.
+        assert.equal(frame.getState().loading, true);
+        actual = element.src; callback();
+        assert.equal(matchOuterToolFrameContext(frame.getState(), ctx, base), ctx);
+        inaccessible = true; callback();
+        assert.equal(matchOuterToolFrameContext(frame.getState(), ctx, base), null);
+        assert.equal(frame.getState().sourceUrl, null);
+        inaccessible = false; actual = element.src; callback();
+        assert.equal(matchOuterToolFrameContext(frame.getState(), ctx, base), ctx);
+        actual = 'about:blank'; callback();
+        assert.equal(matchOuterToolFrameContext(frame.getState(), ctx, base), null);
+        frame.destroy();
+        const state = frame.getState(); callback();
+        assert.deepEqual(frame.getState(), state);
+    } finally {
+        Object.assign(globalThis, saved);
+    }
+});

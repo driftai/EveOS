@@ -74,10 +74,13 @@ export function createOuterToolFrame({ onStateChange } = {}) {
     // Same-origin requests must retain the document query so the server can
     // bind assets to the exact world/revision/token that requested them.
     frame.referrerPolicy = "same-origin";
-    frame.addEventListener("load", () => {
+    const element = frame;
+    element.addEventListener("load", () => {
+      if (frame !== element) return;
       try {
-        const actualUrl = frame.contentWindow?.location?.href || "";
-        if (actualUrl === "about:blank") return;
+        const actualUrl = element.contentWindow?.location?.href || "";
+        if (actualUrl === "about:blank" && loading) return;
+        sourceUrl = null;
         if (/^https?:/i.test(actualUrl)) {
           sourceUrl = actualUrl;
           const actual = new URL(actualUrl);
@@ -87,7 +90,8 @@ export function createOuterToolFrame({ onStateChange } = {}) {
           }
         }
       } catch {
-        // The bridge will reject a source that is no longer on the exact origin.
+        // An inaccessible document cannot retain the prior sync binding.
+        sourceUrl = null;
       }
       loaded = true;
       loading = false;
