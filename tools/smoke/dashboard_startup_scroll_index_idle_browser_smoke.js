@@ -23,8 +23,9 @@ function buildPayload() {
 }
 
 (async () => {
+    const payload = buildPayload();
     const { browser, context, page, warnings } = await openSeededDashboardContext({
-        payload: buildPayload(),
+        payload,
         viewport: { width: 1500, height: 900 },
         initScript: () => {
             window.__startupScrollProbe = { ticks: [], longTasks: [], indexStates: [] };
