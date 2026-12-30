@@ -11,9 +11,9 @@ const ROOT = path.resolve(__dirname, '..');
 const CM = 'js/modules/features/constellation-map/';
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-function load(ns, rel) {
+function load(ns, rel, globals = {}) {
     const abs = path.join(ROOT, CM + rel);
-    const ctx = vm.createContext({ window: { EveConstellationMap: ns }, console });
+    const ctx = vm.createContext({ window: { EveConstellationMap: ns }, console, ...globals });
     vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
     return ctx.window.EveConstellationMap;
 }
@@ -171,4 +171,111 @@ test('Label collision grid follows a resized viewport even when cell count is un
     state.nodes=[{id:'a',kind:'link',label:'A',x:350,y:100,radius:8},{id:'b',kind:'link',label:'B',x:354,y:100,radius:8}];
     ns._renderLabels.renderLabels(ctx);
     assert.equal(state.labelHitBoxes.length,1,'overlapping boxes in new right-hand grid columns must still collide');
+});
+
+
+test('Reset All immediately disposes the active FX engine, overlay and CSS layers', () => {
+    const ns = {};
+    load(ns, 'constellation-map.shared.state.core.js');
+    load(ns, 'constellation-map.shared.state.config.js');
+    load(ns, 'constellation-map.shared.state.js');
+    ns._sharedHelpers = {
+        text: (value, fallback) => String(value || fallback || ''),
+        clamp: (value, min, max) => Math.max(min, Math.min(max, value))
+    };
+    load(ns, 'constellation-map.shared.controls.js');
+    let draws = 0, toolbar = 0;
+    ns._shared = Object.assign({}, ns._sharedState, ns._sharedControls, {
+        clearStaticLocks() {}, clearPolarityOverrides() {}
+    });
+    ns._graph = { buildGraphData() {} };
+    ns._physics = { syncMotionAnchors() {} };
+    ns._render = { renderHeader() {}, renderInspector() {}, renderToolbarState() { toolbar++; }, requestDraw() { draws++; } };
+    load(ns, 'constellation-map.fx.base.manager.js');
+    load(ns, 'constellation-map.toolbar.handlers.js');
+
+    const state = ns._shared.state;
+    const manager = new ns._fxBaseManager.FXManager();
+    const classes = new Set(), disposed = [];
+    const container = {
+        classList: { toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); } },
+        style: { setProperty() {} }
+    };
+    manager.register('dots', class { init() {} dispose() { disposed.push('dots'); } });
+    manager.register('neuralhud', class { init() {} dispose() { disposed.push('hud'); } });
+    Object.assign(state, {activeWebGlFx: 'dots', fxNeuralHudEnabled: true, fxGridEnabled: true});
+    ns.FX = {manager};
+    manager.init(container);
+    assert.equal(manager.activeEngine.name, 'dots');
+    assert.equal(manager.activeOverlays.size, 1);
+    assert.equal(classes.has('fx-grid-enabled'), true);
+
+    const click = () => ns._toolbarHandlers.handleToolbarClick({
+        target: { closest: selector => selector === '[data-map-toolbar]' ? {dataset: {mapToolbar: 'controls-reset'}} : null }
+    });
+    click();
+    assert.equal(state.activeWebGlFx, 'none');
+    assert.equal(state.fxNeuralHudEnabled, false);
+    assert.equal(manager.activeEngine, null);
+    assert.equal(manager.activeOverlays.size, 0);
+    assert.equal(classes.has('fx-grid-enabled'), false);
+    assert.deepEqual(disposed, ['dots', 'hud']);
+    assert.equal(draws, 1);
+    click();
+    assert.deepEqual(disposed, ['dots', 'hud'], 'repeated reset is harmless');
+});
+
+
+test('a failed FX startup is disposed and the selected effect can be retried', async () => {
+    const warnings = [], started = [], disposed = [];
+    const state = { activeWebGlFx: 'fragile' };
+    const ns = load({_shared: {state}}, 'constellation-map.fx.base.manager.js', {
+        console: {warn: (...args) => warnings.push(args)}
+    });
+    let fail = true;
+    let failSynchronously = false;
+    class FragileEffect {
+        init() {
+            started.push(this);
+            if (failSynchronously) throw new Error('synchronous startup failure');
+            if (fail) return Promise.reject(new Error('asynchronous startup failure'));
+        }
+        dispose() { disposed.push(this); }
+    }
+    const manager = new ns._fxBaseManager.FXManager();
+    manager.register('fragile', FragileEffect);
+    manager.init({classList: {toggle() {}}, style: {setProperty() {}}});
+    await Promise.resolve();
+    assert.equal(manager.activeEngine, null, 'rejected startup must not hold the selected engine');
+    assert.deepEqual(disposed, [started[0]]);
+    assert.equal(warnings.length, 1);
+    fail = false;
+    failSynchronously = true;
+    manager.update();
+    assert.equal(manager.activeEngine, null, 'synchronous init failure must release the engine too');
+    assert.deepEqual(disposed, started);
+    failSynchronously = false;
+    manager.update();
+    assert.equal(manager.activeEngine.instance, started[2]);
+    manager.dispose();
+    assert.deepEqual(disposed, started, 'each attempted instance is disposed exactly once');
+    assert.equal(warnings.length, 2);
+
+    // A cancelled async startup cannot remove the replacement.
+    let rejectDelayed, delayedDisposals = 0;
+    manager.register('delayed', class {
+        init() { return new Promise((resolve, reject) => { rejectDelayed = reject; }); }
+        dispose() { delayedDisposals++; }
+    });
+    state.activeWebGlFx = 'delayed';
+    manager.init({classList: {toggle() {}}, style: {setProperty() {}}});
+    state.activeWebGlFx = 'fragile';
+    manager.update();
+    const replacement = manager.activeEngine;
+    rejectDelayed(new Error('cancelled startup'));
+    await Promise.resolve();
+    assert.equal(manager.activeEngine, replacement);
+    assert.equal(delayedDisposals, 1);
+    assert.equal(warnings.length, 2, 'stale failure is already cancelled');
+    manager.dispose();
 });

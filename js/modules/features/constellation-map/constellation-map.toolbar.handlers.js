@@ -244,6 +244,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 requestDraw();
             } else if (toolbarAction === 'controls-reset') {
                 resetConstellationControls();
+                if (ns.FX && ns.FX.manager) ns.FX.manager.update();
                 clearStaticLocks();
                 clearPolarityOverrides();
                 syncMotionAnchors(true);

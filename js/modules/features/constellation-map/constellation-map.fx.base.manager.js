@@ -77,12 +77,22 @@ class FXManager {
 
                     const selection = { name: targetFx, instance };
                     this.activeEngine = selection;
-                    const startup = instance.init(this.container);
-                    startup?.catch?.(error => {
+                    const failed = error => {
                         if (this.activeEngine !== selection) return;
-                        instance.dispose();
+                        this.activeEngine = null;
+                        try {
+                            instance.dispose();
+                        } catch (disposeError) {
+                            console.warn('Could not dispose failed Constellation effect:', targetFx, disposeError);
+                        }
                         console.warn('Could not start Constellation effect:', targetFx, error);
-                    });
+                    };
+                    try {
+                        const startup = instance.init(this.container);
+                        startup?.catch?.(failed);
+                    } catch (error) {
+                        failed(error);
+                    }
 
                 }
 
