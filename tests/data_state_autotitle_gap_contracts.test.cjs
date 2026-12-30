@@ -128,3 +128,41 @@ test('gallery pages fall back to an inline image URL in the page source', async 
     const result = await ctx.EveOS.Autotitle.Strategies.GalleryPageHtml('https://examplegallery.org/g/12345/abcdef1234/');
     assert.equal(result.coverUrl, 'https://cdn.examplegallery.org/w/12/34/inline-cover.webp');
 });
+
+test('capture readiness refuses incomplete owners and recovers when all capture modules arrive', () => {
+    const ctx=context({document:{getElementById:()=>null}});
+    const load=name=>loadFile(ctx, DS+'data-state.'+name+'.js');
+    load('capture');
+    assert.equal(ctx.EveDataStore.captureReady,undefined,'No capture factories cannot mean ready');
+    assert.equal(ctx.EveDataStore.captureState,undefined);
+    ctx.EveDataStore.CaptureModules.createCaptureCloneHelpers=()=>({captureState(){return {};}});
+    load('capture');
+    load('apply.shared');
+    assert.equal(ctx.EveDataStore.captureCloneReady,undefined,'An incomplete clone owner is not published');
+    assert.equal(ctx.EveDataStore.applySharedReady,undefined,'Recovery is held until complete clone helpers exist');
+    assert.equal(ctx.EveDataStore.captureState,undefined);
+    load('capture.clone');
+    load('capture.scoped');
+    load('capture');
+    assert.equal(ctx.EveDataStore.captureReady,undefined,'Missing scoped factories cannot mean ready');
+    assert.equal(ctx.EveDataStore.captureCloneReady,true,'The complete independent clone owner must remain available');
+    assert.equal(typeof ctx.EveDataStore.captureState,'function','Whole state capture does not require scoped factories');
+    assert.equal(ctx.EveDataStore.captureWorkspace,undefined,'Do not publish incomplete scoped helpers');
+    const cloneOwner=ctx.EveDataStore.captureState;
+    load('apply.shared');
+    assert.equal(ctx.EveDataStore.applySharedReady,true,'Independent clone-only recovery keeps its native owner');
+    assert.equal(typeof ctx.EveDataStore.applyKnowledgeState,'function');
+    for(const name of ['capture.scoped.base','capture.scoped.pins','capture.scoped.captures'])load(name);
+    load('capture');
+    assert.equal(ctx.EveDataStore.captureReady,undefined,'Missing base filter and structure helpers must remain held');
+    load('capture.scoped.filters');
+    load('capture.scoped.structure');
+    load('capture');
+    assert.equal(ctx.EveDataStore.captureReady,true);
+    assert.equal(ctx.EveDataStore.captureState,cloneOwner,'Scoped retry must not replace already published clone owner');
+    for(const name of ['captureState','captureStateSections','captureWorkspace','captureGroup','captureCard','captureFolder','captureBookmark'])
+        assert.equal(typeof ctx.EveDataStore[name],'function',name);
+    const owner=ctx.EveDataStore.captureState;
+    load('capture');
+    assert.equal(ctx.EveDataStore.captureState,owner,'A complete owner is published only once');
+});

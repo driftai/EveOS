@@ -6,8 +6,8 @@ window.EveDataStore = window.EveDataStore || {};
 (function () {
     const ns = window.EveDataStore;
     if (ns.applySharedReady) return;
-    if (!ns.captureReady) {
-        console.warn('[EveDataStore] Capture helpers missing; apply shared helpers not initialized.');
+    if (!ns.captureCloneReady) {
+        console.warn('[EveDataStore] Capture clone helpers missing; apply shared helpers not initialized.');
         return;
     }
 

@@ -18,6 +18,7 @@ window.EveDataStore.CaptureModules = window.EveDataStore.CaptureModules || {};
         }
 
         const sharedHelpers = createBaseHelpers(base);
+        if (!sharedHelpers || !Object.keys(sharedHelpers).length) return {};
         const pinHelpers = createPinHelpers(base, sharedHelpers);
         const captureHelpers = createCaptureHelpers(base, sharedHelpers, pinHelpers);
         return Object.assign({}, sharedHelpers, pinHelpers, captureHelpers);

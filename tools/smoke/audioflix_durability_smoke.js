@@ -16,8 +16,13 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
 
     // A stale monolithic config snapshot must not outrank the newer Audioflix mirror merely
     // because Soundboard/recent-play data keeps the stale snapshot technically non-empty.
-    const staleConfigRecoveryOk = await page.evaluate(async () => {
-        if (!(await window.EveAudioflixState.flush('durability-stale-config-seed')).written) return false;
+    const staleConfigRecovery = await page.evaluate(async () => {
+        const flushed = await window.EveAudioflixState.flush('durability-stale-config-seed');
+        if (!flushed.written) return {
+            ok: false, phase: 'flush', mirrorWritten: flushed.mirrorWritten,
+            coreWritten: flushed.coreWritten, superseded: !!flushed.superseded,
+            reason: flushed.reason || '', startupHold: !!window.__eveCoreStartupHold
+        };
         const rich = JSON.parse(localStorage.getItem('eveAudioflixFallbackState') || '{}');
         const stale = {
             durabilityRevision: Math.max(0, Number(rich.durabilityRevision || 0) - 1),
@@ -28,10 +33,15 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
         };
         window.eveState.config.audioflix = stale;
         const recovered = window.EveAudioflixState.ensure();
-        return (recovered.music || []).some((item) => item.id === 'rt-music')
-            && (recovered.musicGroups || []).includes('Night')
-            && (recovered.musicPortConnections || []).some((entry) => entry.id === 'music-port-rt')
-            && !(recovered.soundboard || []).some((item) => item.id === 'stale-sound');
+        const checks = {
+            track: (recovered.music || []).some((item) => item.id === 'rt-music'),
+            group: (recovered.musicGroups || []).includes('Night'),
+            port: (recovered.musicPortConnections || []).some((entry) => entry.id === 'music-port-rt'),
+            rejectedStale: !(recovered.soundboard || []).some((item) => item.id === 'stale-sound')
+        };
+        return { ok: Object.values(checks).every(Boolean), phase: 'recovery', checks,
+            richRevision: rich.durabilityRevision, staleRevision: stale.durabilityRevision,
+            recoveredRevision: recovered.durabilityRevision };
     });
 
     // Autoclick-style play telemetry must stay a bounded in-memory mutation burst. The debounce
@@ -375,7 +385,7 @@ const FILE_URL = 'file:///' + path.join(path.resolve(__dirname, '..', '..'), 'Ev
 
     await browser.close();
     const fails = [];
-    if (!staleConfigRecoveryOk) fails.push('newer Audioflix fallback did not defeat a stale partial core-config rollback');
+    if (!staleConfigRecovery.ok) fails.push('newer Audioflix fallback did not defeat a stale partial core-config rollback: '+JSON.stringify(staleConfigRecovery));
     if (!playStormDurabilityOk) fails.push('autoclick play storm damaged fallback or structural Audioflix state');
     if (!captureOk) fails.push('captureState() did NOT include audioflix ports/groups');
     if (!scopedResult.passed) {
