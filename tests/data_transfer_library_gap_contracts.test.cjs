@@ -308,3 +308,83 @@ test('backup imports recover from file read errors and allow retrying the same b
     assert.equal(applies, 1);
     assert.equal(input.value, '');
 });
+
+test('source metadata imports once with or without the optional derived-ratings engine', () => {
+    const patches = [], toasts = [], fields = {};
+    for (const [id,value] of Object.entries({editId:'link-1',newTitle:'Book',newUrl:'',
+        libAuthor:'Primary',libAuthorAltNames:'Alias',libTitleAltNames:'Earlier Name',
+        libArtist:'',libGenre:'',libTags:'',libLanguage:'',libSourceUrl:'',
+        libImageUrl:'',libSummary:'Existing note',libRating:'',libStatus:''})) {
+        fields[id] = {value};
+    }
+    fields.libStatus.options = [{value:''},{value:'Reading'}];
+    const ctx = context({
+        document:{getElementById:id=>fields[id]||null},
+        showToast:(message,type)=>toasts.push([message,type]),
+        EveLibrary:{ConnectionsAPI:{
+            getLinkedEntry:()=>({entry:{title:'Book'}}),
+            findConnectionByLinkId:id=>id==='link-1',
+            updateLinkedEntry:(id,patch)=>patches.push([id,plain(patch)])
+        }},
+        EveLinkForm:{getLibraryFormToggle:()=>({checked:false}),setLibraryFieldsCollapsed(){},setLibraryFieldsVisibility(){}}
+    });
+    loadFile(ctx, LIB+'library-ui.shared.js');
+    const base='js/modules/modals/logic/link-form.';
+    for (const name of ['shared.data.js','library.ratings.js','library.metadata.js']) loadFile(ctx,base+name);
+    const source={title:'Book',author:['Primary','New Author'],artist:'Illustrator',
+        genres:['Fantasy'],tags:['Adventure'],synonyms:['Book','Other Title'],
+        countryOfOrigin:'JP',providerUrl:'example.test/book',status:'Ongoing',
+        description:'Existing note\nNew note\nNew note'};
+    assert.equal(ctx.EveLinkForm.applySourceMetadataToLibraryFields(source),true);
+    assert.equal(fields.libSummary.value,'Existing note\n\nNew note');
+    assert.equal(fields.libAuthorAltNames.value,'Alias, New Author');
+    assert.equal(fields.libLanguage.value,'Japanese');
+    assert.equal(fields.libStatus.value,'Reading');
+    assert.equal(fields.newUrl.value,'https://example.test/book');
+    assert.equal(patches.length,1);
+    assert.equal(patches[0][0],'link-1');
+    assert.equal(patches[0][1].summary,'Existing note\n\nNew note');
+    assert.equal(toasts.at(-1)[1],'success');
+    assert.doesNotMatch(toasts.at(-1)[0],/API avg/);
+    ctx.EveLibrary.Ratings={computeDerivedRatings:()=>({apiAverage10:0,apiWeighted10:0,activeValue:0})};
+    assert.equal(ctx.EveLinkForm.applySourceMetadataToLibraryFields(source),true);
+    assert.equal(fields.libSummary.value,'Existing note\n\nNew note');
+    assert.ok(!Object.hasOwn(patches.at(-1)[1],'summary'));
+    assert.match(toasts.at(-1)[0],/API avg 0/);
+});
+
+test('library folder paths cannot cross a stale sibling or an inconsistent linked workspace', () => {
+    const nodes = [{id:'a',name:'A'},{id:'b',name:'B'},
+        {id:'c',name:'C',parentId:'a'},{id:'d',name:'D',parentId:'b'}];
+    const view = {root:'folder:a',chain:[{selection:'child:b'}],expanded:true};
+    const links = [{id:'la',workspace:'main',category:'Manga',folderId:'a'},
+        {id:'lb',workspace:'main',category:'Manga',folderId:'b'},
+        {id:'lc',workspace:'main',category:'Manga',folderId:'c'},
+        {id:'wrong-ws',workspace:'other',category:'Manga',folderId:'a'},
+        {id:'wrong-cat',workspace:'main',category:'Books',folderId:'a'}];
+    const State = {getCurrentWorkspaceId:()=> 'main',getCategoryFolderView:()=>view,getBookmarkFolderNodes:()=>nodes};
+    const ctx = context({EveLibrary:{State,ConnectionsAPI:{getAll:()=>links.map(link=>({
+        libraryEntryId:link.id,linkId:link.id,workspace:'main',categoryName:'Manga'}))}},eveState:{links}});
+    loadFile(ctx, LIB+'search-filters.helpers.js');
+    const search = ctx.EveLibrary.SearchModules.helpers;
+    assert.equal(search.resolveFolderSelection('Manga').folderId,'a','Stale sibling selection must remain in its parent');
+    assert.equal(search.matchesEntryFolderSelection({id:'la'},'Manga'),true);
+    for(const id of ['lb','lc','wrong-ws','wrong-cat']) assert.equal(search.matchesEntryFolderSelection({id},'Manga'),false,id);
+    view.chain=[{selection:'child:c'}];
+    assert.equal(search.resolveFolderSelection('Manga').folderId,'c');
+    assert.equal(search.matchesEntryFolderSelection({id:'lc'},'Manga'),true);
+    view.chain=[{selection:'child:b'}];
+    const createElement = tag => ({tag,children:[],classList:{toggle(){}},
+        appendChild(child){this.children.push(child);}, addEventListener(){ }});
+    const container=createElement('div'), selections=[];
+    const doc={getElementById:()=>container,createElement};
+    loadFile(ctx, LIB+'library-ui.panels.workflow.panel.js');
+    const ui=ctx.EveLibrary.UIModules.createPanelWorkflowPanelHelpers({State,Search:search,
+        forms:{getPrefix:()=> 'lib-'},getDocument:()=>doc});
+    ui.renderFolderFilterBar('Manga');
+    for(const wrapper of container.children.filter(node=>node.tag==='label')){
+        const select=wrapper.children.find(child=>child.tag==='select');
+        selections.push(select.children.find(option=>option.selected)?.value);
+    }
+    assert.deepEqual(selections,['folder:a','self'],'Visible path must agree with the actual folder filter');
+});

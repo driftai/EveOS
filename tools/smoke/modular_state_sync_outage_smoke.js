@@ -5,8 +5,8 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
 const { test } = require('node:test');
 const root = path.resolve(__dirname, '../..');
 const base=path.join(root,'js/modules/features/modular-state-sync');
-const sync=fs.readFileSync(path.join(base,'modular-state-sync.engine.sync.js'),'utf8');
-const runtime=fs.readFileSync(path.join(base,'modular-state-sync.engine.runtime.js'),'utf8');
+const syncPath=path.join(base,'modular-state-sync.engine.sync.js'), sync=fs.readFileSync(syncPath,'utf8');
+const runtimePath=path.join(base,'modular-state-sync.engine.runtime.js'), runtime=fs.readFileSync(runtimePath,'utf8');
 function harness(status){
  const requests=[],warnings=[],timers=[],mutations=[],applies=[];let value='initial',remote=status,incoming={value:'remote'};
  const state={lastUploadedHash:'',lastSyncedLocalHash:'',remoteSignature:'',syncInFlight:false};
@@ -20,7 +20,7 @@ function harness(status){
   getStore:()=>({applyState(s){applies.push(s);value=s.value;return true;}}),hashState:s=>s.value,refreshUiAfterRemoteApply(){},invalidateLocalStateHash(){}};
  const window={EveDataStore:{_modularSync:ns},__eveCoreDataLoaded:true,addEventListener:(name,fn)=>mutations.push(name)};
  const ctx=vm.createContext({window,console:{warn:(...a)=>warnings.push(a[0]),log(){}},setInterval:(fn)=>{timers.push(fn);return timers.length;},clearInterval(){},setTimeout:()=>1,clearTimeout(){},Date});
- vm.runInContext(sync,ctx,{filename:'engine.sync.js'});vm.runInContext(runtime,ctx,{filename:'engine.runtime.js'});
+ vm.runInContext(sync,ctx,{filename:syncPath});vm.runInContext(runtime,ctx,{filename:runtimePath});
  return {ns,state,requests,applies,timers,mutations,warnings,window,setIncoming:x=>{incoming=x;},setStatus:x=>{remote=x;},edit:x=>{value=x;},saves:()=>requests.filter(x=>x.endsWith('/save')).length};
 }
 test('startup-rejection-is-contained-and-polling-armed', async () => {
@@ -167,7 +167,7 @@ test('armed-polling-callback-recovers-after-rejection', async () => {
 // Transaction-v3 conditional authority and conflict preservation.
 {
 const dir=base;
-const source=n=>fs.readFileSync(path.join(dir,'modular-state-sync.'+n+'.js'),'utf8');
+const sourcePath=n=>path.join(dir,'modular-state-sync.'+n+'.js'), source=n=>fs.readFileSync(sourcePath(n),'utf8');
 const gen=(n=1,b='a')=>`v3:${b.repeat(64)}:${n}:${String(n).repeat(64)}`;
 const absent=`v3:${'a'.repeat(64)}:absent`,header='X-Eve-Expected-Generation';
 function recoveryStorage() {
@@ -196,21 +196,21 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
     getStore:()=>({captureState:()=>({value}),applyState(s){applies.push(s.value);edit(s.value);onApply();return true;}}),
     transactionWireJson:j=>j,transactionPayload:x=>x,transactionEquivalent:(a,b)=>JSON.stringify(a)===JSON.stringify(b),hashState:s=>s.value,refreshUiAfterRemoteApply(){},invalidateLocalStateHash(){state.localStateEpoch++;},withOperationMonitor:fn=>fn()};
   const ctx=vm.createContext({window:{EveDataStore:{_modularSync:ns},IDBStore:recovery.db,localStorage:recovery.storage,crypto:recovery.crypto},console:{warn(){}},Date,setTimeout:()=>0});
-  for(const name of ['engine.sync','api.context.sync','api.store'])vm.runInContext(source(name),ctx);
+  for(const name of ['engine.sync','api.context.sync','api.store'])vm.runInContext(source(name),ctx,{filename:sourcePath(name)});
   return {ns,state,writes,applies,requests,edit,recovery,value:()=>value,remote:v=>{rv=v;g=gen(2);},setToken:t=>{g=t;},poll:s=>poll=s,loadHook:f=>onLoad=f,saveHook:f=>onSave=f,applyHook:f=>onApply=f,reject:()=>failSave=true,badAck:()=>badAck=true,lost:()=>throwSave=true};
 }
 
  function wireFixture(derive) {
    const window={EveModularCaptureCache:{create:()=>({})},EveAudioflixStateRecovery:derive?{captureStructure:derive}:undefined};
    const ctx=vm.createContext({window,console,Date});
-   for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx);
+   for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx,{filename:sourcePath(name)});
    return window.EveDataStore._modularSync.transactionWireJson;
  }
  test('wire removes only verified recovery derivative',()=>{const wire=wireFixture(a=>({ids:a.music.map(x=>x.id)}));const owned={metadata:{},audioflix:{music:[{id:'x',folder:'kept'}]},unknown:{kept:1}};assert.deepEqual(JSON.parse(wire(JSON.stringify({...owned,audioflixStructure:{ids:['x']}}))),owned);});
  test('wire retains raw owned payload and handles null derivative',()=>{const wire=wireFixture();const raw='{ "audioflix": {"music":[]} }';assert.equal(wire(raw),raw);assert.deepEqual(JSON.parse(wire('{"audioflix":{"music":[]},"audioflixStructure":null}')),JSON.parse(raw));});
  test('wire refuses unverified derivative rather than dropping data',()=>{const wire=wireFixture(a=>({ids:[]}));assert.throws(()=>wire('{"audioflix":{"music":[]},"audioflixStructure":{"ids":["unexpected"]}}'),/Unverified/);});
  test('wire accepts regenerated root timestamp only',()=>{const wire=wireFixture(a=>({savedAt:22,items:a.music,other:{savedAt:7}}));const owned={audioflix:{music:[{id:'x'}]}};const derived={savedAt:11,items:owned.audioflix.music,other:{savedAt:7}};assert.deepEqual(JSON.parse(wire(JSON.stringify({...owned,audioflixStructure:derived}))),owned);for(const bad of [{...derived,savedAt:'11'},{...derived,savedAt:-1},{...derived,other:{savedAt:8}},{...derived,items:[]}])assert.throws(()=>wire(JSON.stringify({...owned,audioflixStructure:bad})),/Unverified/);});
- test('transaction identity describes owned wire, not derivative timestamp',()=>{const window={EveModularCaptureCache:{create:()=>({})},EveAudioflixStateRecovery:{captureStructure:a=>({savedAt:33,ids:a.music.map(x=>x.id)})}};const ctx=vm.createContext({window,console,Date});for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx);const ns=window.EveDataStore._modularSync;const owned={audioflix:{music:[{id:'x'}]},bookmarks:{config:{savedAt:10}}};const make=(state,time)=>ns.transactionPayload({json:JSON.stringify({...state,audioflixStructure:{savedAt:time,ids:['x']}}),hash:'raw'});const a=make(owned,1),b=make(owned,2);assert.equal(a.hash,b.hash);assert.equal(a.hash,ns.hashState(owned));assert.deepEqual(JSON.parse(a.json),owned);assert.notEqual(make({...owned,bookmarks:{config:{savedAt:11}}},3).hash,a.hash);});
+ test('transaction identity describes owned wire, not derivative timestamp',()=>{const window={EveModularCaptureCache:{create:()=>({})},EveAudioflixStateRecovery:{captureStructure:a=>({savedAt:33,ids:a.music.map(x=>x.id)})}};const ctx=vm.createContext({window,console,Date});for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx,{filename:sourcePath(name)});const ns=window.EveDataStore._modularSync;const owned={audioflix:{music:[{id:'x'}]},bookmarks:{config:{savedAt:10}}};const make=(state,time)=>ns.transactionPayload({json:JSON.stringify({...state,audioflixStructure:{savedAt:time,ids:['x']}}),hash:'raw'});const a=make(owned,1),b=make(owned,2);assert.equal(a.hash,b.hash);assert.equal(a.hash,ns.hashState(owned));assert.deepEqual(JSON.parse(a.json),owned);assert.notEqual(make({...owned,bookmarks:{config:{savedAt:11}}},3).hash,a.hash);});
  test('exact conditional save',async()=>{const h=fixture({local:'edit'});await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.writes[0].headers[header],gen());assert.equal(h.state.transactionGeneration,gen(3));assert.equal(h.state.lastSyncedLocalHash,'edit');});
  test('conflict no automatic retry',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();await h.ns.syncCycle();assert.equal(h.writes.length,1);assert.equal(h.value(),'edit');assert.ok(h.state.transactionConflict);});
  test('dirty remote pull preserved',async()=>{const h=fixture({local:'edit',remote:'remote'});h.setToken(gen(2));await h.ns.pullRemoteState(true);assert.equal(h.applies.length,0);assert.equal(h.value(),'edit');assert.equal(h.writes.length,0);});
@@ -272,8 +272,8 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
             syncNow:h.ns.contextSyncApi.syncNow,getStoreOperationMode:h.ns.getStoreOperationMode,prepareRestoreGenerationGuard:h.ns.prepareRestoreGenerationGuard}}};
     h.saveHook(()=>{calls.push('conditional-save');});
     h.reject();
-    const coordinator=fs.readFileSync(path.join(root,'js/modules/features/data-transfer/data-transfer.shared.restore.js'),'utf8');
-    vm.runInNewContext(coordinator,{window,location:window.location});
+    const coordinatorPath=path.join(root,'js/modules/features/data-transfer/data-transfer.shared.restore.js'), coordinator=fs.readFileSync(coordinatorPath,'utf8');
+    vm.runInNewContext(coordinator,{window,location:window.location},{filename:coordinatorPath});
     assert.equal((await window.EveDataTransfer.persistAndReloadAfterRestore()).ok,false);
     assert.deepEqual(calls,['data','config','conditional-save']);
     assert.equal(h.writes[0].headers[header],gen());
@@ -294,8 +294,8 @@ function fixture({local='base',remote='base',token=gen(),initial=false,recovery=
  test('clean same generation canonical readback does not overwrite',async()=>{const h=fixture({remote:'canonical'});await h.ns.pullRemoteState(true);assert.equal(h.value(),'base');assert.equal(h.applies.length,0);assert.equal(h.state.lastSyncedLocalHash,'base');assert.equal(h.state.transactionConflict||'','');});
  test('dirty same generation canonical readback still held',async()=>{const h=fixture({local:'edit',remote:'canonical'});assert.equal(await h.ns.pullRemoteState(true),false);assert.equal(h.value(),'edit');assert.equal(h.applies.length,0);assert.ok(h.state.transactionConflict);});
  test('explicit equality reconciliation without replay',async()=>{const h=fixture({local:'edit'});h.reject();await h.ns.syncCycle();h.remote('edit');await h.ns.contextSyncApi.pullNow();assert.equal(h.state.transactionConflict,'');assert.equal(h.state.lastSyncedLocalHash,'edit');assert.equal(h.writes.length,1);});
- test('canonical equality permits only known metadata and object ordering',()=>{const window={EveModularCaptureCache:{create:()=>({})}};const ctx=vm.createContext({window,console,Date});for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx);const eq=window.EveDataStore._modularSync.transactionEquivalent;const l={metadata:{version:1,date:'2026-01-01T00:00:00Z',generator:'EveOS Unified Backup'},bookmarks:{links:[{id:'a',date:'preserve',title:'A'}],config:{b:2,a:1}}};const r={bookmarks:{config:{a:1,b:2},links:[{title:'A',date:'preserve',id:'a'}]},metadata:{version:1,date:'2026-01-02T00:00:00Z',generator:'EveOS Modular State Loader',source:'modular-state'}};assert.equal(eq(l,r),true);for(const v of [{...r,unknown:true},{...r,metadata:{...r.metadata,version:2}},{...r,metadata:{...r.metadata,future:true}},{...r,bookmarks:{...r.bookmarks,links:[{id:'a',title:'A',date:'changed'}]}},{...r,bookmarks:{...r.bookmarks,links:[]}}])assert.equal(eq(l,v),false);});
- test('canonical comparison preserves arrays, nulls and unknown object keys',()=>{const window={EveModularCaptureCache:{create:()=>({})}};const ctx=vm.createContext({window,console,Date});for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx);const eq=window.EveDataStore._modularSync.transactionEquivalent;assert.equal(eq({x:[1,2]},{x:[2,1]}),false);assert.equal(eq({x:null},{}),false);assert.equal(eq({x:{b:2,a:1}},{x:{a:1,b:2}}),true);});
+ test('canonical equality permits only known metadata and object ordering',()=>{const window={EveModularCaptureCache:{create:()=>({})}};const ctx=vm.createContext({window,console,Date});for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx,{filename:sourcePath(name)});const eq=window.EveDataStore._modularSync.transactionEquivalent;const l={metadata:{version:1,date:'2026-01-01T00:00:00Z',generator:'EveOS Unified Backup'},bookmarks:{links:[{id:'a',date:'preserve',title:'A'}],config:{b:2,a:1}}};const r={bookmarks:{config:{a:1,b:2},links:[{title:'A',date:'preserve',id:'a'}]},metadata:{version:1,date:'2026-01-02T00:00:00Z',generator:'EveOS Modular State Loader',source:'modular-state'}};assert.equal(eq(l,r),true);for(const v of [{...r,unknown:true},{...r,metadata:{...r.metadata,version:2}},{...r,metadata:{...r.metadata,future:true}},{...r,bookmarks:{...r.bookmarks,links:[{id:'a',title:'A',date:'changed'}]}},{...r,bookmarks:{...r.bookmarks,links:[]}}])assert.equal(eq(l,v),false);});
+ test('canonical comparison preserves arrays, nulls and unknown object keys',()=>{const window={EveModularCaptureCache:{create:()=>({})}};const ctx=vm.createContext({window,console,Date});for(const name of ['capture.codec','shared'])vm.runInContext(source(name),ctx,{filename:sourcePath(name)});const eq=window.EveDataStore._modularSync.transactionEquivalent;assert.equal(eq({x:[1,2]},{x:[2,1]}),false);assert.equal(eq({x:null},{}),false);assert.equal(eq({x:{b:2,a:1}},{x:{a:1,b:2}}),true);});
  test('explicit exact backup holds dirty local state',async()=>{const h=fixture({local:'edit'});const r=await h.ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:'new'});assert.equal(r.ok,false);assert.equal(h.requests.filter(x=>x.endsWith('/backup-layer')).length,0);});
  test('explicit exact backup checks remote generation and refuses stale',async()=>{const h=fixture({remote:'new',token:gen(2)});const r=await h.ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:'new'});assert.equal(r.ok,false);assert.equal(h.requests.filter(x=>x.endsWith('/backup-layer')).length,0);assert.equal(h.state.transactionGeneration,gen());});
  test('explicit exact backup uses bounded wire and preserves baseline',async()=>{const h=fixture();const original=h.ns.requestJson;h.ns.requestJson=async(url,opts)=>{if(!url.endsWith('/backup-layer'))return original(url,opts);assert.equal(opts.headers[header],gen());assert.deepEqual(JSON.parse(opts.body),{mode:'exact-snapshot-v1',layer:'store',destinationPath:'new',overwrite:false});return {ok:true,payload:{ok:true,layer:'store',destinationPath:'new',sourceFingerprint:gen().slice(68)}};};assert.equal((await h.ns.backupLayer({mode:'exact-snapshot-v1',destinationPath:'new'})).ok,true);assert.equal(h.state.transactionGeneration,gen());assert.equal(h.state.lastSyncedLocalHash,'base');assert.equal(h.state.transactionBusy,false);});

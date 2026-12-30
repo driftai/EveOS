@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const source = fs.readFileSync(path.join(__dirname, '../../js/modules/features/modular-state-sync/modular-state-sync.engine.runtime.js'), 'utf8');
+const sourcePath = path.join(__dirname, '../../js/modules/features/modular-state-sync/modular-state-sync.engine.runtime.js');
+const source = fs.readFileSync(sourcePath, 'utf8');
 
 test('automatic sync starts once after an accepted Core retry', async () => {
     const listeners = new Map();
@@ -34,7 +35,7 @@ test('automatic sync starts once after an accepted Core retry', async () => {
         window, Date, console: { log() {}, warn() {} },
         setInterval() { calls.push('poll'); return 1; }, clearInterval() {},
         setTimeout() { throw new Error('unexpected startup timer'); }, clearTimeout() {}
-    });
+    }, {filename:sourcePath});
     await ns.init();
     assert.deepEqual(calls, [], 'refusal must not start bootstrap, sync or polling');
     const name = 'eve:core-data-loaded';

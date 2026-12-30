@@ -187,6 +187,31 @@ if (OUT) {
         && fs.readFileSync(file, 'utf8') === source;
     } catch (_) { return false; }
   };
+  // V8's Node report names scripts but omits text. Bind script IDs to actual
+  // source once, using the same native Debugger source check as browser targets.
+  const nodeOut = process.env.NODE_V8_COVERAGE; if (nodeOut) {
+    const session = new (require('node:inspector').Session)(), exact = new Set();
+    try {
+      session.connect();
+      session.on('Debugger.scriptParsed', ({params: {url, scriptId}}) => {
+        try {
+          exact.delete(String(scriptId)); if (!url || url.startsWith('node:')) return;
+          const file = url.startsWith('file:') ? require('node:url').fileURLToPath(url) : path.resolve(ROOT, url);
+          if (!file.startsWith(path.resolve(ROOT) + path.sep) || /[\\/]node_modules[\\/]/.test(file) || !/\.[cm]?js$/i.test(file)) return;
+          session.post('Debugger.getScriptSource', {scriptId}, (error, result) => {
+            if (!error && matchesSource(file, result?.scriptSource)) exact.add(String(scriptId));
+          });
+        } catch (_) {}
+      });
+      session.post('Debugger.enable');
+      process.on('exit', () => {
+        try {
+          const id = require('node:worker_threads').threadId;
+          fs.writeFileSync(path.join(nodeOut, 'sources-node-' + process.pid + '-' + id + '.json'), JSON.stringify([...exact]));
+        } catch (_) {} finally { try { session.disconnect(); } catch (_) {} }
+      });
+    } catch (_) { try { session.disconnect(); } catch (_) {} }
+  }
   // Loopback services share URL paths and use variable ports. Require one exact source.
   const assetFile = (name, source) => {
     const dirs = name.startsWith('js/')

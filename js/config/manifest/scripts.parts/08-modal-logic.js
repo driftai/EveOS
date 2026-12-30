@@ -13,7 +13,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/modals/logic/link-form.library.notes.js?v=3ad366ec88e2",
     "js/modules/modals/logic/link-form.library.handlers.js?v=84467b9c3cca",
     "js/modules/modals/logic/link-form.library.js?v=07642e6ba490",
-    "js/modules/modals/logic/link-form.library.metadata.js?v=809d86adc056",
+    "js/modules/modals/logic/link-form.library.metadata.js?v=fccca4291d64",
     "js/modules/modals/modal-bookmark-focus.view.core.js?v=ede19c5e1c2f",
     "js/modules/modals/modal-bookmark-focus.view.panels.js?v=1b5925440cc9",
     "js/modules/modals/modal-bookmark-focus.view.library.js?v=dfaa145ee1ab",

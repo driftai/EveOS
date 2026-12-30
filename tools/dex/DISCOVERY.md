@@ -303,6 +303,10 @@ must not promote ambiguous hits into path-specific usefulness.
 V8 ranges are resolved within each independent script capture before their positive
 intervals are unioned; an unexecuted branch in one run cannot mask that branch's actual
 execution in another. CommonJS and ESM Playwright entry points share the same collector.
+Node V8 coverage reports omit source text. The existing preload records exact
+Inspector-bound script IDs per process and worker thread, so a VM filename alias
+or a changed in-memory fixture cannot claim the tracked file's coverage. Captures
+without that source witness remain unknown.
 All browser targets, including the main page, must match the actual served bytes
 against the exact tracked source path; a matching URL alone is insufficient.
 Injected fixture scripts should use their exact source paths (not anonymous content or

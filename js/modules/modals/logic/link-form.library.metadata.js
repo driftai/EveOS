@@ -175,8 +175,10 @@ window.EveLinkForm = window.EveLinkForm || {};
             const existingParts = (summaryInput?.value || '').split('\n').map(s => s.trim()).filter(Boolean);
             const newParts = meta.summary.split('\n').map(s => s.trim()).filter(Boolean);
             const merged = [...existingParts];
+            const seen = new Set(existingParts);
             for (const part of newParts) {
-                if (!existingParts.includes(part)) {
+                if (!seen.has(part)) {
+                    seen.add(part);
                     merged.push(part);
                     addedNotes++;
                 }
@@ -197,7 +199,7 @@ window.EveLinkForm = window.EveLinkForm || {};
         if (meta.titleAltNames?.length) summaryBits.push(`${meta.titleAltNames.length} alternate titles`);
         if (meta.authors.length) summaryBits.push(`${meta.authors.length} authors`);
         if (meta.artists.length) summaryBits.push(`${meta.artists.length} artists`);
-        if (derived?.apiAverage10 !== null) summaryBits.push(`API avg ${ns.formatRating(derived.apiAverage10)}`);
+        if (derived?.apiAverage10 != null) summaryBits.push(`API avg ${ns.formatRating(derived.apiAverage10)}`);
         const summaryText = summaryBits.length ? summaryBits.join(', ') : 'no metadata fields available';
         showToast(`Source metadata applied (${summaryText})`, 'success');
         return true;

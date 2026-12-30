@@ -71,6 +71,56 @@ const vmContext = vm.createContext(context);
 const code = fs.readFileSync(path.join(repoRoot, 'js/modules/core/categories.ui.js'), 'utf8');
 vm.runInContext(code, vmContext, { filename: 'js/modules/core/categories.ui.js' });
 
+async function assertPromptLifecycle() {
+    const nodes = new Map(), timers = [], attributes = new Map();
+    const overlayClasses = new Set(), buttonListeners = new WeakMap();
+    let focusCalls = 0;
+    const makeButton = id => ({
+        id, cloneNode: () => makeButton(id),
+        parentNode: { replaceChild(next) { nodes.set(id, next); } },
+        addEventListener(name, fn) { buttonListeners.set(this, {name,fn}); }
+    });
+    const input = {
+        value:'', focus() { focusCalls++; }, select() {},
+        removeAttribute(key) { attributes.delete(key); },
+        setAttribute(key,value) { attributes.set(key,value); }
+    };
+    const box = {style:{}};
+    const overlay = {classList:{add:name=>overlayClasses.add(name),remove:name=>overlayClasses.delete(name)},
+        querySelector:() => box};
+    nodes.set('eve-inline-prompt-overlay', overlay);
+    nodes.set('eve-inline-prompt-label', {});
+    nodes.set('eve-inline-prompt-input', input);
+    for (const id of ['eve-inline-prompt-ok','eve-inline-prompt-cancel']) nodes.set(id, makeButton(id));
+    const runtime = vm.createContext({
+        window:{innerWidth:800,innerHeight:600},
+        document:{getElementById:id=>nodes.get(id)},
+        setTimeout:fn=>timers.push(fn)
+    });
+    const file = 'js/modules/ui/inline-prompt.js';
+    vm.runInContext(fs.readFileSync(path.join(repoRoot,file),'utf8'),runtime,{filename:file});
+    const prompt = runtime.window.EveInlinePrompt;
+    let firstResult = Symbol('unresolved');
+    const first = prompt.show({label:'First',value:'old'});
+    first.then(value=>{firstResult=value;});
+    const second = prompt.show({label:'Second',value:0,type:'number',inputMode:'numeric'});
+    await Promise.resolve();
+    assert(firstResult === null, 'Replacing a prompt must cancel the previous pending request');
+    assert(input.value === 0 || input.value === '0', 'A numeric zero is a real default, not an empty input');
+    assert(attributes.get('inputmode') === 'numeric', 'Numeric prompt should preserve input mode');
+    const key = {key:'Enter',preventDefault(){}};
+    input.value = '3';
+    input.onkeydown(key);
+    assert(await second === '3', 'Replacement prompt must resolve with submitted value');
+    while(timers.length) timers.shift()();
+    assert(focusCalls === 0, 'Dismissed prompts must not reclaim focus from the page');
+    assert(!overlayClasses.has('is-visible'), 'Prompt should close after submission');
+    const third = prompt.show({label:'Third',value:'draft'});
+    while(timers.length) timers.shift()();
+    assert(focusCalls === 1, 'The current prompt alone must receive focus');
+    input.onkeydown({key:'Escape',preventDefault(){}});
+    assert(await third === null, 'Escape should cancel');
+}
 (async () => {
     const anchor = { id: 'card-order-anchor' };
     await vmContext.promptMoveCategory('Beta', 1, 'ws-2', anchor);
@@ -87,6 +137,7 @@ vm.runInContext(code, vmContext, { filename: 'js/modules/core/categories.ui.js' 
     assert(renderCalls === 1, 'Successful card move should re-render once');
     assert(toastMessage === null, 'Valid card move should not emit a warning toast');
 
+    await assertPromptLifecycle();
     console.log('CARD_ORDER_INLINE_PROMPT_SMOKE_OK');
 })().catch((error) => {
     console.error(error && error.stack ? error.stack : error);

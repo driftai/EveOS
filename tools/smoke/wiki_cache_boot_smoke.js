@@ -5,11 +5,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
 const scraper = 'js/modules/features/scraper/';
-const sources = Object.fromEntries(Object.entries({
+const sourcePaths = Object.fromEntries(Object.entries({
     core: 'storage/cache-core.js',
     stub: 'core/global-fix-components/stub-factory.js',
     manager: 'wiki/wiki-manager/wiki-manager.js'
-}).map(([key, file]) => [key, fs.readFileSync(path.join(root, scraper, file), 'utf8')]));
+}).map(([key, file]) => [key, path.join(root, scraper, file)]));
+const sources = Object.fromEntries(Object.entries(sourcePaths).map(([key,file])=>[key,fs.readFileSync(file,'utf8')]));
 const data = { searchResults: { sample: { value: 7 } } };
 const cache = { entryResults: { sample: { value: 9 } } };
 function fixture() {
@@ -24,7 +25,7 @@ function fixture() {
         CCMaintenance: { init() { calls.push('maintenance'); } }
     };
     sandbox.window = sandbox; vm.createContext(sandbox);
-    const load = name => vm.runInContext(sources[name], sandbox, { filename: name + '.js' });
+    const load = name => vm.runInContext(sources[name], sandbox, { filename: sourcePaths[name] });
     load('stub'); load('core');
     return { sandbox, calls, pending, load };
 }

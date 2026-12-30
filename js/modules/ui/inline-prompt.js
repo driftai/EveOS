@@ -52,6 +52,8 @@ window.EveInlinePrompt = (function () {
      */
     function show(opts) {
         opts = opts || {};
+        // A replacement owns the single overlay; settle the prior request first.
+        if (_resolve) dismiss();
         var overlay = getOrCreateOverlay();
         var box = overlay.querySelector('.eve-inline-prompt-box');
         var labelEl = document.getElementById('eve-inline-prompt-label');
@@ -62,7 +64,7 @@ window.EveInlinePrompt = (function () {
         if (labelEl) labelEl.textContent = opts.label || 'Enter value:';
         if (input) {
             input.type = opts.type || 'text';
-            input.value = opts.value || '';
+            input.value = opts.value == null ? '' : String(opts.value);
             input.placeholder = opts.placeholder || '';
             if (opts.min !== undefined && opts.min !== null && opts.min !== '') input.min = String(opts.min);
             else input.removeAttribute('min');
@@ -99,13 +101,12 @@ window.EveInlinePrompt = (function () {
 
         overlay.classList.add('is-visible');
 
-        // Focus and select input
-        setTimeout(function () {
-            if (input) { input.focus(); input.select(); }
-        }, 50);
-
         return new Promise(function (resolve) {
             _resolve = resolve;
+            // A closed/replaced prompt must not take focus back from its caller.
+            setTimeout(function () {
+                if (_resolve === resolve && input) { input.focus(); input.select(); }
+            }, 50);
 
             // Clean up old listeners
             var newOk = okBtn.cloneNode(true);

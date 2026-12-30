@@ -167,7 +167,7 @@ window.EveLibrary.SearchModules = window.EveLibrary.SearchModules || {};
             }
             if (selection.startsWith('child:')) {
                 const childId = String(selection.slice('child:'.length) || '').trim();
-                if (!childId || !nodeMap.has(childId)) {
+                if (!childId || nodeMap.get(childId)?.parentId !== currentFolderId) {
                     return { mode: 'self', folderId: currentFolderId, workspaceId, folderView, nodeMap, childrenMap };
                 }
                 currentFolderId = childId;

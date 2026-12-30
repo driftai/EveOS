@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
-from observation_ranges import positive_ranges, source_matches_observation
+from observation_ranges import positive_ranges, source_matches_observation, verified_node_sources
 
 COMMAND = 'observe'
 SCHEMA = 'eveos.dex.execution-observations.v1'
@@ -160,7 +160,10 @@ def js_ranges(root, folders):
     ranges, root = {}, Path(root).resolve()
     for folder in folders:
         for name in [folder] if str(folder).endswith('.json') else glob.glob(os.path.join(folder, '*.json')):
+            if Path(name).name.startswith('sources-node-'): continue
+            verified = verified_node_sources(name)
             for script in json.loads(Path(name).read_text()).get('result', []):
+                if verified is not None and str(script.get('scriptId')) not in verified: continue
                 url = script.get('url') or ''
                 if url.startswith('file://'):
                     parts = urlsplit(url)

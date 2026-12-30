@@ -1,4 +1,4 @@
-﻿window.EveLibrary = window.EveLibrary || {};
+window.EveLibrary = window.EveLibrary || {};
 window.EveLibrary.UIModules = window.EveLibrary.UIModules || {};
 (function () {
     if (window.EveLibrary.UIModules.createPanelWorkflowPanelHelpers) return;
@@ -106,7 +106,9 @@ window.EveLibrary.UIModules = window.EveLibrary.UIModules || {};
                 const childNodes = childrenMap.get(currentFolderId) || [];
                 if (!childNodes.length) break;
                 const step = chain[depth] && typeof chain[depth] === 'object' ? chain[depth] : {};
-                const selected = String(step.selection || 'self');
+                const requested = String(step.selection || 'self');
+                const selected = requested.startsWith('child:') &&
+                    !childNodes.some(node => 'child:' + node.id === requested) ? 'self' : requested;
                 controls.push({
                     type: 'branch',
                     folderId: currentFolderId,
@@ -125,7 +127,7 @@ window.EveLibrary.UIModules = window.EveLibrary.UIModules || {};
                 });
                 if (!selected.startsWith('child:')) break;
                 const nextFolderId = String(selected.slice('child:'.length) || '').trim();
-                if (!nextFolderId || !nodeMap.has(nextFolderId)) break;
+                if (!nextFolderId || nodeMap.get(nextFolderId)?.parentId !== currentFolderId) break;
                 currentFolderId = nextFolderId;
             }
             return { controls, hasFolders: true, expanded: !!folderView?.expanded };

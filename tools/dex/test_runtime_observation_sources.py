@@ -12,6 +12,40 @@ import execution_observations as eo
 
 @unittest.skipUnless(shutil.which('node'), 'Node required')
 class RuntimeObservationSources(unittest.TestCase):
+    def test_node_vm_rejects_changed_source_at_matching_filename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root/'real.js').write_text('globalThis.value=1;')
+            (root/'forged.js').write_text('globalThis.value=2;')
+            (root/'module.cjs').write_text('module.exports=7;')
+            (root/'module.mjs').write_text('export const value=8;')
+            (root/'worker.cjs').write_text("require('node:worker_threads').parentPort.postMessage(9);")
+            (root/'forged-script.js').write_text('globalThis.value=4;')
+            (root/'probe.cjs').write_text(r"""
+const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const assert=require('node:assert/strict');
+for (const [name,source] of [['real.js',fs.readFileSync('real.js','utf8')],['forged.js','globalThis.value=3;']]) {
+ const context={};
+ vm.runInNewContext(source,context,{filename:path.resolve(name)});
+ assert.equal(context.value,name==='real.js'?1:3);
+}
+assert.equal(require('./module.cjs'),7);
+new vm.Script('globalThis.value=5;',{filename:path.resolve('forged-script.js')}).runInNewContext({});
+(async()=>{
+ assert.equal((await import('./module.mjs')).value,8);
+ const {Worker}=require('node:worker_threads');
+ const worker=new Worker(path.resolve('worker.cjs'));
+ assert.equal(await new Promise((resolve,reject)=>{worker.once('message',resolve);worker.once('error',reject)}),9);
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+            code, _, ranges = eo.run(str(root), ['node','probe.cjs'])
+            self.assertEqual(code, 0)
+            self.assertTrue(eo.executed(ranges.get('real.js', []),0))
+            self.assertTrue(eo.executed(ranges.get('module.cjs', []),0))
+            self.assertNotIn('forged.js', ranges)
+            self.assertNotIn('forged-script.js', ranges)
+            self.assertTrue(eo.executed(ranges.get('module.mjs', []),7))
+            self.assertTrue(eo.executed(ranges.get('worker.cjs', []),0))
     def test_extension_package_and_source_must_both_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

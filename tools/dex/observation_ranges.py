@@ -1,7 +1,7 @@
 """Normalize independent captures and bind observations to exact Git source bytes."""
 
 from heapq import heappop, heappush
-import hashlib
+import hashlib, json, re
 from pathlib import Path
 
 
@@ -42,3 +42,17 @@ def source_matches_observation(root, snap, path, js):
                                     raw.decode('utf-8-sig'), normalized.decode('utf-8-sig'))
         js[path] = [(s, e, c) for c, s, e in translated]
     return True
+
+
+def verified_node_sources(filename):
+    """Return exact Inspector-bound IDs for a Node V8 coverage file."""
+    path = Path(filename)
+    match = re.fullmatch(r'coverage-(\d+)-\d+-(\d+)\.json', path.name)
+    if not match:
+        return None
+    try:
+        source = path.with_name('sources-node-%s-%s.json' % match.groups())
+        rows = json.loads(source.read_text(encoding='utf8'))
+        return set(rows) if isinstance(rows, list) and all(isinstance(row,str) for row in rows) else set()
+    except (OSError, ValueError):
+        return set()

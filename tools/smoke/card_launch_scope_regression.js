@@ -29,7 +29,7 @@ const window={eveState:state,EveBookmarkFolders:{getScopedNodes:(ws,cat)=>nodes}
     getCardLaunchUrl:(raw)=>/^https:\/\//.test(raw)?raw:'',saveConfig:()=>{saves++;},
     EveFolderViewV2:{getFolderScopedLinkIds:()=>['b','c']},launchCategory:(...args)=>{launched=args;}};
 const document={getElementById:()=>null};
-vm.runInNewContext(source,{window,document,console});
+vm.runInNewContext(source,{window,document,console},{filename:file});
 const api=window.EveCardLaunchScope;
 const ids=arr=>arr.map(x=>x.id).sort().join(',');
 const input=(mode,descendants=false,excluded={})=>({mode,descendants,excluded});

@@ -26,7 +26,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/library/stats/stats-renderer.actions.js?v=8d84b717c683",
     "js/modules/features/library/stats/stats-renderer.js?v=afb41669a23e",
     "js/modules/features/library/library-ui.forms.js?v=adc02ae612e0",
-    "js/modules/features/library/library-ui.panels.workflow.panel.js?v=5560a03e4aab",
+    "js/modules/features/library/library-ui.panels.workflow.panel.js?v=cf9cd9353b9e",
     "js/modules/features/library/library-ui.panels.workflow.actions.js?v=e8d3f76e3304",
     "js/modules/features/library/library-ui.panels.workflow.js?v=13c4f47e4b8b",
     "js/modules/features/library/library-ui.panels.backups.js?v=2a9341f48d44",

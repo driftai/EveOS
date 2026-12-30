@@ -353,7 +353,7 @@ const vmContext = vm.createContext(context);
 function loadScript(relPath) {
     const fullPath = path.join(repoRoot, relPath);
     const code = fs.readFileSync(fullPath, 'utf8');
-    vm.runInContext(code, vmContext);
+    vm.runInContext(code, vmContext, { filename: fullPath });
 }
 
 (async () => {
