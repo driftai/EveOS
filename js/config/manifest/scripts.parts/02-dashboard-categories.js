@@ -57,7 +57,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/ui/dashboard/unidex-view.stages.renderers.entries.js?v=00874a8edbc5",
     "js/modules/ui/dashboard/unidex-view.stages.renderers.js?v=06476d8a1b1e",
     "js/modules/ui/dashboard/unidex-view.stages.js?v=2898984b5ed8",
-    "js/modules/ui/dashboard/unidex-view.core.helpers.index.js?v=b59352e06865",
+    "js/modules/ui/dashboard/unidex-view.core.helpers.index.js?v=c7d7a2768f45",
     "js/modules/ui/dashboard/unidex-view.core.helpers.state.js?v=884b97577caf",
     "js/modules/ui/dashboard/unidex-view.core.helpers.format.js?v=0354de3cf682",
     "js/modules/ui/dashboard/unidex-view.core.helpers.js?v=3ab5d09dbfd2",

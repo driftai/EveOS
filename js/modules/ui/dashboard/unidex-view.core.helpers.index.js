@@ -37,16 +37,22 @@ window.UnidexViewModules = window.UnidexViewModules || {};
             const indexApi = getDatapackIndexApi();
             if (!indexApi || (typeof indexApi.ensureFresh !== 'function' && typeof indexApi.rebuild !== 'function')) return;
             if (state.datapackIndexWarmPromise) return;
+            // The caller already paints the fallback. An allowStale promise resolves
+            // immediately with the old index, so repainting on it creates a frame loop.
             const warmPromise = typeof indexApi.ensureFresh === 'function'
-                ? indexApi.ensureFresh({ reason: 'unidex-summary', allowStale: true, deferMs: 1400 })
+                ? indexApi.ensureFresh({ reason: 'unidex-summary' })
                 : indexApi.rebuild({ reason: 'unidex-summary' });
             state.datapackIndexWarmPromise = Promise.resolve(warmPromise)
+                .then(function () {
+                    const config = window.eveState?.config || window.config;
+                    if (config?.viewMode !== 'unidex' || indexApi !== getDatapackIndexApi()) return;
+                    if (hasUsableDatapackSnapshot(indexApi) && typeof renderDashboard === 'function') renderDashboard();
+                })
                 .catch(function () {
                     // Keep raw-link fallback active if the datapack spine is not ready.
                 })
                 .finally(function () {
                     state.datapackIndexWarmPromise = null;
-                    if (typeof renderDashboard === 'function') renderDashboard();
                 });
         }
         function getDatapackStructureSummary() {
