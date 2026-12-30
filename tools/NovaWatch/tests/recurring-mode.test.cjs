@@ -259,3 +259,30 @@ test('24-hour cap, authenticated in-place extension, fresh quiet, and live resou
  a.throws(()=>f.cmd('extend-mission',{additionalMinutes:1,additionalAttempts:0}),/unexpired/);
 });
 
+test('a new owned run fences the last gesture, even after the reservation',async()=>{
+ let active=false,allowed,f;
+ f=fixture({readWork:()=>active?{state:'waiting'}:null,reserve:async(ticket,gate)=>{
+   active=true;allowed=gate(f.s);
+   return {key:ticket.key,outcome:'not-submitted',gestureAttempted:false};
+ }});
+ f.select();f.enable();await f.sample(120000);
+ a.equal(allowed,false);
+});
+test('a terminal qualifier wakes once and keeps the approved objective out of repeat messages',async()=>{
+ let work=null,n=0;
+ const message='Original objective at stale baseline '+ 'x'.repeat(1300);
+ const f=fixture({defaults:{message,durationMinutes:90,attemptLimit:5,attemptCeiling:5},readWork:()=>work});
+ f.select();f.enable();await f.sample(120000);
+ a.ok(f.calls[0].renderMessage().startsWith(message));
+ work={id:'run',state:'waiting'};
+ a.equal((await f.sample(1800000)).attemptsUsed,1);
+ work={id:'run',state:'ready',reason:'qualification result ready: HELD',acknowledge(){n++;work={id:'run',state:'settled'};}};
+ await f.sample(1000);await f.sample(150000);
+ a.equal(f.calls.length,2);a.equal(n,1);
+ const wake=f.calls[1].renderMessage();
+ a.match(wake,/Current-Mission\.txt.*HELD/);a.doesNotMatch(wake,/stale baseline/);
+ a.ok(wake.length<800);a.equal(f.mode.snapshot().settings.message,message);
+ f.mode.interlock('Stopped from local dashboard');work={id:'new',state:'ready'};
+ a.equal((await f.sample(240000)).attemptsUsed,2);
+});
+

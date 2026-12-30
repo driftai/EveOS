@@ -9,7 +9,7 @@ function showManualSend(){
     ?changed?'Save the edited message before sending.':'Send Now sends the saved message to the locked chat. It does not wait for inactivity.'
     :'Send Now is unavailable. '+(sendState?.sendHold??'No manual send is armed.');
 }
-function show(s) {
+function show(s,revision) {
   if (first) {
     el('route').value = s.target.origin; first = false;
   }
@@ -19,7 +19,6 @@ function show(s) {
     el('mission-hold').value=s.missionHold;
     editRevision=s.settingsRevision;
   }
-  el('auto-setting').textContent=s.recurring?.productionSending?'Recurring authorization active. Quiet is not verified inactivity.':'Recurring automatic sending is off.';
   el('connection').textContent = s.bridgeConnected ? 'Nexus connected' + (s.exactTargetSelected ? ' · exact tab matched' : '') : 'Nexus not connected';
   const observation=s.monitoring&&s.exactTargetSelected?s.exactObservation:null;
   const cue=s.webBrowserCue;
@@ -69,7 +68,7 @@ function show(s) {
   el('heuristic-eligibility').textContent=s.inactivityDecision?.review
     ? (armed?'Review threshold met. The separate recurring timer and send safeguards still apply.':'Quiet threshold met for review only; no attempt is armed.')
     : 'Quiet threshold not met. Verified inactivity remains unestablished.';
-  showRecurring(s.recurring);
+  showRecurring(s.recurring,revision);
   sendState=s;showManualSend();
   const adjudication=s.inactivityDecision;
   const inspect=s.monitoring&&s.target.origin==='web'&&adjudication?.code!=='monitor-off'&&!!adjudication;
@@ -95,12 +94,13 @@ function show(s) {
 async function update(path, body) {
   if (busy) return;
   busy = true;
+  const revision=controlRevision;
   try {
     const response = await fetch(path, body ? {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {});
     const result = await response.json();
     if (!response.ok) throw Error(result.error);
     if(path==='/api/settings')dirty=false;
-    show(result);
+    show(result,revision);
     if (body) el('feedback').textContent = 'Applied.';
   } catch (error) { el('feedback').textContent = error.message; }
   finally { busy = false; }
@@ -123,8 +123,13 @@ let recurringDirty=new Set(),rBusy=false,rVersion,startRefresh,awaitingOwner=nul
 const rInputs={thresholdSeconds:'recurring-threshold',durationMinutes:'recurring-duration',attemptLimit:'recurring-budget',attemptCeiling:'recurring-ceiling',message:'recurring-message'};
 const hasTechnicalDeliveryHold=r=>r?.deliveryDisposition==='unresolved'||r?.phase==='uncertain';
 const technicalDeliveryNotice='Technical delivery hold: reconcile the previous send without retrying it. Windows approval cannot clear this hold.';
-function showRecurring(r){
-  if(!r)return;
+let controlRevision=0;
+function showRecurring(r,revision=controlRevision){
+  if(!r||revision!==controlRevision)return;
+  el('auto-setting').textContent=hasTechnicalDeliveryHold(r)
+    ?'Automatic sending is off. Delivery unresolved. No retry.'
+    :r.productionSending?'Recurring authorization active. Quiet is not verified inactivity.'
+    :'Recurring automatic sending is off.'+(r.missionState==='unfinished'?' Mission unfinished.':'');
   if(awaitingOwner){
     if(r.pendingOwner)awaitingOwner.seenPending=true;
     else if(awaitingOwner.seenPending||r.scopeVersion!==awaitingOwner.version){
@@ -242,7 +247,7 @@ for(const button of document.querySelectorAll('[data-recurring]'))button.onclick
       return;
     }
     if(action==='set')recurringDirty.clear();
-    showRecurring(r); el('recurring-feedback').textContent=action==='start-mission'?'Mission started.':'Applied to recurring settings.';
+    showRecurring(r,++controlRevision); el('recurring-feedback').textContent=action==='start-mission'?'Mission started.':'Applied to recurring settings.';
     if(r.delegationToken)el('recurring-issued-key').textContent='Give this key only to '+body.delegate+': '+r.delegationToken;
   }catch(error){el('recurring-feedback').textContent=error.message;}finally{rBusy=false;}
 };

@@ -294,7 +294,7 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
     }
     throw Error('Unknown recurring control');
   }
-  function assess(s){
+  function assess(s,work){
     if(!['counting','attempting','budget-spent'].includes(phase))return false;
     closeExpired();
     if(phase==='expired')return false; if(phase==='budget-spent'&&allocated===ceiling)return false;
@@ -308,7 +308,7 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
     if(s.draftClear!==true||s.pendingDelivery!==false){if(s.draftPresent===true)draftDelayed=true;
       lastWait=s.pendingDelivery!==false?'delivery reconciliation':s.draftPresent===true?'draft':'composer check';
       reason=s.pendingDelivery!==false?'Waiting for delivery reconciliation':s.draftPresent===true?'Draft protected; waiting for an empty composer':'Waiting for a fresh, clear composer check';return false;}
-    const work=phase==='counting'?readWork():null;
+    if(work?.state==='settled'){lastWait='settled qualification';reason='Qualification already delivered. Waiting for new work.';return false;}
     if(work?.state==='waiting'){lastWait='owned qualification';reason='Waiting locally for qualification; no continuation attempt consumed';return false;}
     if(work?.state==='ready')lastWait=work.reason;
     if(clock()-timerStartedAt<cfg.thresholdSeconds*1000){reason='Counting down to next continuation';return false;}
@@ -318,17 +318,23 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
   }
   async function tick(s){
     closeExpired();
-    if(pending||!assess(s)||retryAt!==null&&clock()<retryAt)return snapshot();
+    if(pending||phase!=='counting'&&phase!=='budget-spent')return snapshot();
+    const readyWork=readWork(armedAt);
+    if(!assess(s,readyWork)||retryAt!==null&&clock()<retryAt)return snapshot();
     if(used>=allocated)return stop('budget-spent','Attempt budget reached');
     const expectedVersion=scopeVersion, ordinal=++used, oldArm=armId, expected=bind;
-    const base=cfg.message, readyWork=readWork();
+    const base=receipt&&cfg.message.length>DEFAULTS.message.length
+      ?'Resume the same approved mission from Current-Mission.txt and its latest checkpoint. Reconcile any qualifier first. Keep all original instructions and holds.'
+      :cfg.message;
     const observed={threshold:cfg.thresholdSeconds,elapsedSeconds:Math.floor((clock()-timerStartedAt)/1000),priorDelivery:deliveryDisposition==='confirmed'?'confirmed':'none',wait:lastWait,hadDraft:draftDelayed};
     const ticket={key:oldArm+':'+ordinal,ordinal,armId:oldArm,limit:ceiling,binding:expected,mission,message:cfg.message,renderMessage:()=>autoMessage(base,observed),expires,initialExpires,armedAt,firstExtensionAt,reservedAt:clock()};
     pending=ticket;phase='attempting';reason='Checking final reservation';deliveryDisposition='reserving';
     pending.version=expectedVersion;
     let gateUsed=false,result;
     try{result=await owner.reserveExact(ticket,latest=>{
-      if(gateUsed||scopeVersion!==expectedVersion||!same(latest?.binding,expected)||!assess(latest))return false;
+      const currentWork=readWork(armedAt);
+      if(gateUsed||scopeVersion!==expectedVersion||!same(latest?.binding,expected)||!assess(latest,currentWork)||
+        currentWork?.id!==readyWork?.id||currentWork?.reason!==readyWork?.reason)return false;
       gateUsed=true;deliveryDisposition='checking-receipt';reason='Checking for the exact delivery receipt (read-only; no retry)';return true;
     });}catch{}
     if(pending!==ticket)return snapshot();
@@ -364,7 +370,7 @@ function createRecurring({loadOwnerDigest=()=>null,audit=()=>{},clock=Date.now,
     deliveryDisposition='confirmed';retryAt=null;draftDelayed=false;lastWait='none';receipt=result.messageId;
     if(scopeVersion!==expectedVersion)return snapshot();
     if(clock()>=expires)return stop('expired','Authorization expired after receipt');
-    readyWork?.acknowledge?.();
+    if(readyWork?.acknowledge?.()===false)return stop('stopped','Delivery confirmed but local settlement failed. Reconcile before resuming.');
     if(used>=allocated)return stop('budget-spent','Attempt budget reached');
     // Start the next interval only after an exact confirmed receipt, never from a send attempt.
     timerStartedAt=clock();phase='counting';reason='Delivery confirmed; quiet timer restarted';

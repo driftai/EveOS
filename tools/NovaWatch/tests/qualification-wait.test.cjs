@@ -77,3 +77,37 @@ test('a redirected report directory outside the owned root cannot resolve a wait
  t.mock.method(fs,'realpathSync',name=>name===parent?path.join(os.tmpdir(),'another-root'):resolve(name));
  assert.equal(f.read(),null);
 });
+
+function registered(t){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'novawatch-linked-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const directory=path.join(dir,'private'),worktree=path.join(dir,'diagnostics','checkout');
+ const report='data/runtime/smoke-results/timed-qualification/affected-20261230T122000123456Z/report.json';
+ const target=path.join(worktree,report);
+ fs.mkdirSync(directory);fs.mkdirSync(path.dirname(target),{recursive:true});
+ let now=Date.now();
+ const state={version:2,id:randomUUID(),worktree,pid:12345,head:'a'.repeat(40),tree:'b'.repeat(40),
+   registeredAt:now,deadline:now+7200000,report,state:'running'};
+ const write=(extra={})=>fs.writeFileSync(path.join(directory,'qualification-wait.json'),JSON.stringify({...state,...extra}));
+ const make=()=>createQualificationWait({directory,clock:()=>now,processAlive:()=>true,
+   approved:r=>r.worktree===worktree&&r.head===state.head&&r.tree===state.tree});
+ const finish=(extra={})=>{
+   const raw=JSON.stringify({schema:'eveos.timed-qualification.v3',profile:'affected',status:'HELD',
+     inputSourceMaterial:{head:state.head,tree:state.tree},...extra});
+   fs.writeFileSync(target,raw);
+   write({state:'exited',reportSha256:require('node:crypto').createHash('sha256').update(raw).digest('hex')});
+ };
+ write();return {read:make(),make,write,finish,target,advance:ms=>now+=ms,start:now};
+}
+test('linked qualification fences foreign roots, stale PID and wrong source or bytes',t=>{
+ const f=registered(t);
+ assert.equal(f.read().state,'waiting');
+ f.write({worktree:path.dirname(f.target)});assert.equal(f.read(),null);
+ f.write({report:'../report.json'});assert.equal(f.read(),null);
+ f.write();f.advance(100000);assert.match(f.read().reason,/heartbeat/);
+ f.finish({inputSourceMaterial:{head:'c'.repeat(40)}});assert.match(f.read().reason,/mismatch/);
+ f.finish();fs.appendFileSync(f.target,' ');assert.match(f.read().reason,/mismatch/);
+ f.finish();const held=f.read();assert.match(held.reason,/HELD/);
+ held.acknowledge();assert.equal(f.make()().state,'settled');
+ assert.equal(f.make()(f.start+1),null);
+});

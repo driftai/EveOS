@@ -243,3 +243,19 @@ test('staged dashboard serves recurring controls and authenticates audited owner
  a.equal((await request(url,{action:'approve-resolve',requestId:ownerHold.id})).code,409);
 });
 
+test('the same dashboard render clears active status on stop and rejects an older poll',()=>{
+ const elements=new Map(),el=id=>{if(!elements.has(id))elements.set(id,{value:'',addEventListener(){}});return elements.get(id);};
+ const ctx={document:{getElementById:el,querySelectorAll:()=>[],querySelector:()=>({})},
+   fetch:()=>new Promise(()=>{}),setInterval(){},addEventListener(){}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','panel.js'),'utf8'),ctx);
+ const active={phase:'counting',scopeVersion:4,settings:{},productionSending:true,missionState:'unfinished'};
+ ctx.showRecurring(active);a.match(el('auto-setting').textContent,/active/);
+ const stopped={...active,phase:'stopped',productionSending:false,scopeVersion:5};
+ vm.runInNewContext('++controlRevision',ctx);
+ ctx.showRecurring(stopped);ctx.showRecurring(active,0);
+ a.match(el('auto-setting').textContent,/off.*unfinished/i);
+ a.match(el('recurring-state').textContent,/^stopped/);
+ ctx.showRecurring({...stopped,deliveryDisposition:'unresolved'});
+ a.match(el('auto-setting').textContent,/unresolved/i);
+});
+
