@@ -49,6 +49,11 @@ class ExecutionObservations(unittest.TestCase):
         (root / 'frame-host.js').write_text('original();')
         (root / 'assets').mkdir()
         (root / 'assets/api.js').write_text('other();')
+        for directory in ('tools/World-Book/app', 'tools/World-Book/tools/World-Portal'):
+            folder = root / directory / 'assets/js'
+            folder.mkdir(parents=True)
+            (folder / 'viewer.js').write_text(directory.split('/')[-1] + '();')
+            (folder / 'both.js').write_text('shared();')
         for folder in (piano, root / 'assets'):
             (folder / 'shared.js').write_text('same();')
         module = root / 'node_modules/playwright'
@@ -72,6 +77,11 @@ const page = Object.assign(new (require('node:events').EventEmitter)(), {
         entry('http://localhost:9000/assets/app.js', undefined, 5),
         entry('https://example.test/assets/app.js', 'play();\r\n', 6),
         entry('http://localhost:9000/assets/shared.js', 'same();', 8),
+        entry('http://localhost:9000/assets/js/viewer.js?q=3', 'app();', 13),
+        entry('http://127.0.0.1:9000/assets/js/viewer.js', 'World-Portal();', 14),
+        entry('http://localhost:9000/assets/js/viewer.js', 'stale();', 15),
+        entry('http://localhost:9000/assets/js/both.js', 'shared();', 16),
+        entry(require('path').resolve('frame-host.js'), 'changed();', 17),
         entry('http://localhost:9000/js/dashboard.js', 'boot();', 7)
       ];
     }
@@ -128,6 +138,9 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
         self.assertNotIn('assets/app.js', js)
         self.assertNotIn('assets/shared.js', js)
         self.assertNotIn('tools/Piano-Auto-Player/web/shared.js', js)
+        self.assertEqual(js.get('tools/World-Book/app/assets/js/viewer.js'), [(0, 6, 13)])
+        self.assertEqual(js.get('tools/World-Book/tools/World-Portal/assets/js/viewer.js'), [(0, 6, 14)])
+        self.assertFalse(any(p.endswith(('both.js', 'frame-host.js')) for p in js))
 
     @unittest.skipUnless(shutil.which('node'), 'Node required')
     def test_explicit_page_close_flushes_once_before_browser_close(self):
@@ -154,6 +167,7 @@ exports.chromium = { launch: async () => ({ contexts: () => [ctx], newPage: asyn
         source = ('function initialOnly(){ return 17 }\nfunction onClick(){ return 19 }\n'
                   'function unused(){ return -1 }\nwindow.first = initialOnly();\n')
         (root / 'first.js').write_bytes(source.encode())
+        (root / 'local injected.js').write_bytes(b'function injected(){ return 23 }\nwindow.localTest = injected();')
         (root / 'probe.cjs').write_text(r"""
 const { chromium } = require('node:module').createRequire(process.argv[2])('playwright');
 const assert = require('node:assert/strict');
@@ -173,6 +187,8 @@ const assert = require('node:assert/strict');
           '<button onclick="window.second=onClick()">Go</button>' });
     });
     await page.goto('http://localhost:32109/', { timeout: 8000 });
+    await page.addScriptTag({ path: require('path').resolve('local injected.js') });
+    assert.equal(await page.evaluate(() => window.localTest), 23);
     const frame = page.frames()[1];
     await (await context.newCDPSession(frame)).detach(); // Require a separate Chromium target.
     assert.equal(await frame.evaluate(() => window.started), 5);
@@ -189,6 +205,7 @@ const assert = require('node:assert/strict');
         code, _, js = eo.run(str(root), ['node', 'probe.cjs', str(modules.parent / 'package.json')])
         self.assertEqual(code, 0)
         self.assertIn((0, boot.index('\n'), 1), js.get('boot.js', []))
+        self.assertIn((0, len('function injected(){ return 23 }'), 1), js.get('local injected.js', []))
         counts = {a: count for a, _, count in js.get('first.js', [])}
         self.assertGreater(counts.get(source.index('function initialOnly'), 0), 0)
         self.assertGreater(counts.get(source.index('function onClick'), 0), 0)

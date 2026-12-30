@@ -5,7 +5,7 @@ if (OUT) {
   const pages = new WeakMap(); let n = 0;
   const start = (page) => {
     if (pages.has(page) || !page.coverage) return pages.get(page)?.ready;
-    const main = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: false }).catch(() => {});
+    const main = page.coverage.startJSCoverage({ resetOnNavigation: false, reportAnonymousScripts: true }).catch(() => {});
     const frames = new Map();
     const observe = frame => {
       if (!frame.parentFrame() || frames.has(frame) || !localURL(frame.url())) return;
@@ -146,31 +146,41 @@ if (OUT) {
       finally { await root.detach().catch(() => {}); }
     };
   };
-  // The Piano server mounts its web directory at /assets/ on a variable port.
-  // Other loopback services share that URL space. Only credit a unique source match.
+  const matchesSource = (file, source) => {
+    const prefix = path.resolve(ROOT) + path.sep;
+    try {
+      return !!source && path.resolve(file).startsWith(prefix) && fs.realpathSync(file).startsWith(prefix)
+        && fs.readFileSync(file, 'utf8') === source;
+    } catch (_) { return false; }
+  };
+  // Loopback services share URL paths and use variable ports. Require one exact source.
   const assetFile = (name, source) => {
-    if (!source) return null;
-    const matches = ['assets', 'tools/Piano-Auto-Player/web'].map(dir => path.join(ROOT, dir, name))
-      .filter(file => {
-        try { return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === source; }
-        catch (_) { return false; }
-      });
+    const dirs = name.startsWith('js/')
+      ? ['assets', 'tools/World-Book/app/assets', 'tools/World-Book/tools/World-Portal/assets']
+      : ['assets', 'tools/Piano-Auto-Player/web'];
+    const matches = dirs.map(dir => path.join(ROOT, dir, name)).filter(file => matchesSource(file, source));
     return matches.length === 1 ? matches[0] : null;
   };
   const toFile = ({ url, source }, verify) => {
     try {
+      // Playwright addScriptTag({path}) appends a source label, preserving every earlier offset.
+      // V8 leaves the URL empty for a label containing spaces.
+      if (!url || path.isAbsolute(url)) {
+        const label = /\n\/\/# sourceURL=([^\r\n]+\.[cm]?js)$/i.exec(source);
+        if (!label || (url && url !== label[1]) || !path.isAbsolute(label[1])) return null;
+        return matchesSource(label[1], source.slice(0, label.index)) ? label[1] : null;
+      }
       if (!localURL(url)) return null;
       const u = new URL(url);
       let file;
       if (u.protocol === 'file:') file = require('url').fileURLToPath(u);
       else {
         const pathname = decodeURIComponent(u.pathname);
-        const asset = /^\/assets\/([\w.-]+\.m?js)$/i.exec(pathname);
+        const asset = /^\/assets\/((?:js\/(?:[\w-]+\/)*)?[\w.-]+\.[cm]?js)$/i.exec(pathname);
         if (asset) return assetFile(asset[1], source);
         file = path.join(ROOT, pathname);
       }
-      if (verify && (!path.resolve(file).startsWith(path.resolve(ROOT) + path.sep)
-          || fs.readFileSync(file, 'utf8') !== source)) return null;
+      if (verify && !matchesSource(file, source)) return null;
       return file;
     } catch (_) { return null; }
   };
