@@ -88,7 +88,7 @@ class Repin(unittest.TestCase):
     def test_stage_preserves_historical_qualification_and_reader_pins(self):
         root, old = self.repo()
         names = ('tools/dex/current_asset_audit.py', 'tools/dex/markdown_reference_evidence.py',
-                 'tools/dex/qualification_log_evidence.py', 'tools/qualification/eveos_qualification_manifest.py')
+                 'tools/dex/qualification_log_evidence.py', 'tools/dex/test_qualification_event_bus.py', 'tools/qualification/eveos_qualification_manifest.py')
         original = f"HISTORICAL = {{'source': '{old}'}}\n".encode()
         for name in names:
             target = root / name
