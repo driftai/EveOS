@@ -66,3 +66,54 @@ class FrontendCatalogTests(TestCase):
                 finally:
                     httpd.shutdown()
                     worker.join(3)
+
+    def test_http_cors_only_echoes_supported_local_origins(self):
+        from urllib.request import Request
+        accepted = ["null", "http://localhost", "http://localhost:8765", "http://127.0.0.1:8765"]
+        refused = ["https://localhost", "http://localhost.example.invalid", "http://127.0.0.10",
+                   "http://localhost@foreign.invalid", "http://localhost:99999", "http://localhost/path"]
+        with server.PianoHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+            worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+            worker.start()
+            try:
+                base = f"http://127.0.0.1:{httpd.server_port}/api/status"
+                for origin in accepted + refused:
+                    with self.subTest(origin=origin):
+                        request = Request(base, method="OPTIONS", headers={"Origin": origin})
+                        with urlopen(request, timeout=3) as response:
+                            self.assertEqual(response.status, 204)
+                            self.assertEqual(response.headers.get("Access-Control-Allow-Origin"), origin if origin in accepted else None)
+            finally:
+                httpd.shutdown()
+                worker.join(3)
+
+    def test_http_json_body_must_be_an_object(self):
+        from urllib.request import Request
+        from urllib.error import HTTPError
+        with server.PianoHTTPServer(("127.0.0.1", 0), server.Handler) as httpd:
+            worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+            worker.start()
+            try:
+                base = f"http://127.0.0.1:{httpd.server_port}/api/parse"
+                for raw in (b"null", b"[]", b'"text"', b"42", b"{invalid"):
+                    with self.subTest(raw=raw):
+                        request = Request(base, data=raw, headers={"Content-Type":"application/json"})
+                        with self.assertRaises(HTTPError) as rejected:
+                            urlopen(request, timeout=3)
+                        self.assertEqual(rejected.exception.code, 400)
+                        self.assertIn("error", json.load(rejected.exception))
+                with urlopen(Request(base,data=b'{"sheet":"a"}',headers={"Content-Type":"application/json"}), timeout=3) as valid:
+                    self.assertEqual(valid.status, 200)
+                    self.assertIsInstance(json.load(valid), dict)
+            finally:
+                httpd.shutdown()
+                worker.join(3)
+
+    def test_invalid_json_length_is_rejected_before_reading_request_stream(self):
+        from unittest.mock import Mock
+        handler = server.Handler.__new__(server.Handler)
+        handler.headers = {"Content-Length": "-1"}
+        handler.rfile, handler._json = Mock(), Mock()
+        self.assertIsNone(handler._read_json())
+        handler.rfile.read.assert_not_called()
+        self.assertEqual(handler._json.call_args.args[1], 400)

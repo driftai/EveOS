@@ -34,6 +34,18 @@ ALTERNATE_SOURCES = AlternateSourceFinder(ROOT)
 MEDIA_REFERENCE = MediaReferenceResolver()
 
 
+def _allowed_cors_origin(origin: str) -> bool:
+    if origin == "null":  # Existing file-origin EveOS integration.
+        return True
+    try:
+        parsed = urlparse(origin)
+        host, port = parsed.hostname, parsed.port
+        if parsed.scheme != "http" or host not in ("127.0.0.1", "localhost"):
+            return False
+        return origin == (f"http://{host}:{port}" if port is not None else f"http://{host}")
+    except ValueError:
+        return False
+
 class PianoHTTPServer(ThreadingHTTPServer):
     """Local UI server sized for the browser's parallel ES-module burst."""
 
@@ -46,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def end_headers(self) -> None:
         origin = str(self.headers.get("Origin") or "").strip()
-        if origin == "null" or origin.startswith(("http://127.0.0.1", "http://localhost")):
+        if _allowed_cors_origin(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
@@ -335,8 +347,14 @@ class Handler(BaseHTTPRequestHandler):
     def _read_json(self) -> dict | None:
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if length < 0:
+                raise ValueError("Negative body length")
             raw = self.rfile.read(length) if length else b"{}"
-            return json.loads(raw.decode("utf-8"))
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                self._json({"error": "JSON body must be an object."}, HTTPStatus.BAD_REQUEST)
+                return None
+            return payload
         except (ValueError, json.JSONDecodeError):
             self._json({"error": "Invalid JSON body."}, HTTPStatus.BAD_REQUEST)
             return None
