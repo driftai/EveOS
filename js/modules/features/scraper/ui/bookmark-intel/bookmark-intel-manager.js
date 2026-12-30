@@ -26,6 +26,7 @@
         message: 'Checking Bookmark Intel status...',
         lastChecked: 0
     };
+    let statusGeneration = 0;
     let isActionBusy = false;
     let isExpanded = false;
     let detachedWindow = null;
@@ -74,41 +75,44 @@
     }
 
     async function queryStatus() {
+        const generation = ++statusGeneration;
+        const publish = status => {
+            if (generation === statusGeneration) currentStatus = status;
+            return currentStatus;
+        };
         const bases = candidateControlBases();
         for (const base of bases) {
             const result = await fetchJsonWithTimeout(`${base}${STATUS_ENDPOINT}`, {}, 1800);
+            if (generation !== statusGeneration) return currentStatus;
             if (result.ok && result.data && typeof result.data.running === 'boolean') {
-                currentStatus = {
+                return publish({
                     running: !!result.data.running,
                     port: Number(result.data.port) || getPort(),
                     state: result.data.state || (result.data.running ? 'running' : 'stopped'),
                     message: result.data.message || (result.data.running ? 'Ready' : 'Stopped'),
                     lastChecked: Date.now()
-                };
-                return currentStatus;
+                });
             }
         }
 
         const directHealth = await fetchJsonWithTimeout(`${getServiceUrl()}${HEALTH_ENDPOINT.replace(/^\//, '')}`, {}, 1200);
         if (directHealth.ok && directHealth.data?.ok === true) {
-            currentStatus = {
+            return publish({
                 running: true,
                 port: getPort(),
                 state: 'running',
                 message: 'Bookmark Intel is running (direct response).',
                 lastChecked: Date.now()
-            };
-            return currentStatus;
+            });
         }
 
-        currentStatus = {
+        return publish({
             running: false,
             port: getPort(),
             state: 'stopped',
             message: 'Bookmark Intel service is stopped.',
             lastChecked: Date.now()
-        };
-        return currentStatus;
+        });
     }
 
     async function invokeControlAction(endpoint) {

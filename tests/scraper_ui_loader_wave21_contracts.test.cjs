@@ -318,3 +318,29 @@ test('Wiki export text stays literal and clipboard failure is not a successful c
     copied=true;nodes.get('export-copy-btn').onclick();
     assert.equal(notices.at(-1)[1],'success');
 });
+
+test('Page freeze recovery never sweeps unrelated persistence, media, or global timer IDs', () => {
+    const retained = new Map([['eve-state-fixture','personal'],['cache-fixture','backup'],['googleSearchEnabled','true']]);
+    let reset=0, globalPause=0, scopedPause=0, cancelledFrames=0, timersCleared=0, googleInit=0;
+    const outside={parentNode:{removeChild(){globalPause++;}}}, taskTimers=[];
+    const search={innerHTML:'search',getAnimations:()=>[{pause(){scopedPause++;}}]};
+    const results={innerHTML:'results',getAnimations:()=>[]};
+    const ctx={console:{log(){},warn(){},error(){}},localStorage:{get length(){return retained.size;},key:i=>[...retained.keys()][i],removeItem:key=>retained.delete(key)},
+        document:{readyState:'complete',getAnimations:()=>[{pause(){globalPause++;}}],querySelectorAll:sel=>sel.includes('video')||sel.includes('audio')?[{paused:false,pause(){globalPause++;}}]:[outside],
+            getElementById:id=>id==='google-searchbox-container'?search:id==='google-results-container'?results:null},
+        ModuleRegistry:{register(){},resetAll(){reset++;}},GoogleCSEEmbedded:{_initialized:true,init(){googleInit++;}},
+        requestAnimationFrame:()=>3,cancelAnimationFrame(){cancelledFrames++;},clearTimeout(){timersCleared++;},clearInterval(){timersCleared++;},
+        setTimeout:fn=>{taskTimers.push(fn);return taskTimers.length;}};
+    ctx.window=ctx;vm.createContext(ctx);
+    for(const file of ['components/pfr-ops.js','components/pfr-cse.js','page-freeze-recovery.js'])runFile(`js/modules/features/scraper/utils/page-freeze/${file}`,ctx);
+    const messages=[];ctx.PageFreezeRecovery.performGeneralRecovery({},msg=>messages.push(msg));
+    ctx.PageFreezeRecovery.performDeepRecovery(msg=>messages.push(msg));
+    for(const fn of taskTimers)fn();
+    assert.equal(retained.size,3);assert.equal(reset,0);assert.equal(globalPause,0);
+    assert.equal(cancelledFrames,0);assert.equal(timersCleared,0);assert.equal(scopedPause,1);
+    assert.equal(search.innerHTML,'');assert.equal(googleInit,1);
+    assert.match(messages[0],/not confirmed|manual/i);
+    assert.equal(ctx.PageFreezeRecovery.clearTimersOverThreshold(100),0);
+    ctx.PFRCSE=undefined;ctx.PageFreezeRecovery.performDeepRecovery(msg=>messages.push(msg));
+    assert.match(messages.at(-1),/Recovery failed/);assert.equal(retained.size,3);assert.equal(reset,0);
+});

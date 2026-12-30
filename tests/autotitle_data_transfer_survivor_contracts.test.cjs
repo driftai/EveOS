@@ -137,3 +137,42 @@ test('data-transfer modules bootstrap cold, guard importReady re-entry, and expo
         assert.equal(win.importDataFolderBrowserOnly, win.EveDataTransfer.importFullDataFromFolderBrowserOnly);
     }
 });
+
+test('Autotitle strategy deadline retires a transport that ignores AbortSignal', async () => {
+    const timers=new Map();let seq=0, finish, signal;
+    const {win}=loadInFreshVm(`${AT}/autotitle-core.helpers.js`, {
+        setTimeout(fn){timers.set(++seq,fn);return seq;},clearTimeout(id){timers.delete(id);}
+    });
+    const run=win.EveOS.Autotitle.RuntimeCore.createStrategyRunner('https://example.invalid/a');
+    const pending=run((_,current)=>{signal=current;return new Promise(resolve=>{finish=resolve;});},10);
+    await Promise.resolve();
+    [...timers.values()][0]();
+    const result=await Promise.race([pending,new Promise(resolve=>setImmediate(()=>resolve('still pending')))]);
+    finish({title:'Too late'});await pending;
+    assert.equal(signal.aborted,true);assert.equal(result,null,'deadline cannot wait for an abort-oblivious provider');
+    assert.equal(timers.size,0);
+    assert.equal((await run(async()=>({title:'Current'}),10)).title,'Current');assert.equal(timers.size,0);
+});
+
+test('Advanced Scraper does not start fallback after abort or parse a stale render', async () => {
+    let fetches=0,renders=0,finish,parses=0;
+    const early=new AbortController();early.abort();
+    const during=new AbortController();
+    const {win}=loadInFreshVm(`${AT}/strategies/scraper-engine.js`, {
+        window:{CORSProxyManager:{async fetch(){fetches++;during.abort();throw new DOMException('Aborted','AbortError');}},
+            BrowserEmulator:{_initialized:true,renderUrl:async()=>{renders++;return '';}}},
+        DOMParser:class {parseFromString(){parses++;throw Error('late metadata must not parse');}}
+    });
+    const fn=win.EveOS.Autotitle.Strategies.ScraperEngine;
+    assert.equal(await fn('https://example.invalid/a',early.signal),null);
+    assert.equal(fetches,0);assert.equal(renders,0);
+    assert.equal(await fn('https://example.invalid/a',during.signal),null);
+    assert.equal(fetches,1);assert.equal(renders,0);
+    win.CORSProxyManager.fetch=async()=>({ok:false});
+    win.BrowserEmulator.renderUrl=()=>{renders++;return new Promise(resolve=>{finish=resolve;});};
+    const late=new AbortController(), pending=fn('https://example.invalid/a',late.signal);
+    await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof finish,"function");late.abort();finish('<title>Stale</title>');
+    assert.equal(await pending,null);assert.equal(parses,0);assert.equal(renders,1);
+    win.BrowserEmulator.renderUrl=async()=>{renders++;return '';};
+    assert.equal(await fn('https://example.invalid/a'),null);assert.equal(renders,2,'ordinary failed proxy still falls back');
+});

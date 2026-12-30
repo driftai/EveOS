@@ -39,16 +39,20 @@ window.EveOS.Autotitle = window.EveOS.Autotitle || {};
 
             const runOnce = () => {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-                return Promise.resolve()
+                let timeoutId;
+                const deadline = new Promise(resolve => {
+                    timeoutId = setTimeout(() => { controller.abort(); resolve(null); }, timeoutMs);
+                });
+                const attempt = Promise.resolve()
                     .then(() => strategyFn(url, controller.signal))
+                    .then(result => controller.signal.aborted ? null : result)
                     .catch((error) => {
-                        if (error?.name !== 'AbortError') {
+                        if (!controller.signal.aborted && error?.name !== 'AbortError') {
                             console.warn('Autotitle strategy failed', error);
                         }
                         return null;
-                    })
-                    .finally(() => clearTimeout(timeoutId));
+                    });
+                return Promise.race([attempt, deadline]).finally(() => clearTimeout(timeoutId));
             };
 
             return (async () => {

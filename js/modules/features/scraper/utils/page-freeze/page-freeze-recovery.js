@@ -63,14 +63,12 @@ const PageFreezeRecovery = {
             // Stop intensive JavaScript operations via delegate
             this.stopIntensiveOperations();
 
-            // Clear any timeouts and intervals via delegate
-            this.clearTimersOverThreshold(100);
 
             // Show recovery notification with options
             const maxResets = config.maxConsecutiveResets || 3;
             if (!state || state.resetCount <= maxResets) {
                 if (showNotification) {
-                    showNotification('Page responsiveness has been restored. You can continue using the page.');
+                    showNotification('Search animations were paused. Page recovery is not confirmed; consider manual recovery.');
                 }
             } else {
                 // Show manual recovery options if we've exceeded automatic reset limit
@@ -96,58 +94,12 @@ const PageFreezeRecovery = {
         console.log('PageFreezeRecovery: Performing deep recovery');
 
         try {
-            // Reset all modules if ModuleRegistry is available
-            if (window.ModuleRegistry && typeof ModuleRegistry.resetAll === 'function') {
-                ModuleRegistry.resetAll();
+            // Use the existing CSE owner rather than resetting unrelated modules,
+            // clearing persistent data, or removing scripts outside its containers.
+            if (typeof window.PFRCSE?.recoverFromGoogleCSEFreeze !== 'function') {
+                throw new Error('CSE recovery owner unavailable');
             }
-
-            // Clear localStorage items related to state
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
-                if (key && (key.includes('state') || key.includes('cache') || key.includes('google'))) {
-                    localStorage.removeItem(key);
-                }
-            }
-
-            // Remove all dynamic scripts
-            document.querySelectorAll('script[src*="gstatic"], script[src*="googleapis"], script[src*="google"]').forEach(script => {
-                if (script.parentNode) {
-                    script.parentNode.removeChild(script);
-                }
-            });
-
-            // Clean up all Google elements
-            document.querySelectorAll('[class*="gsc-"], [id*="gsc-"], [class*="gs-"]').forEach(el => {
-                if (el.parentNode) {
-                    el.parentNode.removeChild(el);
-                }
-            });
-
-            // Reset containers
-            const searchContainer = document.getElementById('google-searchbox-container');
-            const resultsContainer = document.getElementById('google-results-container');
-
-            if (searchContainer) searchContainer.innerHTML = '';
-            if (resultsContainer) resultsContainer.innerHTML = '';
-
-            // Reinitialize everything after a delay
-            setTimeout(() => {
-                // Try to reload all modules if possible
-                if (window.ModuleLoader && typeof ModuleLoader.reloadModules === 'function') {
-                    ModuleLoader.reloadModules();
-                } else {
-                    // Otherwise just reinitialize Google CSE
-                    if (window.GoogleCSEEmbedded) {
-                        GoogleCSEEmbedded._initialized = false;
-                        GoogleCSEEmbedded.init();
-                    }
-                }
-
-                if (showNotification) {
-                    showNotification('Deep recovery complete. The page should now be responsive.');
-                }
-            }, 1000);
-
+            window.PFRCSE.recoverFromGoogleCSEFreeze(null, showNotification);
         } catch (error) {
             console.error('PageFreezeRecovery: Error during deep recovery:', error);
             if (showNotification) {
@@ -163,9 +115,7 @@ const PageFreezeRecovery = {
         if (window.PFROps) {
             PFROps.stopIntensiveOperations();
         } else {
-            // Fallback minimal implementation if module missing
-            const animations = document.getAnimations ? document.getAnimations() : [];
-            animations.forEach(animation => animation.pause());
+            console.warn("PageFreezeRecovery: no owned animation recovery available");
         }
     },
 
@@ -175,7 +125,7 @@ const PageFreezeRecovery = {
      */
     clearTimersOverThreshold(threshold) {
         if (window.PFROps) {
-            PFROps.clearTimersOverThreshold(threshold);
+            return PFROps.clearTimersOverThreshold(threshold);
         }
     }
 };

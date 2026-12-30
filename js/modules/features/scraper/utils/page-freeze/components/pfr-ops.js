@@ -11,40 +11,18 @@ const PFROps = {
      * Stop potentially intensive JavaScript operations
      */
     stopIntensiveOperations() {
-        // Stop any animations
-        const animations = document.getAnimations ? document.getAnimations() : [];
-        animations.forEach(animation => animation.pause());
-
-        // Pause any videos
-        document.querySelectorAll('video').forEach(video => {
-            if (!video.paused) video.pause();
-        });
-
-        // Pause any audio
-        document.querySelectorAll('audio').forEach(audio => {
-            if (!audio.paused) audio.pause();
-        });
-
-        // Cancel any pending animation frames
-        let id = window.requestAnimationFrame(() => { });
-        while (id--) {
-            window.cancelAnimationFrame(id);
+        // Only pause animations owned by the Search Monitor's CSE containers.
+        // Other modules (including playback and persistence) retain their timers and media.
+        for (const id of ['google-searchbox-container', 'google-results-container']) {
+            const root = document.getElementById(id);
+            root?.getAnimations?.({ subtree: true }).forEach(animation => animation.pause());
         }
     },
 
-    /**
-     * Clear timers with IDs over a specified threshold
-     * @param {number} threshold - Minimum timer ID to clear
-     */
-    clearTimersOverThreshold(threshold) {
-        let count = 0;
-        // 100000 is an arbitrary high number to check, usually safe enough
-        for (let i = threshold; i < 100000; i++) {
-            clearTimeout(i);
-            clearInterval(i);
-            count++;
-        }
-        console.log(`PFROps: Cleared ${count} potential timers`);
+    /** Compatibility entry point: numeric IDs do not establish timer ownership. */
+    clearTimersOverThreshold() {
+        console.warn('PFROps: refusing to clear unowned timers');
+        return 0;
     }
 };
 

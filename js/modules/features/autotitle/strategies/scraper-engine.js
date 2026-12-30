@@ -173,13 +173,16 @@
     };
 
     window.EveOS.Autotitle.Strategies.ScraperEngine = async function (url, signal) {
+        if (signal?.aborted) return null;
         console.log("Autotitle: Attempting Advanced Scraper Engine...");
 
         if (window.CORSProxyManager && typeof window.CORSProxyManager.fetch === 'function') {
             try {
                 const response = await window.CORSProxyManager.fetch(url, { signal });
+                if (signal?.aborted) return null;
                 if (response.ok) {
                     const html = await response.text();
+                    if (signal?.aborted) return null;
                     const metadata = extractMetadata(html, url);
                     if (metadata?.title) {
                         console.log("Autotitle: ScraperEngine (proxy pool) success:", metadata.title);
@@ -187,10 +190,12 @@
                     }
                 }
             } catch (error) {
+                if (signal?.aborted || error?.name === "AbortError") return null;
                 console.warn("Autotitle: CORSProxyManager fallback failed", error);
             }
         }
 
+        if (signal?.aborted) return null;
         if (window.BrowserEmulator && (typeof window.BrowserEmulator.renderUrl === 'function' || typeof window.BrowserEmulator.render === 'function')) {
             try {
                 if (!window.BrowserEmulator._initialized && typeof window.BrowserEmulator.init === 'function') {
@@ -201,6 +206,7 @@
                     method: 'iframe',
                     timeout: 10000
                 });
+                if (signal?.aborted) return null;
                 if (renderedHtml) {
                     const metadata = extractMetadata(renderedHtml, url);
                     if (metadata?.title) {
@@ -209,6 +215,7 @@
                     }
                 }
             } catch (error) {
+                if (signal?.aborted || error?.name === "AbortError") return null;
                 console.warn("Autotitle: BrowserEmulator rendering fallback failed", error);
             }
         }

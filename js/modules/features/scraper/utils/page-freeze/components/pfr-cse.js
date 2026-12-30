@@ -23,24 +23,10 @@ const PFRCSE = {
         }
 
         try {
-            // Clean up any Google artifacts
-            const googleElements = document.querySelectorAll('[class*="gsc-"], [id*="gsc-"], [class*="gs-"]');
-            let removedCount = 0;
-
-            googleElements.forEach(el => {
-                if (el.id !== 'google-searchbox-container' && el.id !== 'google-results-container') {
-                    if (el.parentNode) {
-                        el.parentNode.removeChild(el);
-                        removedCount++;
-                    }
-                }
-            });
-
-            console.log(`PFRCSE: Removed ${removedCount} Google CSE elements`);
-
             // Clean containers
             const searchContainer = document.getElementById('google-searchbox-container');
             const resultsContainer = document.getElementById('google-results-container');
+            if (!searchContainer && !resultsContainer) throw new Error("CSE recovery containers are unavailable");
 
             if (searchContainer) searchContainer.innerHTML = '';
             if (resultsContainer) {
@@ -71,7 +57,7 @@ const PFRCSE = {
 
             // Show recovery notification
             if (showNotification) {
-                showNotification('Search engine has been reset due to a freeze. You can continue using the page.');
+                showNotification('Search containers were reset. Try the search again; page recovery is not confirmed.');
             }
 
         } catch (error) {

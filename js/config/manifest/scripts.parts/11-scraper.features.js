@@ -98,9 +98,9 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-cse-monitoring.js?v=40e27102053d",
     "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-cse-handlers.js?v=d505c056d804",
     "js/modules/features/scraper/utils/page-freeze/pfd-google-cse.js?v=055ffc57bac3",
-    "js/modules/features/scraper/utils/page-freeze/components/pfr-cse.js?v=41c03fc39326",
-    "js/modules/features/scraper/utils/page-freeze/components/pfr-ops.js?v=0a5f3da195ee",
-    "js/modules/features/scraper/utils/page-freeze/page-freeze-recovery.js?v=99eddb197a73",
+    "js/modules/features/scraper/utils/page-freeze/components/pfr-cse.js?v=cbf0ad1b97e1",
+    "js/modules/features/scraper/utils/page-freeze/components/pfr-ops.js?v=9e89ba0b44a5",
+    "js/modules/features/scraper/utils/page-freeze/page-freeze-recovery.js?v=ac7e7c304d39",
     "js/modules/features/scraper/utils/event-manager/em-tabs.js?v=a7d2e2f1a5d8",
     "js/modules/features/scraper/utils/event-manager/em-discovery.js?v=3bad705a6b75",
     "js/modules/features/scraper/utils/event-manager/em-wiki.js?v=31101d090fbe",
@@ -132,7 +132,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/core/app-recovery.js?v=98afd7296b47",
     "js/modules/features/scraper/ui/category-scraper-panel.js?v=baac5d72901f",
     "js/modules/features/scraper/ui/templates/scraper-panel-template.js?v=be47679edb8e",
-    "js/modules/features/scraper/ui/bookmark-intel/bookmark-intel-manager.js?v=2eb66c956581",
+    "js/modules/features/scraper/ui/bookmark-intel/bookmark-intel-manager.js?v=31ec9487485b",
     "js/modules/features/scraper/core/scraper-init.js?v=a138ac6260ba",
     "js/modules/features/scraper/core/module-system/module-initializer.js?v=afebbd126aad"
 ]);
