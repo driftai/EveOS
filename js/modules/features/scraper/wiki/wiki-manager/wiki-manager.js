@@ -237,9 +237,9 @@ WikiManager.addDefaultWikiEntryIfNeeded = function () {
 
 WikiManager._updateWikipediaData = function (title) {
     if (window.WikiManagerEntries && typeof WikiManagerEntries._updateWikipediaData === 'function') {
-        WikiManagerEntries._updateWikipediaData(title);
+        return WikiManagerEntries._updateWikipediaData(title);
     } else if (window.WikiManagerDelegates) {
-        WikiManagerDelegates.updateWikipediaData(title);
+        return WikiManagerDelegates.updateWikipediaData(title);
     }
 };
 
@@ -329,11 +329,11 @@ WikiManager.reloadAllFandomWikiStatus = function () {
 };
 
 WikiManager.reloadWikiEntryStatus = function (title, btn) {
-    if (window.WikiManagerDelegates) WikiManagerDelegates.reloadWikiEntryStatus(title, btn);
+    if (window.WikiManagerDelegates) return WikiManagerDelegates.reloadWikiEntryStatus(title, btn);
 };
 
 WikiManager.reloadAllWikiStatus = function () {
-    if (window.WikiManagerDelegates) WikiManagerDelegates.reloadAllWikiStatus();
+    if (window.WikiManagerDelegates) return WikiManagerDelegates.reloadAllWikiStatus();
 };
 
 WikiManager.updateDiscoveryButtonStatus = function (type, id, isAdded) {

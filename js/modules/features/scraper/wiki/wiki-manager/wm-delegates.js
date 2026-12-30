@@ -76,11 +76,11 @@ WikiManagerDelegates.reloadAllFandomWikiStatus = function () {
 };
 
 WikiManagerDelegates.reloadWikiEntryStatus = function (title, btn) {
-    if (window.WikiCacheManager) WikiCacheManager.reloadWikiEntryStatus(title, btn);
+    if (window.WikiCacheManager) return WikiCacheManager.reloadWikiEntryStatus(title, btn);
 };
 
 WikiManagerDelegates.reloadAllWikiStatus = function () {
-    if (window.WikiCacheManager) WikiCacheManager.reloadAllWikiStatus();
+    if (window.WikiCacheManager) return WikiCacheManager.reloadAllWikiStatus();
 };
 
 // ==========================================
@@ -127,7 +127,7 @@ WikiManagerDelegates.updateFandomData = function (domain) {
 
 WikiManagerDelegates.updateWikipediaData = function (title) {
     if (window.WikiEntries && typeof WikiEntries.updateWikipediaData === 'function') {
-        WikiEntries.updateWikipediaData(title);
+        return WikiEntries.updateWikipediaData(title);
     }
 };
 

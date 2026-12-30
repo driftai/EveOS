@@ -93,15 +93,15 @@ WikiCacheManagerUpdate.reloadWikiEntryStatus = async function (title, btnElement
 
     try {
         if (window.WikiManager && typeof WikiManager._updateWikipediaData === 'function') {
-            await WikiManager._updateWikipediaData(title);
+            if (await WikiManager._updateWikipediaData(title) !== true) throw new Error('Wikipedia update did not complete');
             WikiManager._notify(`Successfully updated cache for ${title}`, 'success');
-            if (WikiManager.renderWikiEntryList) WikiManager.renderWikiEntryList(true);
         } else {
             throw new Error('WikiManager._updateWikipediaData not found');
         }
     } catch (e) {
         console.error(e);
         if (window.WikiManager) WikiManager._notify('Error reloading status: ' + e.message, 'error');
+    } finally {
         if (btnElement) {
             btnElement.textContent = originalText;
             btnElement.disabled = false;
@@ -119,22 +119,22 @@ WikiCacheManagerUpdate.reloadAllWikiStatus = async function () {
 
     if (!window.WikiManager || !WikiManager.wikiEntries) return;
 
+    const entries = WikiManager.wikiEntries.slice();
+    const physicalKey = window.StorageManager?._getPrefixedKey?.('wikiEntries');
     let successCount = 0;
-    for (const entry of WikiManager.wikiEntries) {
+    for (const entry of entries) {
+        if (physicalKey !== window.StorageManager?._getPrefixedKey?.('wikiEntries')) break;
         try {
             if (WikiManager._updateWikipediaData) {
-                await WikiManager._updateWikipediaData(entry.title);
-                successCount++;
+                if (await WikiManager._updateWikipediaData(entry.title) === true) successCount++;
             }
         } catch (e) {
             console.error(`Failed to update ${entry.title}`, e);
         }
     }
 
-    const msg = `Updated ${successCount}/${WikiManager.wikiEntries.length} Wikipedia entries.`;
-    WikiManager._notify(msg, 'success');
-
-    if (WikiManager.renderWikiEntryList) WikiManager.renderWikiEntryList();
+    const msg = `Updated ${successCount}/${entries.length} Wikipedia entries.`;
+    WikiManager._notify(msg, successCount === entries.length ? 'success' : 'warning');
 };
 
 window.WikiCacheManagerUpdate = WikiCacheManagerUpdate;

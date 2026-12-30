@@ -152,7 +152,7 @@ WikiManagerEntries.addDefaultWikiEntryIfNeeded = async function () {
 
 // Internal update helper
 WikiManagerEntries._updateWikipediaData = function (title) {
-    if (window.WikiManagerDelegates) WikiManagerDelegates.updateWikipediaData(title);
+    if (window.WikiManagerDelegates) return WikiManagerDelegates.updateWikipediaData(title);
 };
 
 window.WikiManagerEntries = WikiManagerEntries;

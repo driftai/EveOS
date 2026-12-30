@@ -216,3 +216,48 @@ test('rp-proxy recursion guard, cpt-tester missing dep guard, event-bus init, su
     assert.equal(win.CPMCore.init(), true);
     assert.equal(logCount, 1);
 });
+
+test('Wiki refresh reports one awaited result through its actual facades and restores the reload control', async () => {
+    let reads = 0, writes = 0, listWrites = 0, fail = false, deferred, hold = false;
+    const notices = [], managerStorage = {categoryContext:'Alpha',_getPrefixedKey(key){return this.categoryContext+'_'+key;}};
+    const ctx = vm.createContext({console:{log(){},warn(){},error(){}}, EventTarget, CustomEvent, setTimeout, clearTimeout,
+        alert(){}, document:{readyState:"loading",addEventListener(){}}, StorageManager:managerStorage,
+        EveOS:{API:{Core:{fetchWikimediaJson:async url=>{reads++; if (hold) return new Promise(resolve=>{deferred=resolve;});
+            return fail || url.includes('Missing') ? {query:{pages:{p:{missing:true}}}} : {query:{pages:{p:{title:'Page',extract:'snippet',thumbnail:{source:'img'}}}}};}}}},
+        CacheWikipedia:{updateWikipediaEntryData:async()=>{writes++;return true;}},
+        EveStorageRuntime:{updateLegacyKnowledge:async(key,updater,physical)=>{listWrites++; assert.equal(physical,'Alpha_wikiEntries');return true;}}
+    });
+    ctx.window=ctx;
+    for(const file of ['wiki-entries/wiki-entries-components/we-fetcher.js','wiki-entries/wiki-entries.js',
+        'wiki-manager/wm-delegates.js','wiki-manager/wm-entries.js','wiki-manager/wiki-manager.js',
+        'wiki-cache-manager/wiki-cache-manager-components/wcm-update.js','wiki-cache-manager/wiki-cache-manager.js']) loadFile(ctx,`${SC}/wiki/${file}`);
+    ctx.WikiManager._wikiEntries=[{title:'Page',name:'My page'}];
+    ctx.WikiManager.renderWikiEntryList=()=>{}; ctx.WikiManager._notify=(message,kind)=>notices.push([message,kind]);
+    const result=await ctx.WikiEntries.updateWikipediaData('Page');
+    assert.deepEqual([reads,writes,listWrites],[1,1,1],'one network result, cache write and list write');
+    assert.equal(result,true);
+    assert.equal(ctx.WikiManager.wikiEntries[0].imageUrl,'img','read-only facade must reflect saved owner state');
+    const button={textContent:'Reload',disabled:false,style:{opacity:'',cursor:''}};
+    hold=true;
+    const pending=ctx.WikiManager.reloadWikiEntryStatus('Page',button);
+    assert.equal(button.disabled,true);
+    await Promise.resolve();
+    assert.equal(notices.length,0,'do not report success until the actual fetch resolves');
+    deferred({query:{pages:{p:{title:'Page',extract:'new',thumbnail:{source:'new-img'}}}}});
+    await pending;
+    assert.equal(button.disabled,false); assert.equal(button.textContent,'Reload');
+    assert.equal(notices.at(-1)[1],'success'); assert.equal(ctx.WikiManager.wikiEntries[0].imageUrl,'new-img');
+    hold=false; fail=true;
+    await ctx.WikiManager.reloadWikiEntryStatus('Missing',button);
+    assert.equal(button.disabled,false); assert.equal(notices.at(-1)[1],'error');
+    fail=false; ctx.WikiManager._wikiEntries.push({title:'Missing'});
+    await ctx.WikiManager.reloadAllWikiStatus();
+    assert.equal(notices.at(-1)[1],'warning'); assert.match(notices.at(-1)[0],/Updated 1\/2/);
+    hold=true; fail=false;
+    const stale=ctx.WikiManager._updateWikipediaData('Page');
+    const before=[writes,listWrites]; managerStorage.categoryContext='Beta';
+    ctx.WikiManager._wikiEntries=[{title:'Page',name:'Beta',imageUrl:'beta'}];
+    deferred({query:{pages:{p:{title:'Page',thumbnail:{source:'old-alpha'}}}}});
+    assert.equal(await stale,false,'old category must not write into current category');
+    assert.deepEqual([writes,listWrites],before); assert.equal(ctx.WikiManager.wikiEntries[0].imageUrl,'beta');
+});

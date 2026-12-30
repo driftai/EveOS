@@ -10,6 +10,12 @@
  */
 
 (function () {
+    function captureScope() {
+        const manager = window.WikiManager, storage = window.StorageManager;
+        const key = storage?._getPrefixedKey?.('wikiEntries') || 'wikiEntries';
+        return { manager, key, current: () => manager === window.WikiManager && storage === window.StorageManager
+            && key === (storage?._getPrefixedKey?.('wikiEntries') || 'wikiEntries') };
+    }
     const WikiEntries = {
         name: 'WikiEntries',
         version: '1.1.0-facade',
@@ -35,6 +41,7 @@
          * @param {string} imageUrl - Optional image URL to preset
          */
         addEntry: async function (title, name, imageUrl) {
+            const scope = captureScope();
             // Get current entries
             const currentEntries = this.getEntries();
 
@@ -73,6 +80,7 @@
                 return null;
             }
 
+            if (!scope.current()) return newEntry;
             // Clear inputs
             const titleInput = document.getElementById('wikiEntryInput');
             const nameInput = document.getElementById('wikiNameInput');
@@ -86,7 +94,7 @@
 
             // If no image provided, trigger a background update
             if (!imageUrl) {
-                setTimeout(() => this.updateWikipediaData(title), 500);
+                setTimeout(() => this.updateWikipediaData(title, scope), 500);
             }
 
             return newEntry;
@@ -97,6 +105,7 @@
          * @param {string} title - The title of the entry to remove
          */
         removeEntry: async function (title) {
+            const scope = captureScope();
             let currentEntries = this.getEntries();
             currentEntries = currentEntries.filter(entry => entry.title !== title);
             if (!await this.saveEntries(currentEntries)) {
@@ -104,6 +113,7 @@
                 return;
             }
 
+            if (!scope.current()) return;
             // Clear cache
             if (window.CacheManager && window.CacheManager.deleteWikipediaEntryData) {
                 window.CacheManager.deleteWikipediaEntryData(title);
@@ -129,39 +139,37 @@
          * Fetch data for a Wikipedia entry - delegates to WEFetcher
          * @param {string} title - The title to update
          */
-        updateWikipediaData: async function (title) {
+        updateWikipediaData: async function (title, scope = captureScope()) {
+            if (!scope.current()) return false;
             console.log(`Fetching data for Wikipedia: ${title}`);
-
-            // Delegate to WEFetcher if available
-            if (window.WEFetcher) {
-                const result = await WEFetcher.fetchWikipediaData(title, (data) => {
-                    this._handleFetchResult(title, data);
-                });
-                if (result) {
-                    this._handleFetchResult(title, result);
+            try {
+                if (window.WEFetcher) {
+                    const result = await WEFetcher.fetchWikipediaData(title);
+                    return result ? await this._handleFetchResult(title, result, scope) : false;
                 }
-            } else {
-                // Fallback: basic fetch logic
                 console.warn('WikiEntries: WEFetcher not available, using legacy fetch');
-                await this._legacyFetch(title);
+                return await this._legacyFetch(title, scope);
+            } catch (error) {
+                console.warn('WikiEntries: Could not apply refresh', error);
+                return false;
             }
         },
-
         /**
          * Handle fetch result - update cache and entries
          */
-        _handleFetchResult: async function (originalTitle, data) {
-            if (!data) return;
+        _handleFetchResult: async function (originalTitle, data, scope = captureScope()) {
+            if (!data || !scope.current()) return false;
             console.log(`WikiEntries: Processing fetch result for ${originalTitle}`);
 
             // 1. Centralized Cache Update (Delegated to CacheWikipedia)
             if (window.CacheWikipedia && typeof CacheWikipedia.updateWikipediaEntryData === 'function') {
-                await CacheWikipedia.updateWikipediaEntryData(originalTitle, {
+                const updated = await CacheWikipedia.updateWikipediaEntryData(originalTitle, {
                     title: data.title,
                     snippet: data.snippet,
                     imageUrl: data.imageUrl,
                     lastUpdate: data.lastUpdate || new Date().toISOString()
                 });
+                if (updated !== true) return false;
             } else if (window.WikiManager && WikiManager.wikiCacheStore) {
                 // Fallback for missing facade: direct store update (Less ideal but compatible)
                 if (!WikiManager.wikiCacheStore.entryResults) WikiManager.wikiCacheStore.entryResults = {};
@@ -173,13 +181,11 @@
                     imageUrl: data.imageUrl,
                     lastUpdate: data.lastUpdate || new Date().toISOString()
                 };
-                if (typeof window.StorageManager?.saveHeavyData === 'function') {
-                    StorageManager.saveHeavyData('wikiCacheStore',WikiManager.wikiCacheStore).then(saved => {
-                        if (!saved) console.warn('WikiEntries: Cache fallback save held');
-                    });
-                }
-            }
+                if (typeof window.StorageManager?.saveHeavyData !== 'function'
+                    || !await StorageManager.saveHeavyData('wikiCacheStore', WikiManager.wikiCacheStore)) return false;
+            } else { return false; }
 
+            if (!scope.current()) return false;
             // Update the entry in the list
             const currentEntries = this.getEntries();
             let entryIndex = currentEntries.findIndex(e => e.title === originalTitle);
@@ -190,19 +196,20 @@
             if (entryIndex !== -1) {
                 const nextEntries = currentEntries.map((entry,index) =>
                     index === entryIndex ? {...entry,imageUrl:data.imageUrl} : entry);
-                if (!await this.saveEntries(nextEntries)) return;
+                if (!await this.saveEntries(nextEntries) || !scope.current()) return false;
 
                 console.log(`Updated data for ${originalTitle}, re-rendering list.`);
                 if (window.WikiManager && typeof WikiManager.renderWikiEntryList === 'function') {
                     WikiManager.renderWikiEntryList(true);
                 }
             }
+            return true;
         },
 
         /**
          * Legacy fetch fallback
          */
-        _legacyFetch: async function (title) {
+        _legacyFetch: async function (title, scope) {
             let url = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=extracts|pageimages&exintro=1&pithumbsize=300&redirects=1&pilicense=any&format=json&origin=*`;
             try {
                 const fetchWikipediaJson = window.EveOS?.API?.Core?.fetchWikimediaJson;
@@ -211,16 +218,17 @@
                     : await (await fetch(url)).json();
                 let page = Object.values(data.query?.pages || {})[0];
                 if (page && !page.missing) {
-                    this._handleFetchResult(title, {
+                    return await this._handleFetchResult(title, {
                         title: page.title,
                         snippet: page.extract,
                         imageUrl: page.thumbnail ? page.thumbnail.source : null,
                         lastUpdate: new Date().toISOString()
-                    });
+                    }, scope);
                 }
             } catch (e) {
                 console.error(`WikiEntries: Legacy fetch error for ${title}:`, e);
             }
+            return false;
         },
 
         // Helper to get entries from storage
@@ -236,10 +244,9 @@
 
         // Helper to save entries to storage
         saveEntries: async function (entries) {
-            const manager = window.WikiManager;
-            const physicalKey = window.StorageManager?._getPrefixedKey?.('wikiEntries') || 'wikiEntries';
-            const saved = await window.EveStorageRuntime?.updateLegacyKnowledge?.('wikiEntries', () => entries,physicalKey);
-            if (saved && manager && manager === window.WikiManager) manager.wikiEntries = entries;
+            const scope = captureScope();
+            const saved = await window.EveStorageRuntime?.updateLegacyKnowledge?.('wikiEntries', () => entries, scope.key);
+            if (saved && scope.manager && scope.current()) scope.manager._wikiEntries = entries;
             return saved === true;
         }
     };
