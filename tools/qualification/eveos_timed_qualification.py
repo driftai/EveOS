@@ -203,7 +203,7 @@ def validate_dex_runtime(gates):
 
 
 def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', fresh=False, verbose=False,
-        impact=None, wall_limit=None):
+        impact=None, wall_limit=None, cli=False):
     begun = time.monotonic()
     started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     validated = validate_manifest()
@@ -211,6 +211,9 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     gates, metadata = gate_plan(profile, base, validated, impact)
     validate_gate_graph(gates)
     validate_dex_runtime(gates)
+    if profile == 'affected' and cli:
+        from eveos_qualification_session import preflight, registration
+        preflight(gates)
     if profile=='affected' and any(item['label']=='dex-contracts' for item in gates):
         pin=f"{fingerprint_material['head']}:tools/qualification/eveos_affected_selection.py"
         metadata['dexSelectorRevision']=subprocess.check_output(
@@ -226,45 +229,49 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     fresh_nested = profile in {'affected', 'verify', 'release'} or (profile == 'fast' and fresh)
     runner = partial(run_gate, fresh_nested=fresh_nested)
     cache = None
-    if profile == 'affected':
-        cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
-        runner = partial(cache.run, runner)
     try:  # Carrying needs DEX; a checkout without it simply runs every gate.
         import eveos_dex_gate_passes
         if eveos_dex_gate_passes.enabled(profile, fresh):
             runner = partial(eveos_dex_gate_passes.run, runner)
+        elif profile == 'affected' and cli and not fresh and os.environ.get('DEX_OBSERVE') != '0' and os.environ.get('DEX_FULL') != '1':
+            runner = partial(eveos_dex_gate_passes.affected, runner)
     except ImportError:
         pass
-    results, skipped, interrupted = run_dag(gates, evidence, jobs=jobs, heartbeat=heartbeat,
-                                            slow_warning=timeout, previous=previous, runner=runner,
-                                            quiet=quiet, stop_on_failure=profile != 'affected',
-                                            wall_deadline=None if wall_limit is None else begun+wall_limit)
-    executed_at = time.monotonic()
-    seal = seal_source_report({'gates': results, 'status': 'PASS'}, fingerprint, ROOT, cache, gates,
-                              validated=validated, evidence=evidence, fingerprint_fn=source_fingerprint)
-    source_checked_at = time.monotonic()
-    report = make_report(profile, gates, results, skipped, begun, started_at, jobs, metadata,
-                         fingerprint, fingerprint_material, interrupted, prior=previous)
-    if wall_limit is not None:
-        report['wallLimitSeconds'] = wall_limit
-    if interrupted:
-        report['interruptionReason'] = ('WALL_LIMIT' if any(
-            row['reason'].startswith(WALL_EXPIRED) for row in skipped) else 'OPERATOR_INTERRUPT')
-    report['inputSourceStable'] = seal['inputSourceStable']
-    if not report['inputSourceStable']:
-        source_error = seal['sourceWitnessError']
-        report.update(releaseEligible=False, dependencyClosureComplete=False, sourceWitnessError=source_error)
-        if report['status'] == 'PASS':
-            report['status'] = 'HELD'
-    report['phaseSeconds'] = {'selectionAndSetup': round(selected_at-begun, 4),
-                              'execution': round(executed_at-selected_at, 4),
-                              'finalSourceWitness': round(source_checked_at-executed_at, 4),
-                              'reportConstruction': round(time.monotonic()-source_checked_at, 4)}
-    (evidence/'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
-    say('QUALIFICATION_'+report['status'], 'elapsed', clock(report['elapsedSeconds']), 'gates',
-        len(results), '/', len(gates), 'executed', report['executedChecks'], 'reused', report['reusedChecks'],
-        'releaseEligible', report['releaseEligible'], 'report', evidence/'report.json')
-    return report
+    if profile == 'affected':
+        cache = AffectedPasses(ROOT, evidence.parent/'affected-passes', reuse=not fresh)
+        runner = partial(cache.run, runner)
+    scope = registration(ROOT, evidence, fingerprint_material) if profile == 'affected' and cli else contextlib.nullcontext()
+    with scope:
+        results, skipped, interrupted = run_dag(gates, evidence, jobs=jobs, heartbeat=heartbeat,
+                                                slow_warning=timeout, previous=previous, runner=runner,
+                                                quiet=quiet, stop_on_failure=profile != 'affected',
+                                                wall_deadline=None if wall_limit is None else begun+wall_limit)
+        executed_at = time.monotonic()
+        seal = seal_source_report({'gates': results, 'status': 'PASS'}, fingerprint, ROOT, cache, gates,
+                                  validated=validated, evidence=evidence, fingerprint_fn=source_fingerprint)
+        source_checked_at = time.monotonic()
+        report = make_report(profile, gates, results, skipped, begun, started_at, jobs, metadata,
+                             fingerprint, fingerprint_material, interrupted, prior=previous)
+        if wall_limit is not None:
+            report['wallLimitSeconds'] = wall_limit
+        if interrupted:
+            report['interruptionReason'] = ('WALL_LIMIT' if any(
+                row['reason'].startswith(WALL_EXPIRED) for row in skipped) else 'OPERATOR_INTERRUPT')
+        report['inputSourceStable'] = seal['inputSourceStable']
+        if not report['inputSourceStable']:
+            source_error = seal['sourceWitnessError']
+            report.update(releaseEligible=False, dependencyClosureComplete=False, sourceWitnessError=source_error)
+            if report['status'] == 'PASS':
+                report['status'] = 'HELD'
+        report['phaseSeconds'] = {'selectionAndSetup': round(selected_at-begun, 4),
+                                  'execution': round(executed_at-selected_at, 4),
+                                  'finalSourceWitness': round(source_checked_at-executed_at, 4),
+                                  'reportConstruction': round(time.monotonic()-source_checked_at, 4)}
+        (evidence/'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+        say('QUALIFICATION_'+report['status'], 'elapsed', clock(report['elapsedSeconds']), 'gates',
+            len(results), '/', len(gates), 'executed', report['executedChecks'], 'reused', report['reusedChecks'],
+            'releaseEligible', report['releaseEligible'], 'report', evidence/'report.json')
+        return report
 
 
 def required_obligations():
@@ -414,7 +421,7 @@ def main():
     try:
         report = run(args.profile, evidence, jobs=args.jobs, heartbeat=args.heartbeat,
                      timeout=args.timeout, base=args.base, fresh=args.fresh, verbose=args.verbose, impact=impact,
-                     wall_limit=args.wall_limit)
+                     wall_limit=args.wall_limit, cli=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     return 0 if report['status'] == 'PASS' else 1

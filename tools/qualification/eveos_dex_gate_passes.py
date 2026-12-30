@@ -22,6 +22,63 @@ def enabled(profile, fresh):
     return profile in ('verify', 'fast', 'integration', 'nexus') and not fresh and os.environ.get('DEX_FULL') != '1'
 
 
+def _acquire(result, root, argv, py, js):
+    """Acquisition is advisory. Never create a pass or change a gate's exit code."""
+    if result.get('status') != 'PASS' or result.get('execution') != 'executed' or not (py or js):
+        return
+    try:
+        from js_measurement import verified_flow_parser
+        parser = os.environ.get('DEX_TEST_PARSER')
+        if js and not parser:
+            import subprocess
+            parser = subprocess.check_output(['git','config','--local','--default','','--get','eveos.dexFlowParser'],
+                                             cwd=root, text=True, timeout=10).strip()
+        if js and not parser:
+            result['observationIssue'] = 'No pinned parser for JavaScript'
+        parser = verified_flow_parser(parser) if js and parser else None
+        if py or parser:
+            snapshot = observe._light_snapshot(root)
+            acquisition = observe.merge(root, snapshot, parser, py, js if parser else {}, ' '.join(argv))
+            result['newlyObserved'] = acquisition['newlyObserved']
+    except Exception as error:
+        result['observationIssue'] = check_reuse.invalidation_diagnostic(error)
+
+
+def affected(runner, spec, evidence, **options):
+    """Observe only non-carrying, pure development checks. Never change affected reuse eligibility."""
+    from eveos_qualification_manifest import DEVELOPMENT_ASSERTION_LEAVES
+    commands = {row['label']: ['node', row['entry']] for row in DEVELOPMENT_ASSERTION_LEAVES}
+    commands['agents-pointer-contract'] = ['node', '--test', 'tests/eveos_agents_pointer.test.mjs']
+    for label, script in [('audioflix-mode-requirements','smoke:audioflix-mode-requirements'),
+                          ('spotify-mode-handoff','smoke:spotify-mode-handoff-regression')]:
+        commands[label] = ['npm.cmd' if os.name == 'nt' else 'npm', 'run', '--silent', script]
+    if (commands.get(spec['label']) != spec['argv'] or spec['category'] != 'pure'
+            or spec.get('ownedBrowser') or spec.get('observeEnvironment')
+            or os.environ.get('NODE_OPTIONS') or os.environ.get('NODE_V8_COVERAGE')):
+        return runner(spec, evidence, **options)
+    root = str(ROOT)
+    witness = check_reuse.source_witness(root)
+    if witness is None:
+        return runner(spec, evidence, **options)
+    try:
+        work, extra = observe.observation_env(root)
+    except OSError as error:
+        result = runner(spec, evidence, **options)
+        result['observationIssue'] = check_reuse.invalidation_diagnostic(error)
+        return result
+    try:
+        result = runner({**spec, 'observeEnvironment': extra}, evidence, **options)
+        if result.get('status') == 'PASS' and check_reuse.source_witness(root) == witness:
+            try:
+                py, js, _ = observe.collect(root, work)
+                _acquire(result, root, spec['argv'], py, js)
+            except Exception as error:
+                result['observationIssue'] = check_reuse.invalidation_diagnostic(error)
+        return result
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def run(runner, spec, evidence, **options):
     argv, root = list(spec['argv']), str(ROOT)
     if spec['label'] in UNOBSERVED or spec.get('ownedBrowser'):
@@ -58,7 +115,11 @@ def run(runner, spec, evidence, **options):
     witness = check_reuse.source_witness(root)
     ignored_before = check_reuse.ignored_witness(root, argv) if witness is not None else None
     work, extra = observe.observation_env(root)
-    result = runner({**spec, 'observeEnvironment': extra}, evidence, **options)
+    try:
+        result = runner({**spec, 'observeEnvironment': extra}, evidence, **options)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
     try:
         if result.get('status') in ('PASS', 'FAIL'):
             code = 0 if result['status'] == 'PASS' else 1
@@ -70,6 +131,8 @@ def run(runner, spec, evidence, **options):
                     result['cacheDecision'] += f'; prior cache invalidation failed ({check_reuse.invalidation_diagnostic(error)})'
                 return result
             py, js, read = observe.collect(root, work)
+            if os.environ.get('DEX_OBSERVE') != '0':
+                _acquire(result, root, argv, py, js)
             if not check_reuse.record_observed(root, argv, code, observe.footprint_weights(py, js, read),
                                                ignored_before, log=result.get('log'), seconds=result.get('seconds', 0)):
                 result['cacheDecision'] = 'DEX input witness or cache generation changed; candidate footprint only or superseded'

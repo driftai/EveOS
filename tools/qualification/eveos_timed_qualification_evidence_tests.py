@@ -390,3 +390,39 @@ export const chromium = { async launch() {
                              {'slow-fixture':'wall budget expired without a completed result',
                               'pending-fixture':'wall budget expired before scheduling'})
 
+    def test_affected_preflight_binds_npm_python_and_refuses_bad_parser_before_any_gate(self):
+        from eveos_qualification_session import preflight
+        with patch.object(os, 'environ', dict(os.environ, PYTHONUTF8='0', PYTHON='wrong', EVEOS_PYTHON='wrong',
+                                              DEX_TEST_PARSER=str(pathlib.Path(__file__).resolve()))):
+            gates = runner.affected_plan_for_files(['tools/dex/ledger.py'], 'fixture')[0]
+            with patch.object(runner, 'run_dag') as launch, self.assertRaisesRegex(ValueError, 'hash mismatch'):
+                preflight(gates)
+            launch.assert_not_called()
+            self.assertEqual(os.environ['EVEOS_PYTHON'], sys.executable)
+            self.assertEqual(os.environ['PYTHONUTF8'], '1')
+
+    def test_scoped_qualification_cannot_replace_a_pending_owner_or_cross_checkout(self):
+        from eveos_qualification_session import registration
+        with tempfile.TemporaryDirectory() as folder, patch.object(os, 'environ', dict(os.environ)):
+            root = pathlib.Path(folder).resolve()
+            os.environ['NOVAWATCH_DATA_DIR'] = str(root/'watch')
+            os.environ['EVEOS_NOVAWATCH_WORKTREE'] = str(root)
+            material = dict(head='a'*40, tree='b'*40)
+            evidence = root/'data/runtime/smoke-results/timed-qualification/affected-20261230T122000123456Z'
+            evidence.mkdir(parents=True)
+            with registration(root, evidence, material):
+                request = root/'watch/qualification-wait.json'
+                active = json.loads(request.read_bytes())
+                self.assertEqual(active['pid'], os.getpid())
+                self.assertNotIn('EVEOS_NOVAWATCH_WORKTREE', os.environ)
+                with patch.dict(os.environ, EVEOS_NOVAWATCH_WORKTREE=str(root)):
+                    with self.assertRaisesRegex(ValueError, 'unsettled'), registration(root, evidence, material):
+                        self.fail('duplicate')
+                self.assertEqual(json.loads(request.read_bytes()), active)
+                (evidence/'report.json').write_bytes(b'{"status":"HELD"}')
+            self.assertEqual(json.loads(request.read_bytes())['reportSha256'],
+                             hashlib.sha256((evidence/'report.json').read_bytes()).hexdigest())
+            os.environ['EVEOS_NOVAWATCH_WORKTREE'] = str(root.parent)
+            with self.assertRaisesRegex(ValueError, 'worktree'), registration(root, evidence, material):
+                self.fail('foreign root')
+

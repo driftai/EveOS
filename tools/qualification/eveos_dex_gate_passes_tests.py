@@ -38,6 +38,37 @@ class DexGatePassesTests(unittest.TestCase):
         with patch.object(passes, 'ROOT', self.root):
             return passes.run(self.runner, self.spec, self.root)
 
+    def test_native_observations_merged_once_without_replaying_the_test(self):
+        with patch.object(passes.observe, 'merge', return_value=dict(newlyObserved=3)) as merge:
+            executed = self.gate()
+            self.assertEqual(executed['newlyObserved'], 3)
+            self.assertIn('gate.py', merge.call_args.args[3])
+            self.assertEqual(self.gate()['execution'], 'reused')
+            self.assertEqual((merge.call_count, self.calls), (1, 1))
+            (self.root / 'fixture.txt').write_text('changed')
+            self.assertEqual(self.gate()['status'], 'FAIL')
+            self.assertEqual(merge.call_count, 1)
+
+    def test_affected_native_capture_inherits_selection_and_never_claims_a_reuse(self):
+        entry = 'fixture.js'
+        (self.root/entry).write_text('if (1) process.exitCode=0;')
+        _git(self.root, 'add', entry)
+        _git(self.root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+             '-c', 'commit.gpgsign=false', 'commit', '-qm', 'node fixture')
+        spec = {**self.spec, 'argv':['node', entry]}
+        fixture = [dict(label='sample', entry=entry)]
+        self.enterContext(patch.dict(os.environ, DEX_TEST_PARSER='fixture-acorn'))
+        self.enterContext(patch('js_measurement.verified_flow_parser', return_value='fixture-acorn'))
+        with patch('eveos_qualification_manifest.DEVELOPMENT_ASSERTION_LEAVES', fixture), patch.object(
+                passes, 'ROOT', self.root), patch.object(
+                passes.observe, 'merge', return_value=dict(newlyObserved=2)) as merge:
+            actual = passes.affected(self.runner, spec, self.root)
+            self.assertEqual((actual['status'], actual['newlyObserved']), ('PASS', 2))
+            self.assertTrue(merge.call_args.args[4][entry])
+            for changed in (dict(label='other'), dict(ownedBrowser=True), dict(argv=['node', entry, 'extra'])):
+                self.assertNotIn('newlyObserved', passes.affected(self.runner, {**spec, **changed}, self.root))
+            self.assertEqual((merge.call_count, self.calls), (1, 4))
+
     def test_unchanged_pass_carries_changed_read_reruns_and_failures_never_carry(self):
         self.assertEqual(self.gate()['execution'], 'executed')
         carried = self.gate()
