@@ -68,7 +68,7 @@ ASSET_LITERAL = rb'["\'][a-zA-Z0-9_./-]+\.(?:js|css)\?v='
 HTML_VERSION = re.compile(rb'(?m)^([ \t]*<(?:script src=|link rel="stylesheet" href=)' +
                           ASSET_LITERAL + rb')[0-9a-f]{12}(?=["\'])')
 SCRIPT_VERSION = re.compile(rb'(?m)^([ \t]*' + ASSET_LITERAL + rb')[0-9a-f]{12}(?=["\'],?[ \t]*\r?$)')
-ASSET_MANIFEST = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9-]+\.js')
+ASSET_MANIFEST = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.js')
 def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
     """Recognize only unchanged manifest structure across commit, index and working copy."""
     candidates = [p for p in files if p == 'EveOS.html' or ASSET_MANIFEST.fullmatch(p)]

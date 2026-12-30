@@ -130,25 +130,25 @@ class TimedQualificationTests(unittest.TestCase):
             self.assertNotEqual(two['indexSha256'], runner.source_fingerprint(manifest, root)[1]['indexSha256'])
 
     def test_only_literal_generated_asset_tokens_can_avoid_runtime_fallback(self):
-        with tempfile.TemporaryDirectory(prefix='eveos-asset-selection-') as folder:
-            root = pathlib.Path(folder)
-            file = root/'EveOS.html'
-            def git(*args):
-                subprocess.run(['git', *args], cwd=root, capture_output=True, check=True)
-            git('init')
-            original = b''.join(b'<script src="js/%s.js?v=deadbeef1234"></script>\n' % name for name in (b'boot', b'feature'))
-            file.write_bytes(original)
-            git('add', '--', file.name)
-            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-                '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-m', 'fixture')
-            version_only = original.replace(b'deadbeef1234', b'cafe12345678')
-            file.write_bytes(version_only)
-            self.assertEqual(runner.synchronized_asset_references('HEAD',[file.name],root),{file.name})
-            for structural in (original.replace(b'boot.js', b'other.js'), b''.join(reversed(original.splitlines(True)))):
-                file.write_bytes(structural)
-                git('add','--',file.name)
+        names = ('EveOS.html', 'js/config/manifest/scripts.parts/11-scraper.search.js')
+        for name in names:
+            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix='eveos-asset-selection-') as folder:
+                root = pathlib.Path(folder); file = root/name; file.parent.mkdir(parents=True, exist_ok=True)
+                def git(*args):
+                    subprocess.run(['git', *args], cwd=root, capture_output=True, check=True)
+                git('init')
+                fmt = b'<script src="js/%s.js?v=deadbeef1234"></script>\n' if name.endswith('.html') else b'    "js/%s.js?v=deadbeef1234",\n'
+                original = b''.join(fmt % item for item in (b'boot', b'feature'))
+                file.write_bytes(original)
+                git('add', '--', name)
+                git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                    '-c', 'core.hooksPath=.fixture-hooks', 'commit', '-m', 'fixture')
+                version_only = original.replace(b'deadbeef1234', b'cafe12345678')
                 file.write_bytes(version_only)
-                self.assertFalse(runner.synchronized_asset_references('HEAD',[file.name],root))
+                self.assertEqual(runner.synchronized_asset_references('HEAD',[name],root),{name})
+                for structural in (original.replace(b'boot.js', b'other.js'), b''.join(reversed(original.splitlines(True)))):
+                    file.write_bytes(structural); git('add','--',name); file.write_bytes(version_only)
+                    self.assertFalse(runner.synchronized_asset_references('HEAD',[name],root))
 
     def test_known_dex_changes_schedule_fresh_contracts(self):
         gates,metadata = runner.affected_plan_for_files(['tools/dex/ledger.py','tools/dex/LEDGER.md'],'fixture')

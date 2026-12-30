@@ -73,7 +73,7 @@ class CrossReaderGenerationTests(unittest.TestCase):
         self.assertNotIn(selector, a.OWNERS)
         self.assertEqual(a.DERIVED, frozenset(p for p in a._PROPORTIONAL if p == 'package.json' or p == profile
                                               or p.startswith('tools/qualification/')))
-        self.assertEqual(a._PROPORTIONAL[selector], '62e774614668fd0d9ae47001b91d08d25ae5a3ea')
+        self.assertEqual(a._PROPORTIONAL[selector], 'f2a5f714ab3be144dfda0f8cc93d5cda279e3772')
         self.assertEqual({p: o for p, o in a._URD_GRID_GRAPH.items() if p not in a.DERIVED}, a.OWNERS)
         self.assertEqual(set(a._URD_GRID_GRAPH), set(a._DISCOVERY_GRAPH))
         self.assertEqual({p for p in a._DISCOVERY_GRAPH if a._DISCOVERY_GRAPH[p] != a._URD_GRID_GRAPH[p]}, {log})
