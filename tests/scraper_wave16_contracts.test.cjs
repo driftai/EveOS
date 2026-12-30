@@ -261,3 +261,145 @@ test('Wiki refresh reports one awaited result through its actual facades and res
     assert.equal(await stale,false,'old category must not write into current category');
     assert.deepEqual([writes,listWrites],before); assert.equal(ctx.WikiManager.wikiEntries[0].imageUrl,'beta');
 });
+
+test('WikiStore mutations and ordinary manager actions require storage acknowledgement and exact category scope', async () => {
+    const kept={fandomDomains:[{domain:'old.fandom.com'}],wikiEntries:[{title:'Old'}],wikiCategories:[{category:'Old'}]};
+    const saves=[], notices=[], rendered=[], changes=[]; let accepted=false, finishLoad, deferRead=false;
+    const storage={categoryContext:'Alpha',KEYS:{},
+        async loadDataAsync(key,fallback,scope){const value=(kept[key]||fallback).map(item=>({...item}));
+            if(deferRead)return new Promise(resolve=>{finishLoad=()=>resolve(value);});return value;},
+        async saveDataAsync(key,next,scope){saves.push([key,scope,next]); if(accepted)kept[key]=next;return accepted;}};
+    const ctx=vm.createContext({window:null,StorageManager:storage,console:{log(){},warn(){},error(){}},
+        alert:msg=>notices.push(msg),confirm:()=>true}); ctx.window=ctx;
+    for(const file of ['wiki-store/wiki-store.js','wiki-manager/wm-entries.js','wiki-manager/wm-fandom.js','wiki-manager/wm-categories.js'])
+        loadFile(ctx,`${SC}/wiki/${file}`);
+    const api=ctx.WikiStore;
+    for(const [method,args] of [['addFandomDomain',['new.fandom.com']],['updateFandomDomain',['old.fandom.com',{name:'Changed'}]],
+        ['removeFandomDomain',['old.fandom.com']],['addWikiEntry',['New']],['removeWikiEntry',['Old']],
+        ['addWikiCategory',['New']],['removeWikiCategory',['Old']]]) assert.equal(await api[method](...args),false,method);
+    assert.equal(saves.length,7); assert.ok(saves.every(row=>row[1]==='Alpha'),'all writes must bind captured scope');
+    assert.deepEqual(kept.wikiEntries,[{title:'Old'}]);
+    ctx.WikiManagerEntries.renderWikiEntryList=async()=>rendered.push('entry');
+    ctx.WikiManagerCategories.renderWikiCategoryList=async()=>rendered.push('category');
+    ctx.WikiManagerFandom.renderFandomDomainList=async()=>rendered.push('fandom');
+    ctx.WikiManagerDelegates={updateWikipediaData:()=>changes.push('refresh'),updateFandomData:()=>changes.push('refresh'),
+        updateDiscoveryButtonStatus:(...args)=>changes.push(args)};
+    for(const [owner,method,args] of [[ctx.WikiManagerEntries,'addWikiEntry',['New']],[ctx.WikiManagerEntries,'removeWikiEntry',['Old']],
+        [ctx.WikiManagerFandom,'addFandomDomain',['new.fandom.com']],[ctx.WikiManagerFandom,'removeFandomDomain',['old.fandom.com']],
+        [ctx.WikiManagerCategories,'addWikiCategory',['New']],[ctx.WikiManagerCategories,'removeWikiCategory',['Old']]])
+        assert.equal(await owner[method](...args),false,method);
+    assert.deepEqual([rendered.length,changes.length],[0,0],'held writes may not announce changed UI');
+    accepted=true; assert.equal(await ctx.WikiManagerEntries.addWikiEntry('New'),true);
+    assert.deepEqual(kept.wikiEntries.map(row=>row.title),['Old','New']);
+    assert.equal(rendered.length,1); assert.equal(changes.length,2);
+    const before=saves.length; deferRead=true;
+    const pending=api.addWikiEntry('Stale'); storage.categoryContext='Beta'; finishLoad();
+    assert.equal(await pending,false); assert.equal(saves.length,before,'old read must not write into new category');
+});
+
+test('ordinary Wiki input owners bind actual inputs once and only clear an acknowledged unchanged form', async () => {
+    let finish, count=0, categorySearch=0, categoryAdds=0, fallbackClicks=0, directRendererClicks=0; const elements=new Map();
+    function element(id,value='') {const handlers=[];const node={value,disabled:false,handlers,addEventListener(type,fn){handlers.push(fn);},
+        removeEventListener(type,fn){const index=handlers.indexOf(fn);if(index>=0)handlers.splice(index,1);}};elements.set(id,node);return node;}
+    const wiki=element('wikiEntryInput','New title'); const wikiBtn=element('addWikiBtn');
+    const fandom=element('fandomDomainInput','new.fandom.com');element('addFandomBtn');
+    const category=element('wikiCategoryInput','New category');const catBtn=element('addWikiCategoryBtn'); const searchBtn=element('searchWikiCategoriesBtn');
+    const ctx=vm.createContext({window:null,document:{getElementById:id=>elements.get(id)||null},console:{log(){},warn(){},error(){}},
+        alert(){},WikiManager:{addWikiEntry:()=>{count++;return new Promise(resolve=>{finish=resolve;});},
+            addFandomDomain:async()=>false,addWikiCategory:async()=>{categoryAdds++;return true;},searchWikiCategories:()=>{categorySearch++;}}});ctx.window=ctx;
+    ctx.directAddWikiEntry=()=>{fallbackClicks++;};
+    loadFile(ctx,`${SC}/utils/event-manager/em-wiki.js`);
+    ctx.EventManagerWiki.setupWikiManagement();ctx.EventManagerWiki.setupWikiManagement();
+    assert.equal(wikiBtn.handlers.length,1,'one temporary emergency binding'); wikiBtn.handlers[0](); assert.equal(fallbackClicks,1);
+    loadFile(ctx,`${SC}/wiki/wiki-manager/wm-input.js`);
+    ctx.WikiManagerInput.setupButtonHandlers();ctx.EventManagerWiki.setupWikiManagement();ctx.WikiManagerInput.setupButtonHandlers();
+    assert.equal(wikiBtn.handlers.length,1,'one owner per Add Entry button, replaces temporary fallback');
+    wikiBtn.onclick=()=>{directRendererClicks++;}; let stopped=false;
+    let pending=wikiBtn.handlers[0]({stopImmediatePropagation(){stopped=true;}}); if(!stopped)wikiBtn.onclick();
+    assert.equal(directRendererClicks,0,'legacy onclick cannot duplicate ordinary Add Entry');
+    assert.equal(count,1);finish(false);await pending;assert.equal(wiki.value,'New title');
+    pending=wikiBtn.handlers[0](); wiki.value='Newer draft';finish(true);await pending;assert.equal(wiki.value,'Newer draft');
+    pending=wikiBtn.handlers[0]();finish(true);await pending;assert.equal(wiki.value,'');
+    await ctx.WikiManagerInput.handleAddFandomClick();assert.equal(fandom.value,'new.fandom.com');
+    await catBtn.handlers[0]();assert.equal(category.value,'');assert.equal(categoryAdds,1);
+    await searchBtn.handlers[0]();assert.equal(categorySearch,1);assert.equal(categoryAdds,1);
+    const template=fs.readFileSync(path.join(ROOT,SC,'ui/templates/scraper-panel-template.js'),'utf8');
+    assert.doesNotMatch(template,/id="addWikiCategoryBtn"[^>]*onclick=/,'the category action is owned by the bound handler');
+});
+
+test('ordinary result dedup preserves distinct Wikipedia excerpts and merges only exact excerpt URLs', () => {
+    const ctx = vm.createContext({ console: {log(){}, warn(){}, error(){}} });
+    ctx.window = ctx;
+    loadFile(ctx, `${SC}/features/result-processor/result-deduplicator-components/rd-similarity.js`);
+    loadFile(ctx, `${SC}/features/result-processor/result-deduplicator.js`);
+    loadFile(ctx, `${SC}/features/result-processor/result-processor.js`);
+    const base = 'https://en.wikipedia.org/wiki/Example';
+    const article = {title:'Example', url:base, isMainArticle:true, source:'wikipedia'};
+    const a = {title:'Example', url:base+'#:~:text=First', isTextMatch:true, matchNumber:1, source:'wikipedia'};
+    const b = {...a, url:base+'#:~:text=first', matchNumber:2};
+    const c = {...a, url:base+'#:~:text=Second', matchNumber:3};
+    const duplicate = {...a, source:'cache', snippet:'An excerpt returned by both providers'};
+    const inputs = [article,a,b,c,duplicate];
+    assert.equal(ctx.ResultProcessor.process(inputs,{smartDedup:false}).length,5);
+    const result = ctx.ResultProcessor.process(inputs);
+    assert.equal(result.length, 4);
+    assert.equal(result.find(row => row.url === base).isMainArticle,true);
+    assert.equal(result.find(row => row.url === a.url).sourceCount,2);
+    assert.equal(result.find(row => row.url === b.url).matchNumber,2);
+    assert.equal(result.find(row => row.url === c.url).matchNumber,3);
+    assert.deepEqual(Array.from(result.find(row => row.url === a.url).mergedSources).sort(), ['cache','wikipedia']);
+});
+
+test('ordinary result dedup accepts object-property titles and retains true article aliases', () => {
+    const ctx = vm.createContext({ console: {log(){}, warn(){}, error(){}} });
+    ctx.window = ctx;
+    loadFile(ctx, `${SC}/features/result-processor/result-deduplicator-components/rd-similarity.js`);
+    loadFile(ctx, `${SC}/features/result-processor/result-deduplicator.js`);
+    loadFile(ctx, `${SC}/features/result-processor/result-processor.js`);
+    const result = ctx.ResultProcessor.deduplicate([
+        {title:'constructor', source:'wikipedia'},
+        {title:'__proto__', source:'wikipedia'},
+        {title:'Spider-Man', isMainArticle:true, source:'wikipedia', categories:['Heroes']},
+        {title:'Spiderman', source:'fandom', categories:['Marvel']},
+        {title:'Peter Parker', source:'other', aliases:['Spider-Man']}
+    ]);
+    assert.equal(result.length,3);
+    assert.ok(result.some(row => row.title === 'constructor'));
+    assert.ok(result.some(row => row.title === '__proto__'));
+    const article=result.find(row => row.title==='Spider-Man');
+    assert.equal(article.sourceCount,3);
+    assert.deepEqual(Array.from(article.categories).sort(), ['Heroes','Marvel']);
+    assert.deepEqual(Array.from(article.mergedSources).sort(), ['fandom','other','wikipedia']);
+});
+
+test('ordinary overlapping WikiStore list mutations do not overwrite acknowledged siblings', async () => {
+    let entries=[{title:'Old'}], failNext=false;
+    const storage={categoryContext:'Alpha', KEYS:{WIKI_ENTRIES:'wikiEntries'},
+        loadDataAsync:async()=>structuredClone(entries),
+        saveDataAsync:async(key,next,scope)=>{
+            assert.equal(scope,'Alpha');
+            if(failNext){failNext=false;return false;}
+            entries=structuredClone(next);return true;
+        }};
+    const ctx=vm.createContext({StorageManager:storage,console:{log(){},warn(){},error(){}}}); ctx.window=ctx;
+    loadFile(ctx,`${SC}/wiki/wiki-store/wiki-store.js`);
+    const [one,two]=await Promise.all([ctx.WikiStore.addWikiEntry('One'),ctx.WikiStore.addWikiEntry('Two')]);
+    assert.deepEqual([one,two],[true,true]);
+    assert.deepEqual(entries.map(x=>x.title),['Old','One','Two']);
+    failNext=true;
+    const [failed,ok]=await Promise.all([ctx.WikiStore.removeWikiEntry('Old'),ctx.WikiStore.addWikiEntry('Three')]);
+    assert.deepEqual([failed,ok],[false,true]);
+    assert.deepEqual(entries.map(x=>x.title),['Old','One','Two','Three']);
+    let release, started, reads=0;
+    const saveStarted=new Promise(resolve=>{started=resolve;});
+    storage.loadDataAsync=async()=>{reads++;return structuredClone(entries);};
+    storage.saveDataAsync=async()=>new Promise(resolve=>{release=resolve;started();});
+    const inFlight=ctx.WikiStore.addWikiEntry('Four');
+    const queued=ctx.WikiStore.addWikiEntry('Five');
+    await saveStarted;
+    assert.equal(reads,1,'second list read waits for first write acknowledgement');
+    storage.categoryContext='Beta';
+    release(true);
+    assert.deepEqual(await Promise.all([inFlight,queued]),[false,false]);
+    assert.equal(reads,1,'stale queued record cannot read or save against a different scope');
+});

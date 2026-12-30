@@ -15,93 +15,52 @@ WikiManagerInput.init = function () {
  * Setup event handlers for buttons
  */
 WikiManagerInput.setupButtonHandlers = function () {
-    const setup = (id, fn) => {
+    const setup = (id, fn, busy = false) => {
         const btn = document.getElementById(id);
-        if (btn) btn.addEventListener('click', fn);
+        if (!btn || btn.__eveWikiInputBound) return;
+        if (btn.__eveWikiFallbackHandler) {
+            btn.removeEventListener('click', btn.__eveWikiFallbackHandler);
+            delete btn.__eveWikiFallbackHandler;
+        }
+        btn.__eveWikiInputBound = true;
+        // Add buttons may have a legacy direct-renderer onclick during recovery.
+        // Capture the specific add action once; our submit path owns its emergency fallback.
+        btn.addEventListener('click', async event => {
+            if (busy) event?.stopImmediatePropagation?.();
+            if (busy && btn.disabled) return;
+            if (busy) btn.disabled = true;
+            try { await fn(); }
+            catch (error) { console.warn('Wiki input action failed:', id, error); }
+            finally { if (busy) btn.disabled = false; }
+        }, busy);
     };
-
-    setup('addFandomBtn', () => this.handleAddFandomClick());
-    setup('addWikiBtn', () => this.handleAddWikiClick());
-
-    // Delegation buttons
-    setup('searchWikisBtn', () => {
-        if (window.WikiManager && typeof WikiManager.searchFandomWikis === 'function') {
-            WikiManager.searchFandomWikis();
-        }
-    });
-
-    setup('searchWikiArticlesBtn', () => {
-        if (window.WikiManager && typeof WikiManager.searchWikiArticles === 'function') {
-            WikiManager.searchWikiArticles();
-        }
-    });
-
-    // Original WikiManager had this wired to searchWikiCategories, but logic suggests add
-    // Assuming it triggers add based on typical behavior, or delegating to manager logic
-    setup('searchWikiCategoriesBtn', () => this.handleAddCategoryClick());
+    setup('addFandomBtn', () => this.handleAddFandomClick(), true);
+    setup('addWikiBtn', () => this.handleAddWikiClick(), true);
+    setup('addWikiCategoryBtn', () => this.handleAddCategoryClick(), true);
+    setup('searchWikisBtn', () => window.WikiManager?.searchFandomWikis?.());
+    setup('searchWikiArticlesBtn', () => window.WikiManager?.searchWikiArticles?.());
+    setup('searchWikiCategoriesBtn', () => window.WikiManager?.searchWikiCategories?.());
 };
 
-/**
- * Handle Add Fandom Button Click
- */
-WikiManagerInput.handleAddFandomClick = function () {
-    const domainInput = document.getElementById('fandomDomainInput');
-    const nameInput = document.getElementById('fandomNameInput');
-
-    const domain = domainInput ? domainInput.value.trim() : '';
-    const name = nameInput ? nameInput.value.trim() : '';
-
-    if (window.WikiManager && typeof WikiManager.addFandomDomain === 'function') {
-        const success = WikiManager.addFandomDomain(domain, name);
-        if (success) {
-            if (domainInput) domainInput.value = '';
-            if (nameInput) nameInput.value = '';
-        }
-    } else {
-        console.error('WikiManager.addFandomDomain not found');
+/** The active form owns its input until the actual write is acknowledged. */
+async function submitWikiInput(action, inputId, nameId, fallback) {
+    const input = document.getElementById(inputId), nameInput = document.getElementById(nameId);
+    const original = input?.value || '', originalName = nameInput?.value || '';
+    const manager = window.WikiManager;
+    if (typeof manager?.[action] !== 'function') {
+        if (fallback && typeof window[fallback] === 'function') return window[fallback]();
+        console.warn('WikiManager action unavailable:', action);
+        return false;
     }
-};
+    const scope = window.WikiStore?.captureScope?.();
+    const saved = await manager[action](original.trim(), originalName.trim());
+    if (saved !== true || (scope && !scope.current())) return false;
+    if (input && input.value === original) input.value = '';
+    if (nameInput && nameInput.value === originalName) nameInput.value = '';
+    return true;
+}
 
-/**
- * Handle Add Wiki Entry Button Click
- */
-WikiManagerInput.handleAddWikiClick = function () {
-    const titleInput = document.getElementById('wikiTitleInput');
-    const nameInput = document.getElementById('wikiNameInput');
-
-    const title = titleInput ? titleInput.value.trim() : '';
-    const name = nameInput ? nameInput.value.trim() : '';
-
-    if (window.WikiManager && typeof WikiManager.addWikiEntry === 'function') {
-        const success = WikiManager.addWikiEntry(title, name);
-        if (success) {
-            if (titleInput) titleInput.value = '';
-            if (nameInput) nameInput.value = '';
-        }
-    } else {
-        console.error('WikiManager.addWikiEntry not found');
-    }
-};
-
-/**
- * Handle Add Category Button Click
- */
-WikiManagerInput.handleAddCategoryClick = function () {
-    const catInput = document.getElementById('wikiCategoryInput');
-    const nameInput = document.getElementById('wikiCategoryNameInput');
-
-    const category = catInput ? catInput.value.trim() : '';
-    const name = nameInput ? nameInput.value.trim() : '';
-
-    if (window.WikiManager && typeof WikiManager.addWikiCategory === 'function') {
-        const success = WikiManager.addWikiCategory(category, name);
-        if (success) {
-            if (catInput) catInput.value = '';
-            if (nameInput) nameInput.value = ''; // Assuming there might be a name input in future
-        }
-    } else {
-        console.error('WikiManager.addWikiCategory not found');
-    }
-};
-
+WikiManagerInput.handleAddFandomClick = () => submitWikiInput('addFandomDomain', 'fandomDomainInput', 'fandomNameInput', 'directAddFandomDomain');
+WikiManagerInput.handleAddWikiClick = () => submitWikiInput('addWikiEntry', 'wikiEntryInput', 'wikiNameInput', 'directAddWikiEntry');
+WikiManagerInput.handleAddCategoryClick = () => submitWikiInput('addWikiCategory', 'wikiCategoryInput', 'wikiCategoryNameInput');
 window.WikiManagerInput = WikiManagerInput;

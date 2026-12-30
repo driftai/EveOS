@@ -1,208 +1,120 @@
 /**
  * Wiki Store Module
- * Handles data persistence for Fandom domains and Wikipedia entries.
+ * Handles scoped data persistence for Fandom domains and Wikipedia entries/categories.
  */
 const WikiStore = {};
 
-/**
- * Initialize the store
- */
 WikiStore.init = function () {
     console.log('WikiStore initialized');
-    if (window.ModuleRegistry) {
-        window.ModuleRegistry.register('WikiStore', WikiStore);
-    }
+    if (window.ModuleRegistry) window.ModuleRegistry.register('WikiStore', WikiStore);
 };
 
-/**
- * Get all Fandom domains
- * @returns {Promise<Array>} List of domain objects
- */
+WikiStore.captureScope = function () {
+    const manager = window.StorageManager;
+    const context = manager?.categoryContext || 'global';
+    return { manager, context, current: () => !!manager && manager === window.StorageManager
+        && context === (manager.categoryContext || 'global') && !window.__eveCoreStartupHold };
+};
+
+async function readWikiStoreList(keyName, fallback, scope = WikiStore.captureScope()) {
+    const manager = scope.manager;
+    if (!manager || typeof manager.loadDataAsync !== 'function') return [];
+    return await manager.loadDataAsync(manager.KEYS?.[keyName] || fallback, [], scope.context);
+}
+
+// Serialize overlapping ordinary mutations of the same physical list so both
+// cannot read an old value and then acknowledge competing replacements.
+// The existing StorageManager remains the durable write/admission authority.
+const wikiStorePendingLists = new Map();
+async function mutateWikiStoreList(keyName, fallback, update) {
+    const scope = WikiStore.captureScope();
+    const manager = scope.manager;
+    if (!scope.current() || typeof manager?.saveDataAsync !== 'function') return false;
+    const key = manager.KEYS?.[keyName] || fallback;
+    const physical = manager._getPrefixedKey?.(key, scope.context) || JSON.stringify([scope.context, key]);
+    const run = async () => {
+        try {
+            if (!scope.current()) return false;
+            const old = await readWikiStoreList(keyName, fallback, scope);
+            if (!scope.current() || !Array.isArray(old)) return false;
+            const next = update(old);
+            if (!Array.isArray(next)) return false;
+            const saved = await manager.saveDataAsync(key, next, scope.context);
+            return saved === true && scope.current();
+        } catch (error) {
+            console.warn('WikiStore: scoped mutation failed', keyName, error);
+            return false;
+        }
+    };
+    const previous = wikiStorePendingLists.get(physical);
+    const pending = previous ? previous.then(run, run) : run();
+    wikiStorePendingLists.set(physical, pending);
+    try { return await pending; }
+    finally {
+        if (wikiStorePendingLists.get(physical) === pending) wikiStorePendingLists.delete(physical);
+    }
+}
+
 WikiStore.getFandomDomains = async function () {
-    if (!window.StorageManager) return [];
-    return await StorageManager.loadDataAsync(StorageManager.KEYS.FANDOM_DOMAINS || 'fandomDomains', []);
+    return await readWikiStoreList('FANDOM_DOMAINS', 'fandomDomains');
 };
 
-
-/**
- * Add a Fandom domain
- * @param {string} domain 
- * @param {string} name 
- * @param {string} imageUrl 
- * @returns {Promise<boolean>} True if added, false if already exists
- */
 WikiStore.addFandomDomain = async function (domain, name, imageUrl) {
-    const domains = await this.getFandomDomains();
-
-    // Check if exists
-    if (domains.some(d => d.domain === domain)) {
-        return false;
-    }
-
-    domains.push({
-        domain: domain,
-        name: name || domain,
-        imageUrl: imageUrl || null
-    });
-
-    if (window.StorageManager) {
-        await StorageManager.saveDataAsync(StorageManager.KEYS.FANDOM_DOMAINS || 'fandomDomains', domains);
-        return true;
-    }
-    return false;
+    return await mutateWikiStoreList('FANDOM_DOMAINS', 'fandomDomains', domains =>
+        domains.some(item => item.domain === domain) ? null : domains.concat({ domain, name: name || domain, imageUrl: imageUrl || null }));
 };
 
-
-/**
- * Update a Fandom domain (e.g. logo)
- * @param {string} domain 
- * @param {Object} data 
- */
 WikiStore.updateFandomDomain = async function (domain, data) {
-    let domains = await this.getFandomDomains();
-    const index = domains.findIndex(d => d.domain === domain);
-
-    if (index !== -1) {
-        domains[index] = { ...domains[index], ...data };
-        if (window.StorageManager) {
-            await StorageManager.saveDataAsync(StorageManager.KEYS.FANDOM_DOMAINS || 'fandomDomains', domains);
-            return true;
-        }
-    }
-    return false;
+    return await mutateWikiStoreList('FANDOM_DOMAINS', 'fandomDomains', domains => {
+        const index = domains.findIndex(item => item.domain === domain);
+        return index < 0 ? null : domains.map((item, i) => i === index ? { ...item, ...data } : item);
+    });
 };
 
-
-/**
- * Remove a Fandom domain
- * @param {string} domain 
- */
 WikiStore.removeFandomDomain = async function (domain) {
-    let domains = await this.getFandomDomains();
-    const initialLength = domains.length;
-    domains = domains.filter(d => d.domain !== domain);
-
-    if (domains.length !== initialLength) {
-        if (window.StorageManager) {
-            await StorageManager.saveDataAsync(StorageManager.KEYS.FANDOM_DOMAINS || 'fandomDomains', domains);
-            return true;
-        }
-    }
-    return false;
+    return await mutateWikiStoreList('FANDOM_DOMAINS', 'fandomDomains', domains => {
+        const next = domains.filter(item => item.domain !== domain);
+        return next.length === domains.length ? null : next;
+    });
 };
 
-
-/**
- * Get all Wikipedia entries
- * @returns {Promise<Array>} List of entry objects
- */
 WikiStore.getWikiEntries = async function () {
-    if (!window.StorageManager) return [];
-    return await StorageManager.loadDataAsync(StorageManager.KEYS.WIKI_ENTRIES || 'wikiEntries', []);
+    return await readWikiStoreList('WIKI_ENTRIES', 'wikiEntries');
 };
 
-
-/**
- * Add a Wikipedia entry
- */
 WikiStore.addWikiEntry = async function (title, name, imageUrl) {
-    const entries = await this.getWikiEntries();
-
-    if (entries.some(e => e.title === title)) {
-        return false;
-    }
-
-    entries.push({
-        title: title,
-        name: name || title,
-        imageUrl: imageUrl || null
-    });
-
-    if (window.StorageManager) {
-        await StorageManager.saveDataAsync(StorageManager.KEYS.WIKI_ENTRIES || 'wikiEntries', entries);
-        return true;
-    }
-    return false;
+    return await mutateWikiStoreList('WIKI_ENTRIES', 'wikiEntries', entries =>
+        entries.some(item => item.title === title) ? null : entries.concat({ title, name: name || title, imageUrl: imageUrl || null }));
 };
 
-/**
- * Remove a Wikipedia entry
- */
 WikiStore.removeWikiEntry = async function (title) {
-    let entries = await this.getWikiEntries();
-    const initialLength = entries.length;
-    entries = entries.filter(e => e.title !== title);
-
-    if (entries.length !== initialLength) {
-        if (window.StorageManager) {
-            await StorageManager.saveDataAsync(StorageManager.KEYS.WIKI_ENTRIES || 'wikiEntries', entries);
-            return true;
-        }
-    }
-    return false;
-};
-
-
-/**
- * Get all Wikipedia categories
- * @returns {Promise<Array>} List of category objects
- */
-WikiStore.getWikiCategories = async function () {
-    if (!window.StorageManager) return [];
-    return await StorageManager.loadDataAsync(StorageManager.KEYS.WIKI_CATEGORIES || 'wikiCategories', []);
-};
-
-
-/**
- * Add a Wikipedia category
- */
-WikiStore.addWikiCategory = async function (category, name) {
-    let categories = await this.getWikiCategories();
-
-    // Clean up category name
-    category = category.replace(/^Category:/i, '');
-
-    if (categories.some(c => c.category.toLowerCase() === category.toLowerCase())) {
-        return false;
-    }
-
-    const defaultName = category
-        .replace(/_/g, ' ')
-        .split(' ')
-        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(' ');
-
-    categories.push({
-        category: category,
-        name: name || defaultName,
-        url: `https://en.wikipedia.org/wiki/Category:${encodeURIComponent(category)}`,
-        addedAt: new Date().toISOString()
+    return await mutateWikiStoreList('WIKI_ENTRIES', 'wikiEntries', entries => {
+        const next = entries.filter(item => item.title !== title);
+        return next.length === entries.length ? null : next;
     });
-
-    if (window.StorageManager) {
-        await StorageManager.saveDataAsync(StorageManager.KEYS.WIKI_CATEGORIES || 'wikiCategories', categories);
-        return true;
-    }
-    return false;
 };
 
+WikiStore.getWikiCategories = async function () {
+    return await readWikiStoreList('WIKI_CATEGORIES', 'wikiCategories');
+};
 
-/**
- * Remove a Wikipedia category
- */
+WikiStore.addWikiCategory = async function (category, name) {
+    category = String(category || '').replace(/^Category:/i, '');
+    if (!category) return false;
+    const defaultName = category.replace(/_/g, ' ').split(' ')
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+    return await mutateWikiStoreList('WIKI_CATEGORIES', 'wikiCategories', categories =>
+        categories.some(item => item.category.toLowerCase() === category.toLowerCase()) ? null : categories.concat({
+            category, name: name || defaultName, url: `https://en.wikipedia.org/wiki/Category:${encodeURIComponent(category)}`,
+            addedAt: new Date().toISOString()
+        }));
+};
+
 WikiStore.removeWikiCategory = async function (category) {
-    let categories = await this.getWikiCategories();
-    const initialLength = categories.length;
-    categories = categories.filter(c => c.category !== category);
-
-    if (categories.length !== initialLength) {
-        if (window.StorageManager) {
-            await StorageManager.saveDataAsync(StorageManager.KEYS.WIKI_CATEGORIES || 'wikiCategories', categories);
-            return true;
-        }
-    }
-    return false;
+    return await mutateWikiStoreList('WIKI_CATEGORIES', 'wikiCategories', categories => {
+        const next = categories.filter(item => item.category !== category);
+        return next.length === categories.length ? null : next;
+    });
 };
-
 
 window.WikiStore = WikiStore;

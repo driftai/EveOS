@@ -37,66 +37,55 @@
             deduplicate: function (results) {
                 console.log(`ResultDeduplicator: Deduplicating ${results.length} results`);
 
-                const groupedResults = {};
+                const groupedResults = new Map();
 
-                // First pass: Group results by normalized title
-                // EXCEPTION: Text matches use URL as key since they point to different locations
+                // Excerpts identify a specific location, not an article title.
+                // Keep URL path/fragment case intact; a text match with no URL has no safe identity.
                 results.forEach(result => {
                     if (!result || !result.title) return;
-
-                    // For text matches, use URL as the unique key to preserve different locations
-                    let groupKey;
-                    if (result.isTextMatch && result.url) {
-                        groupKey = result.url.toLowerCase();
-                    } else {
-                        groupKey = result.title.toLowerCase().trim();
-                    }
-
-                    if (!groupedResults[groupKey]) {
-                        groupedResults[groupKey] = [];
-                    }
-                    groupedResults[groupKey].push(result);
+                    const groupKey = result.isTextMatch
+                        ? (result.url ? `excerpt:${result.url}` : Symbol('unlocated excerpt'))
+                        : `article:${result.title.toLowerCase().trim()}`;
+                    if (!groupedResults.has(groupKey)) groupedResults.set(groupKey, []);
+                    groupedResults.get(groupKey).push(result);
                 });
 
-                // Second pass: Cross-reference and merge groups
-                const mergedGroups = {};
-                Object.entries(groupedResults).forEach(([title, group]) => {
+                // Fuzzy titles and aliases apply only to articles. An exact excerpt
+                // URL was already consolidated above; never merge separate locations.
+                const mergedGroups = new Map();
+                for (const [key, group] of groupedResults) {
+                    if (group[0].isTextMatch) {
+                        mergedGroups.set(key, group);
+                        continue;
+                    }
                     let found = false;
-                    const groupTitle = group[0].title; // Use actual title of first item for comparison
-
-                    // Check against existing merged groups
-                    for (const [existingKey, existingGroup] of Object.entries(mergedGroups)) {
+                    const groupTitle = group[0].title;
+                    const title = groupTitle.toLowerCase().trim();
+                    for (const existingGroup of mergedGroups.values()) {
+                        if (existingGroup[0].isTextMatch) continue;
                         const existingTitle = existingGroup[0].title;
-
-                        // 1. Fuzzy Match - delegate to RDSimilarity
+                        const existingKey = existingTitle.toLowerCase().trim();
                         const isTitleSimilar = this.areTitlesSimilar(groupTitle, existingTitle);
-
-                        // 2. Alias Check
                         const hasAliasOverlap = group.some(result =>
                             existingGroup.some(existing =>
                                 (result.aliases && result.aliases.some(a => a.toLowerCase() === existingKey)) ||
                                 (existing.aliases && existing.aliases.some(a => a.toLowerCase() === title)) ||
-                                // Bi-directional alias check
                                 (result.aliases && existing.aliases && result.aliases.some(a => existing.aliases.includes(a)))
                             )
                         );
-
                         if (isTitleSimilar || hasAliasOverlap) {
                             existingGroup.push(...group);
                             found = true;
-                            break; // Stop checking other groups
+                            break;
                         }
                     }
-
-                    if (!found) {
-                        mergedGroups[title] = group;
-                    }
-                });
+                    if (!found) mergedGroups.set(key, group);
+                }
 
                 const dedupedResults = [];
 
                 // Process each merged group to create a single final result
-                Object.values(mergedGroups).forEach(group => {
+                mergedGroups.forEach(group => {
                     if (group.length === 0) return;
 
                     // Find the "best" result 

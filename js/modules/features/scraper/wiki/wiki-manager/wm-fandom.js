@@ -18,50 +18,34 @@ WikiManagerFandom.init = function () {
  * Add a Fandom domain
  */
 WikiManagerFandom.addFandomDomain = async function (domain, name, imageUrl) {
-    if (!domain) {
-        alert('Please enter a valid Fandom domain');
-        return;
-    }
-
-    // Clean up domain
+    if (!domain) { alert('Please enter a valid Fandom domain'); return false; }
     domain = domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
     if (!domain.includes('.')) domain += '.fandom.com';
-
-    if (window.WikiStore) {
-        const success = await WikiStore.addFandomDomain(domain, name, imageUrl);
-        if (success) {
-            // Trigger update
-            if (window.WikiManagerDelegates) {
-                WikiManagerDelegates.updateFandomData(domain);
-            }
-            await this.renderFandomDomainList(true);
-
-            // Notify Discovery Integration
-            if (window.WikiManagerDelegates) {
-                WikiManagerDelegates.updateDiscoveryButtonStatus('fandom', domain, true);
-            }
-
-            return success;
-        }
-    } else {
-        console.error('WikiStore not found');
-        return null;
+    if (!window.WikiStore) return false;
+    const scope = WikiStore.captureScope();
+    if (!await WikiStore.addFandomDomain(domain, name, imageUrl) || !scope.current()) {
+        if (scope.current()) alert('Fandom domain was not added (already present or storage unavailable).');
+        return false;
     }
+    await this.renderFandomDomainList(true);
+    if (!scope.current()) return false;
+    if (window.WikiManagerDelegates) {
+        WikiManagerDelegates.updateFandomData(domain);
+        WikiManagerDelegates.updateDiscoveryButtonStatus('fandom', domain, true);
+    }
+    return true;
 };
 
-/**
- * Remove a Fandom domain
- */
+/** Remove a Fandom domain only after the scoped store acknowledges it. */
 WikiManagerFandom.removeFandomDomain = async function (domain) {
-    if (window.WikiStore) {
-        await WikiStore.removeFandomDomain(domain);
-        await this.renderFandomDomainList(true);
-        if (window.WikiManagerDelegates) {
-            WikiManagerDelegates.updateDiscoveryButtonStatus('fandom', domain, false);
-        }
-    }
+    if (!window.WikiStore) return false;
+    const scope = WikiStore.captureScope();
+    if (!await WikiStore.removeFandomDomain(domain) || !scope.current()) return false;
+    await this.renderFandomDomainList(true);
+    if (!scope.current()) return false;
+    if (window.WikiManagerDelegates) WikiManagerDelegates.updateDiscoveryButtonStatus('fandom', domain, false);
+    return true;
 };
-
 /**
  * Render Fandom domain list
  */

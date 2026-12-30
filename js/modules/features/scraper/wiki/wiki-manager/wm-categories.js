@@ -17,36 +17,26 @@ WikiManagerCategories.init = function () {
 /**
  * Add a Wiki Category
  */
-WikiManagerCategories.addWikiCategory = function (category, name) {
-    if (!category) {
-        alert('Please enter a valid category');
-        return;
+WikiManagerCategories.addWikiCategory = async function (category, name) {
+    if (!category) { alert('Please enter a valid category'); return false; }
+    if (!window.WikiStore) return false;
+    const scope = WikiStore.captureScope();
+    if (!await WikiStore.addWikiCategory(category, name) || !scope.current()) {
+        if (scope.current()) alert('Wiki category was not added (already present or storage unavailable).');
+        return false;
     }
-
-    if (window.WikiStore) {
-        const success = WikiStore.addWikiCategory(category, name);
-        if (!success) {
-            alert('This category already exists!');
-            return;
-        }
-
-        this.renderWikiCategoryList(true);
-        return success;
-    }
+    await this.renderWikiCategoryList(true);
+    return scope.current();
 };
 
-/**
- * Remove a Wiki Category
- */
-WikiManagerCategories.removeWikiCategory = function (category) {
-    if (confirm(`Remove category ${category}?`)) {
-        if (window.WikiStore) {
-            WikiStore.removeWikiCategory(category);
-            this.renderWikiCategoryList(true);
-        }
-    }
+/** Remove a Wiki Category only after the scoped store acknowledges it. */
+WikiManagerCategories.removeWikiCategory = async function (category) {
+    if (!confirm(`Remove category ${category}?`) || !window.WikiStore) return false;
+    const scope = WikiStore.captureScope();
+    if (!await WikiStore.removeWikiCategory(category) || !scope.current()) return false;
+    await this.renderWikiCategoryList(true);
+    return scope.current();
 };
-
 /**
  * Render Wiki Category list
  */

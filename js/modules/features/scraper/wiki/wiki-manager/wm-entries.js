@@ -21,47 +21,32 @@ WikiManagerEntries.init = function () {
  * Add a Wiki entry
  */
 WikiManagerEntries.addWikiEntry = async function (title, name, imageUrl) {
-    if (!title) {
-        alert('Please enter a valid Wikipedia title');
-        return;
+    if (!title) { alert('Please enter a valid Wikipedia title'); return false; }
+    if (!window.WikiStore) return false;
+    const scope = WikiStore.captureScope();
+    if (!await WikiStore.addWikiEntry(title, name, imageUrl) || !scope.current()) {
+        if (scope.current()) alert('Wikipedia entry was not added (already present or storage unavailable).');
+        return false;
     }
-
-    if (window.WikiStore) {
-        const success = await WikiStore.addWikiEntry(title, name, imageUrl);
-        if (!success) {
-            alert('This Wikipedia entry already exists!');
-            return;
-        }
-        if (success) {
-            if (window.WikiManagerDelegates) {
-                WikiManagerDelegates.updateWikipediaData(title);
-            }
-            await this.renderWikiEntryList(true);
-
-            // Notify Discovery Integration
-            if (window.WikiManagerDelegates) {
-                WikiManagerDelegates.updateDiscoveryButtonStatus('wikipedia', title, true);
-            }
-
-            return success;
-        }
+    await this.renderWikiEntryList(true);
+    if (!scope.current()) return false;
+    if (window.WikiManagerDelegates) {
+        WikiManagerDelegates.updateWikipediaData(title);
+        WikiManagerDelegates.updateDiscoveryButtonStatus('wikipedia', title, true);
     }
-    return null;
+    return true;
 };
 
-/**
- * Remove a Wiki entry
- */
+/** Remove a Wiki entry only after the scoped store acknowledges it. */
 WikiManagerEntries.removeWikiEntry = async function (title) {
-    if (window.WikiStore) {
-        await WikiStore.removeWikiEntry(title);
-        await this.renderWikiEntryList(true);
-        if (window.WikiManagerDelegates) {
-            WikiManagerDelegates.updateDiscoveryButtonStatus('wikipedia', title, false);
-        }
-    }
+    if (!window.WikiStore) return false;
+    const scope = WikiStore.captureScope();
+    if (!await WikiStore.removeWikiEntry(title) || !scope.current()) return false;
+    await this.renderWikiEntryList(true);
+    if (!scope.current()) return false;
+    if (window.WikiManagerDelegates) WikiManagerDelegates.updateDiscoveryButtonStatus('wikipedia', title, false);
+    return true;
 };
-
 /**
  * Render Wiki entry list
  */

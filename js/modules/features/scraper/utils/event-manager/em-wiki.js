@@ -11,59 +11,19 @@ window.EventManagerWiki = window.EventManagerWiki || {};
      * Set up wiki management event handlers
      */
     module.setupWikiManagement = function () {
-        // Add Wikipedia entry button
-        const addWikiBtn = document.getElementById('addWikiBtn');
-        if (addWikiBtn) {
-            addWikiBtn.addEventListener('click', () => {
-                if (window.WikiManager && typeof WikiManager.addWikiEntry === 'function') {
-                    const title = document.getElementById('wikiEntryInput').value.trim();
-                    const name = document.getElementById('wikiNameInput').value.trim();
-
-                    if (title) {
-                        WikiManager.addWikiEntry(title, name);
-
-                        // Clear inputs
-                        document.getElementById('wikiEntryInput').value = '';
-                        document.getElementById('wikiNameInput').value = '';
-                    } else {
-                        alert('Please enter a Wikipedia entry title');
-                    }
-                } else if (typeof window.directAddWikiEntry === 'function') {
-                    window.directAddWikiEntry();
-                } else {
-                    alert('Add entry function not available. Please check console for errors.');
-                    console.error('addWikiEntry function not available');
-                }
-            });
+        if (typeof window.WikiManagerInput?.setupButtonHandlers === 'function') {
+            return window.WikiManagerInput.setupButtonHandlers();
         }
-
-        // Add Fandom domain button
-        const addFandomBtn = document.getElementById('addFandomBtn');
-        if (addFandomBtn) {
-            addFandomBtn.addEventListener('click', () => {
-                if (window.WikiManager && typeof WikiManager.addFandomDomain === 'function') {
-                    const domain = document.getElementById('fandomDomainInput').value.trim();
-                    const name = document.getElementById('fandomNameInput').value.trim();
-
-                    if (domain) {
-                        WikiManager.addFandomDomain(domain, name);
-
-                        // Clear inputs
-                        document.getElementById('fandomDomainInput').value = '';
-                        document.getElementById('fandomNameInput').value = '';
-                    } else {
-                        alert('Please enter a Fandom domain');
-                    }
-                } else if (typeof window.directAddFandomDomain === 'function') {
-                    window.directAddFandomDomain();
-                } else {
-                    alert('Add domain function not available. Please check console for errors.');
-                    console.error('addFandomDomain function not available');
-                }
-            });
+        // Legacy emergency route only while the ordinary input owner is unavailable.
+        // The ordinary owner removes this fallback if it arrives later.
+        for (const [id, fallback] of [['addWikiBtn', 'directAddWikiEntry'], ['addFandomBtn', 'directAddFandomDomain']]) {
+            const btn = document.getElementById(id);
+            if (btn && !btn.__eveWikiInputBound && !btn.__eveWikiFallbackHandler && typeof window[fallback] === 'function') {
+                btn.__eveWikiFallbackHandler = () => window[fallback]();
+                btn.addEventListener('click', btn.__eveWikiFallbackHandler);
+            }
         }
     };
-
     /**
      * Ensure wiki lists are properly rendered
      */

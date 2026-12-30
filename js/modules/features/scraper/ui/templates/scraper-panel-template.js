@@ -227,7 +227,7 @@
                                             <h3>Categories</h3>
                                             <div class="domain-add-form">
                                                 <input type="text" id="wikiCategoryInput" placeholder="Enter Category">
-                                                <button id="addWikiCategoryBtn" class="btn primary-btn" onclick="WikiManager.addWikiCategory()">Add</button>
+                                                <button id="addWikiCategoryBtn" class="btn primary-btn">Add</button>
                                             </div>
                                             <ul id="wikiCategoryList" class="entry-list"></ul>
                                         </div>

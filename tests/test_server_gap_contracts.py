@@ -1,6 +1,14 @@
 """Behavioural contracts for server lines the DEX usefulness sample showed no
 existing check would notice if they were removed."""
 import io
+import importlib.util
+import json
+import threading
+from contextlib import ExitStack
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener, ProxyHandler
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -82,6 +90,87 @@ class ServerGapContracts(unittest.TestCase):
                                       "new-promoted", "verified", "complete"])
             self.assertTrue((root / "state.json").is_file())
 
+
+class PopupBridgeRouteContracts(unittest.TestCase):
+    def test_native_popup_bridge_routes_and_refuses_out_of_scope_proxy(self):
+        spec = importlib.util.spec_from_file_location(
+            "eveos_popup_bridge_contract", ROOT / "server/bridges/popup-bridge.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        calls = []
+
+        def endpoint(name):
+            def handle(handler, query):
+                calls.append((name, query))
+                handler.send_json({"route": name, "query": query})
+            return handle
+
+        # Real local HTTP parser, CORS, dispatch and response; only external
+        # providers are replaced, so no actual network request leaves loopback.
+        with ExitStack() as stack:
+            for owner, attr, label in (
+                (module.proxy, "handle_proxy_request", "proxy-get"),
+                (module.proxy, "handle_proxy_post_request", "proxy-post"),
+                (module.wikipedia, "handle_wikipedia_search", "search"),
+                (module.popup_viewer, "handle_popup_view", "view"),
+                (module.popup_viewer, "handle_popup_resource_request", "resource"),
+            ):
+                stack.enter_context(patch.object(owner, attr, endpoint(label)))
+            with module.ReusableThreadingTCPServer(("127.0.0.1", 0), module.BridgeHandler) as server:
+                port = server.server_address[1]
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                opener = build_opener(ProxyHandler({}))
+
+                def request(path, method="GET", origin="null"):
+                    req = Request(f"http://127.0.0.1:{port}{path}", method=method,
+                                  headers={"Origin": origin}, data=b"" if method == "POST" else None)
+                    try:
+                        response = opener.open(req, timeout=3)
+                    except HTTPError as error:
+                        response = error
+                    with response:
+                        data = response.read()
+                        return response.status, response.headers, json.loads(data) if data else None
+
+                try:
+                    code, headers, status = request("/api/status")
+                    self.assertEqual(code, 200)
+                    self.assertEqual(headers["Access-Control-Allow-Origin"], "null")
+                    self.assertEqual(status["bridgePort"], port)
+                    self.assertEqual(status["service"], "popup-bridge")
+                    self.assertTrue(status["wikimediaTransport"])
+                    self.assertEqual(set(status["capabilities"]),
+                                     {"popup-view", "popup-resource", "wikimedia-proxy", "wikipedia-search"})
+                    code, headers, _ = request("/api/proxy", "OPTIONS")
+                    self.assertEqual(code, 204)
+                    self.assertIn("POST", headers["Access-Control-Allow-Methods"])
+                    _, headers, _ = request("/api/status", origin="https://unrelated.example")
+                    self.assertIsNone(headers["Access-Control-Allow-Origin"])
+
+                    valid = "https://en.wikipedia.org/w/api.php"
+                    query = "?" + urlencode({"url": valid})
+                    self.assertEqual(request("/api/proxy" + query)[2]["route"], "proxy-get")
+                    self.assertEqual(request("/api/proxy" + query, "POST")[2]["route"], "proxy-post")
+                    self.assertEqual(request("/api/wikipedia/search?q=Example")[2],
+                                     {"route": "search", "query": {"q": ["Example"]}})
+                    self.assertEqual(request("/api/popup-view/item" + query)[2]["route"], "view")
+                    self.assertEqual(request("/api/popup-resource" + query)[2]["route"], "resource")
+                    self.assertEqual(request("/api/popup-resource/item" + query, "POST")[2]["route"], "resource")
+                    self.assertEqual(calls[0], ("proxy-get", {"url": [valid]}))
+
+                    before = len(calls)
+                    for method in ("GET", "POST"):
+                        for target in ("", "https://wikipedia.org.example/"):
+                            suffix = "?" + urlencode({"url": target}) if target else ""
+                            code, _, body = request("/api/proxy" + suffix, method)
+                            self.assertEqual(code, 403)
+                            self.assertIn("only proxies", body["error"])
+                        self.assertEqual(request("/unknown", method)[0], 404)
+                    self.assertEqual(len(calls), before, "rejected routes never reach providers")
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=3)
 
 if __name__ == "__main__":
     unittest.main()
