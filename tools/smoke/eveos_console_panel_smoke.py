@@ -27,7 +27,9 @@ import os
 import re
 import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -82,6 +84,11 @@ def check_backend(store):
     check(P.headless_for("web") is True, "the default reaches services without an override")
     P.set_console("web", False)
     check(P.headless_for("web") is False, "an override still beats the default")
+    with patch.object(Path, "write_text", side_effect=AssertionError("redundant preference write")):
+        P.set_console("default", True)
+        P.set_console("web", False)
+        P.set_keep_local_control_after_tool_stop(True)
+        P.clear("notes")
 
     # ---- env beats everything, so a one-off quiet run needs no file edit ----
     os.environ["EVEOS_HEADLESS"] = "1"
@@ -110,6 +117,10 @@ def check_backend(store):
     P.set_keep_local_control_after_tool_stop(False)
     P.set_console("default", False)
     P.clear("gemini")
+    store.write_text("[]", encoding="utf-8")
+    P.set_console("default", False)
+    check(json.loads(store.read_text(encoding="utf-8"))["default"] is False,
+          "an explicit default repairs malformed storage even if its fallback value matches")
 
 
 def check_overview():
@@ -125,7 +136,9 @@ def check_overview():
         H.nexus_browser_control.get_status = lambda: {"running": False, "port": 9088,
                                                        "message": "Nexus Browser is ready."}
 
-        payload = H.overview()
+        with patch.object(P, "read_all", wraps=P.read_all) as reads:
+            payload = H.overview()
+            check(reads.call_count == 1, "overview uses one preference snapshot for all rows")
         by_key = {service["key"]: service for service in payload["services"]}
 
         check(payload["ok"] is True, "the overview reports success")
@@ -154,7 +167,9 @@ def check_overview():
         probed = []
         H.eveos_web_control.get_status = lambda *a, **k: probed.append("web") or {"running": True,
                                                                          "port": 8765}
-        preferences = H.preferences()
+        with patch.object(P, "read_all", wraps=P.read_all) as reads:
+            preferences = H.preferences()
+            check(reads.call_count == 1, "each reply uses a single coherent preference snapshot")
         check(not probed, "setting a preference probes no service; it starts nothing")
         check(preferences["preferencesOnly"] is True,
               "the cheap reply says so, or the panel would overwrite its rows with empty state")
@@ -305,7 +320,11 @@ def main():
             P._path = lambda: store
             W._preference_path = lambda: Path(directory) / "eveos-web-service.json"
             check_backend(store)
-            check_overview()
+            with ExitStack() as offline:
+                for owner in (H.notes_control, H.piano_player_control, H.watchfusion_control,
+                              H.bookmark_intel_control, H.local_moe_control):
+                    offline.enter_context(patch.object(owner, "get_status", return_value={"running": False}))
+                check_overview()
             check_gemini_spawn_visibility()
         finally:
             P._path, W._preference_path = original_path, original_pref

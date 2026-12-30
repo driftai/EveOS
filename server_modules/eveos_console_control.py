@@ -19,7 +19,7 @@ def preferences() -> dict:
         "services": [
             {
                 "key": key,
-                "headless": eveos_console_prefs.headless_for(key),
+                "headless": eveos_console_prefs.headless_for(key, prefs=prefs),
                 "overridden": key in prefs["services"],
             }
             for key in eveos_console_prefs.KNOWN_SERVICES
@@ -63,7 +63,7 @@ def overview(web_port=None, *, control_plane_port=None) -> dict:
             "running": status.get("running") is True,
             "ports": [port for port in ports(status) if port],
             "message": status.get("message") or "",
-            "headless": eveos_console_prefs.headless_for(key),
+            "headless": eveos_console_prefs.headless_for(key, prefs=prefs),
             "overridden": key in prefs["services"],
         })
     return {

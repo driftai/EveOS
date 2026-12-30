@@ -42,12 +42,18 @@ def _path() -> Path:
     return Path(__file__).resolve().parent.parent / "data" / "runtime" / "eveos-consoles.json"
 
 
-def read_all() -> dict:
-    """Stored preferences, normalised. Missing/corrupt data uses visible/auto-close defaults."""
+def _load() -> dict:
     try:
         payload = json.loads(_path().read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
-        payload = {}
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    payload.pop("updatedAt", None)
+    return payload
+
+
+def _normalize(payload: dict) -> dict:
     services = payload.get("services")
     if not isinstance(services, dict):
         services = {}
@@ -58,8 +64,15 @@ def read_all() -> dict:
     }
 
 
-def _write(prefs: dict) -> dict:
+def read_all() -> dict:
+    """Stored preferences, normalised. Missing/corrupt data uses visible/auto-close defaults."""
+    return _normalize(_load())
+
+
+def _write(prefs: dict, previous: dict) -> dict:
     """Atomically persist the complete preference object so independent settings cannot erase it."""
+    if prefs == previous:
+        return prefs
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = dict(prefs, updatedAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
@@ -69,12 +82,13 @@ def _write(prefs: dict) -> dict:
     return prefs
 
 
-def headless_for(service: str | None = None) -> bool:
+def headless_for(service: str | None = None, *, prefs: dict | None = None) -> bool:
     """Whether `service` should hide its console. Env wins, then per-service, then the default."""
     env = str(os.environ.get("EVEOS_HEADLESS", "")).strip().lower()
     if env:
         return env in _TRUE
-    prefs = read_all()
+    if prefs is None:
+        prefs = read_all()
     if service and service in prefs["services"]:
         return prefs["services"][service]
     return prefs["default"]
@@ -82,25 +96,28 @@ def headless_for(service: str | None = None) -> bool:
 
 def set_console(service: str | None, headless: bool) -> dict:
     """Set one service's console preference, or the default when service is falsy/'default'."""
-    prefs = read_all()
+    previous = _load()
+    prefs = _normalize(previous)
     if not service or service == "default":
         prefs["default"] = bool(headless)
     elif service in KNOWN_SERVICES:
         prefs["services"][service] = bool(headless)
     else:
         raise ValueError(f"Unknown service: {service}")
-    return _write(prefs)
+    return _write(prefs, previous)
 
 
 def set_keep_local_control_after_tool_stop(keep_alive: bool) -> dict:
     """Choose whether a successful individual tool Stop leaves the 9082 coordinator running."""
-    prefs = read_all()
+    previous = _load()
+    prefs = _normalize(previous)
     prefs["keepLocalControlAfterToolStop"] = bool(keep_alive)
-    return _write(prefs)
+    return _write(prefs, previous)
 
 
 def clear(service: str) -> dict:
     """Drop a per-service console override so it follows the default again."""
-    prefs = read_all()
+    previous = _load()
+    prefs = _normalize(previous)
     prefs["services"].pop(service, None)
-    return _write(prefs)
+    return _write(prefs, previous)
