@@ -82,17 +82,25 @@ export function createOuterToolSync({
   }
 
   function adoptTool(tool) {
-    if (!tool) return publish();
-    if (typeof tool.syncSupported === "boolean") supported = tool.syncSupported;
-    if (tool.syncReason) reason = tool.syncReason;
-    if (tool.syncEndpoint) endpoint = tool.syncEndpoint;
-    toolId = String(tool.id || "orogen");
-    sourceCommit = typeof tool.commit === "string" && /^[0-9a-f]{40}$/i.test(tool.commit)
+    const previous = { endpoint, toolId, sourceCommit, supported };
+    if (typeof tool?.syncSupported === "boolean") supported = tool.syncSupported;
+    if (!tool || tool.available === false) supported = false;
+    if (tool?.syncReason) reason = tool.syncReason;
+    if (!tool) reason = "World sync tool is unavailable.";
+    if (tool?.syncEndpoint) endpoint = tool.syncEndpoint;
+    toolId = String(tool?.id || "orogen");
+    sourceCommit = typeof tool?.commit === "string" && /^[0-9a-f]{40}$/i.test(tool.commit)
       ? tool.commit.toLowerCase() : null;
     liveSourceCommit = sourceCommit;
     if (!sourceCommit && supported) {
       supported = false;
       reason = "World sync requires the full pinned Orogen commit for provenance.";
+    }
+    // A handoff belongs to the exact registered owner, never a replacement.
+    if (previous.endpoint !== endpoint || previous.toolId !== toolId
+      || previous.sourceCommit !== sourceCommit || previous.supported !== supported) {
+      operationGeneration += 1;
+      resetWorld({ worldKey, worldName }, supported ? "Checking world sync." : reason);
     }
     // Runtime's syncing flag covers all worlds, never the browser's active one.
     return publish();

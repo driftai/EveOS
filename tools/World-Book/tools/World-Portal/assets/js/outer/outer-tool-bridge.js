@@ -202,10 +202,13 @@ export function createOuterToolBridge({ onStateChange, onMetrics, handshakeTimeo
   }
 
   function updateWorld(context) {
-    if (!context) return snapshot();
+    if (!context && !worldContext) return snapshot();
+    const wasUnbound = !worldContext;
     worldContext = context ? { ...context } : null;
-    if (state === "connected" && capabilities.includes("world-context@1")) {
+    if (context && state === "connected" && capabilities.includes("world-context@1")) {
       post("host.world-context", { readOnly: true });
+    } else if (context && wasUnbound && state === "handshaking") {
+      post("host.hello", { requestedCapabilities: [...OROGEN_BRIDGE_CAPABILITIES], readOnlyMirror: true });
     }
     return publish();
   }
