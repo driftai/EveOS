@@ -12,7 +12,7 @@ def dump(path, value):
 
 
 def fixture(label):
-    return {'metadata': {'version':'fixture'}, 'bookmarks': {'links': [
+    return {'metadata': {'version': 1}, 'bookmarks': {'links': [
         {'id':'a','title':label,'url':'https://example.invalid/a','workspace':'main','category':'Fixture'},
         {'id':'b','title':'other','url':'https://example.invalid/b','workspace':'other','category':'Other'}],
         'config':{'activeWorkspace':'main','workspaces':[{'id':'main','name':'Main','icon':'home','subTabs':[]},
