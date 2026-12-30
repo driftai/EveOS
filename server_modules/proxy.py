@@ -10,6 +10,9 @@ import http.cookiejar
 import gzip
 import threading
 import time
+import math
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 
 from server_modules.outbound_http import build_public_opener, validate_public_http_target
 
@@ -17,6 +20,7 @@ logger = logging.getLogger("FandomDiscoveryServer")
 
 WMF_USER_AGENT = "EveOS/0.4 (local Wikimedia client proxy; +https://github.com/driftai/EveOS)"
 WMF_MIN_INTERVAL_SECONDS = 0.25
+WMF_INLINE_RETRY_LIMIT_SECONDS = 30
 
 _WMF_THROTTLE_LOCK = threading.Lock()
 _WMF_NEXT_REQUEST_AT = 0.0
@@ -94,10 +98,21 @@ def _retry_after_seconds(retry_after_value):
         return 0.0
 
     try:
-        return max(0.0, float(retry_after_value))
+        delay = float(retry_after_value)
     except (TypeError, ValueError):
-        return 0.0
+        try:
+            until = parsedate_to_datetime(str(retry_after_value))
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            delay = until.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return 0.0
 
+    # Do not retry earlier than the provider requested. A long delay stays a
+    # 429 for the caller instead of blocking the request thread indefinitely.
+    if not math.isfinite(delay) or not 0 < delay <= WMF_INLINE_RETRY_LIMIT_SECONDS:
+        return 0.0
+    return delay
 
 def _read_response_body(response):
     content = response.read()
@@ -267,6 +282,8 @@ def handle_proxy_request(handler, query):
         if last_http_error is not None:
             raise last_http_error
 
+        # Buffered responses may be decompressed; report the bytes actually sent.
+        response_headers['Content-Length'] = str(len(content))
         logger.info(f"Proxy success: {len(content)} bytes from {target_url}")
         
         status_code = getattr(last_http_error, 'code', HTTPStatus.PARTIAL_CONTENT if 'Content-Range' in response_headers else HTTPStatus.OK)

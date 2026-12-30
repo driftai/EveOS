@@ -172,5 +172,78 @@ class PopupBridgeRouteContracts(unittest.TestCase):
                     server.shutdown()
                     worker.join(timeout=3)
 
+class BufferedProxyResponseContracts(unittest.TestCase):
+    def test_buffered_wikimedia_gzip_has_decoded_body_length(self):
+        import gzip
+        from server_modules import proxy
+
+        body = json.dumps({"results": ["synthetic wiki title"] * 80}).encode("utf-8")
+        wire = gzip.compress(body)
+
+        class Upstream:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return wire
+            def getheader(self, name, default=None):
+                fields = {"Content-Encoding": "gzip", "Content-Type": "application/json",
+                          "Content-Length": str(len(wire))}
+                return fields.get(name, default)
+
+        class Handler(_Handler):
+            def __init__(self):
+                super().__init__(b"")
+                self.response_headers = {}
+            def send_header(self, key, value): self.response_headers[key] = str(value)
+
+        handler = Handler()
+        opener = type("SyntheticOpener", (), {"open": lambda *a, **kw: Upstream()})()
+        with patch.object(proxy, "validate_proxy_target", return_value=(True, "")),              patch.object(proxy, "_throttle_wikimedia_request"),              patch.object(proxy, "build_public_opener", return_value=opener):
+            proxy.handle_proxy_request(handler, {"url": ["https://en.wikipedia.org/w/api.php"]})
+        self.assertEqual(handler.statuses, [200])
+        self.assertEqual(handler.wfile.getvalue(), body)
+        self.assertNotEqual(len(wire), len(body))
+        self.assertEqual(handler.response_headers["Content-Length"], str(len(body)))
+        self.assertNotIn("Content-Encoding", handler.response_headers)
+
+    def test_wikimedia_inline_retry_respects_http_date_and_long_wait_refusal(self):
+        from email.utils import formatdate
+        from server_modules import proxy
+        now = 1700000000
+        target = "https://en.wikipedia.org/w/api.php"
+        small_date = formatdate(now + 3, usegmt=True)
+
+        class Successful:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{}'
+            def getheader(self, name, default=None):
+                return {"Content-Type": "application/json", "Content-Length": "2"}.get(name, default)
+
+        def handle(retry_after):
+            calls, sleeps = [], []
+            def open_request(*args, **kwargs):
+                calls.append(True)
+                if len(calls) == 1:
+                    raise HTTPError(target, 429, "Too Many Requests",
+                                    {"Retry-After": retry_after}, io.BytesIO(b"limited"))
+                return Successful()
+            handler = _Handler(b"")
+            opener = type("SyntheticOpener", (), {"open": staticmethod(open_request)})()
+            with (patch.object(proxy, "validate_proxy_target", return_value=(True, "")),
+                  patch.object(proxy, "_throttle_wikimedia_request"),
+                  patch.object(proxy, "build_public_opener", return_value=opener),
+                  patch.object(proxy.time, "time", return_value=now),
+                  patch.object(proxy.time, "sleep", side_effect=sleeps.append)):
+                proxy.handle_proxy_request(handler, {"url": [target]})
+            return handler.statuses, calls, sleeps
+
+        self.assertEqual(handle(small_date), ([200], [True, True], [3.0]))
+        self.assertEqual(handle("2"), ([200], [True, True], [2.0]))
+        for value in ("86400", "inf", formatdate(now + 86400, usegmt=True)):
+            self.assertEqual(handle(value), ([429], [True], []),
+                             "Long or invalid backoffs must return 429 without retrying early")
+
 if __name__ == "__main__":
     unittest.main()
