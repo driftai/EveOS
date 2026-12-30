@@ -3,7 +3,8 @@
   'use strict';
   if (ns.ready || !front?.ready || !ports?.ready) return;
   let host = null, selectedId = '', draggedQueueId = '', mode = 'settings', snapshot = ports.snapshot?.() || {};
-  let panelState = 'compact', returnFocus = null;
+  let panelState = 'compact', returnFocus = null, panelGeneration = 0;
+  const pendingSaves = new Set();
   const canvas = () => host?.querySelector('[data-piano-frontend]');
   const $ = selector => canvas()?.querySelector(selector);
   const text = (selector, value) => { const node = $(selector); if (node) node.textContent = value; };
@@ -86,7 +87,7 @@
     ensureModal(); const song=songById(songId); if(!song)return false;
     window.EveAudioflixPianoFrontendInternal?.close?.();
     if ($('.piano-pfs-overlay')?.hidden) returnFocus=document.activeElement;
-    selectedId=song.id; mode=nextMode; panelState='compact';
+    selectedId=song.id; ++panelGeneration; mode=nextMode; panelState='compact';
     const ids=song.identifiers||{}, settings=playback(song), controls=snapshot.controls||{};
     $('[data-pfs-title]').value=song.title||'';$('[data-pfs-artist]').value=ids.author||song.artist||'';$('[data-pfs-genres]').value=list(ids.genre).join(', ');$('[data-pfs-tags]').value=list(ids.tags).join(', ');
     $('[data-pfs-rating]').value=ids.personal_rating==null?'':String(ids.personal_rating);$('[data-pfs-favorite]').checked=custom(song).favorite==='true';$('[data-pfs-folders]').value=list(custom(song).piano_folders_v1||custom(song).piano_folder).join(', ');$('[data-pfs-groups]').value=list(custom(song).piano_groups_v1||custom(song).piano_group).join(', ');
@@ -98,7 +99,8 @@
     renderMode();
     const overlay=$('.piano-pfs-overlay');overlay.hidden=false;
     text('#pfs-title',nextMode==='internal'?'Song Internal View':'Song Details');
-    const note=$('[data-pfs-note]');if(note)note.textContent='';
+    const note=$('[data-pfs-note]');if(note)note.textContent=pendingSaves.has(String(selectedId))?'Previous save is still pending.':'';
+    renderSaveButton();
     applyPanelState();overlay.querySelector('[data-pfs-action="close"]')?.focus({preventScroll:true});return true;
   }
   function renderDuplicates(song) {
@@ -107,14 +109,32 @@
     const help=document.createElement('p');help.textContent='Source matches are exact; title matches may be alternate arrangements. Review them without deleting either song.';target.append(help);
     for(const item of matches){const row=document.createElement('div');row.className='piano-pfs-duplicate-row';const label=document.createElement('span');label.textContent=`${item.level==='hard'?'Duplicate source':'Similar title'} · ${item.song.title}`;const compare=document.createElement('small');compare.textContent=(duplicateTools?.details?.(item.song)||[]).join(' · ');const actions=document.createElement('div');actions.append(makeButton('Keep Both','keep-both',{otherSongId:item.song.id}),makeButton('Merge metadata','merge-metadata',{otherSongId:item.song.id}));row.append(label,compare,actions);target.append(row);}
   }
-  function close(){const overlay=$('.piano-pfs-overlay');if(overlay)overlay.hidden=true;selectedId='';
+  function close(){const overlay=$('.piano-pfs-overlay');if(overlay)overlay.hidden=true;selectedId='';++panelGeneration;
     if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});returnFocus=null;}
   function renderMode(){text('#pfs-title',mode==='internal'?'Song Internal View':'Song Details');const settings=$('[data-pfs-settings]'),internal=$('[data-pfs-internal]');if(settings)settings.hidden=mode!=='settings';if(internal)internal.hidden=mode!=='internal';if(mode==='internal')renderQueue();}
+  function renderSaveButton() {
+    const button=$('[data-pfs-action="save"]'); if(button)button.disabled=pendingSaves.has(String(selectedId));
+  }
   async function save() {
-    const song=songById(selectedId);if(!song)return;const inherited=$('[data-pfs-volume-inherit]').checked;
+    const song=songById(selectedId), id=String(selectedId), generation=panelGeneration;
+    if(!song||pendingSaves.has(id))return;const inherited=$('[data-pfs-volume-inherit]').checked;
     const payload={songId:song.id,title:$('[data-pfs-title]').value,artist:$('[data-pfs-artist]').value,genre:$('[data-pfs-genres]').value,tags:list($('[data-pfs-tags]').value).slice(0,80),rating:$('[data-pfs-rating]').value,favorite:$('[data-pfs-favorite]').checked,folders:list($('[data-pfs-folders]').value).slice(0,80),groups:list($('[data-pfs-groups]').value).slice(0,80),
       playback:{route:$('[data-pfs-route]').value,targetHint:$('[data-pfs-target]').value||null,layout:$('[data-pfs-layout]').value||null,instrumentId:$('[data-pfs-sound]').value||null,internalVolumePercent:inherited?null:Number($('[data-pfs-volume]').value)}};
-    $('[data-pfs-note]').textContent='Saving through the Piano Backend…';const result=await ports.request?.('song:update',payload);$('[data-pfs-note]').textContent=result?.ok?'Saved by the Piano Backend.':(result?.error||'Backend is unavailable.');
+    pendingSaves.add(id);renderSaveButton();
+    text('[data-pfs-note]','Saving through the Piano Backend.');
+    let message;
+    try {
+      const result=await ports.request?.('song:update',payload);
+      message=result?.ok?'Saved by the Piano Backend.':(result?.error||'Backend is unavailable.');
+    } catch(error) { message=error?.message||'Backend is unavailable.'; }
+    finally {
+      pendingSaves.delete(id);renderSaveButton();
+      if(String(selectedId)===id) {
+        if(generation===panelGeneration)text('[data-pfs-note]',message);
+        else if($('[data-pfs-note]')?.textContent==='Previous save is still pending.')
+          text('[data-pfs-note]',message==='Saved by the Piano Backend.'?'Previous save completed; save again to apply new edits.':'Previous save failed: '+message);
+      }
+    }
   }
   function renderQueue(){const queue=snapshot.queue||{},items=Array.isArray(queue.items)?queue.items:[],current=items.findIndex(item=>item.queueId===queue.currentId),manual=queue.mode==='manual';
     const song=songById(selectedId);const count=items.filter(item=>String(item.songId)===String(selectedId)).length;

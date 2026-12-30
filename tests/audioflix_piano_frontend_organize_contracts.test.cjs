@@ -142,3 +142,43 @@ test('AudioFlix piano frontend & organizer handle offline preview, live sync, tr
     await new Promise((r) => setImmediate(r));
     assert.ok(portRequests.length >= 2);
 });
+test('Piano settings save is single-flight per song and does not paint another panel with stale completion', async () => {
+    const host = makeEl('div'), canvas = makeEl('div');
+    canvas.setAttribute('data-piano-frontend', '1');
+    host.append(canvas);
+    const songs = [{ id: 'a', title: 'Song A' }, { id: 'b', title: 'Song B' }];
+    const saves = [];
+    const front = { ready: true, mount() {}, handleAction() { return false; }, getSongs: () => songs };
+    const ports = { ready: true, snapshot: () => ({}), decorateSongs() {}, subscribe() {},
+        request(action, payload) {
+            return new Promise((resolve, reject) => saves.push({ action, payload, resolve, reject }));
+        } };
+    const win = { EveAudioflixPianoFrontend: front, EveAudioflixPianoFrontendPorts: ports };
+    const ctx = vm.createContext({ window: win, document: { createElement: tag => makeEl(tag), addEventListener() {} } });
+    loadScript(ctx, `${AF}/audioflix.piano.frontend.settings.js`);
+    front.mount(host);
+    const settings = win.EveAudioflixPianoFrontendSettings;
+    const save = () => canvas.querySelector('[data-pfs-action="save"]');
+    const note = () => canvas.querySelector('[data-pfs-note]').textContent;
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    settings.open('a');
+    save().click(); save().click();
+    assert.equal(saves.length, 1, 'double submit must not send two writes for one song');
+    assert.equal(save().disabled, true);
+    assert.equal(saves[0].payload.songId, 'a');
+    settings.open('b');
+    assert.equal(save().disabled, false);
+    saves[0].resolve({ ok: true }); await settle();
+    assert.equal(note(), '', 'late Song A completion must not claim Song B was saved');
+    save().click();
+    assert.equal(saves[1].payload.songId, 'b');
+    saves[1].reject(new Error('backend disconnected')); await settle();
+    assert.match(note(), /backend disconnected/i);
+    assert.equal(save().disabled, false);
+    save().click(); settings.close(); settings.open('b');
+    save().click();
+    assert.equal(saves.length, 3, 'reopening a song cannot submit while its old save is pending');
+    saves[2].resolve({ ok: true }); await settle();
+    assert.equal(save().disabled, false);
+    assert.doesNotMatch(note(), /^Saved by the Piano Backend\.$/);
+});
