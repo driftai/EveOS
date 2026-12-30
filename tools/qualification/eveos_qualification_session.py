@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
@@ -11,6 +12,50 @@ import time
 import uuid
 
 from eveos_qualification_owned_reports import named_command_evidence
+
+
+def native_git_path():
+    """Avoid Git for Windows' extra cmd/git.exe process for each native history lookup."""
+    if os.name != 'nt' or os.environ.get('GIT_EXEC_PATH'):
+        return None
+    try:
+        launcher = Path(shutil.which('git') or '').resolve(strict=True)
+        if Path(os.environ.get('GIT_PYTHON_GIT_EXECUTABLE') or launcher) != launcher:
+            return None
+        if launcher.name.lower() != 'git.exe' or launcher.parent.name.lower() != 'cmd':
+            return None
+        install = launcher.parent.parent
+        core = install/'mingw64/libexec/git-core'
+        binary = core/'git.exe'
+        target = install/'mingw64/bin/git.exe'
+        if any(p.resolve(strict=True) != p for p in (target, binary)):
+            return None
+        parts = os.environ['PATH'].split(os.pathsep)
+        index = next(i for i, item in enumerate(parts) if Path(item) == launcher.parent)
+        parts.insert(index, str(core))
+        path = os.pathsep.join(parts)
+        if Path(shutil.which('git', path=path) or '') != binary:
+            return None
+        def probe(exe, *args):
+            return subprocess.check_output([str(exe), *args], stderr=subprocess.DEVNULL, timeout=5)
+        if Path(os.fsdecode(probe(launcher, '--exec-path')).strip()) != core:
+            return None
+        if not os.path.samefile(binary, target) and binary.read_bytes() != target.read_bytes():
+            return None
+        for args in [('version', '--build-options'), ('var', '-l'), ('--exec-path',)]:
+            if probe(launcher, *args) != probe(binary, *args):
+                return None
+        return path
+    except (KeyError, OSError, ValueError, StopIteration, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def dex_git_runner(runner, spec, evidence, **options):
+    if spec['label'] == 'dex-contracts' and 'observeEnvironment' not in spec:
+        path = native_git_path()
+        if path:
+            spec = {**spec, 'observeEnvironment': {'PATH': path}}
+    return runner(spec, evidence, **options)
 
 
 def preflight(gates):

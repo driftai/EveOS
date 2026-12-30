@@ -11,6 +11,30 @@ def _git(root, *args):
 
 
 class DexGatePassesTests(unittest.TestCase):
+    def test_native_git_scope_preserves_other_gates_and_explicit_environment(self):
+        from eveos_qualification_session import dex_git_runner
+        original = dict(label='dex-contracts', argv=[sys.executable, '-B', 'fixture'])
+        def take(spec, evidence):
+            return spec
+        with patch('eveos_qualification_session.native_git_path', return_value='verified') as resolve:
+            for change in (dict(label='fast'), dict(observeEnvironment={'PATH':'explicit'})):
+                entry = {**original, **change}
+                self.assertIs(dex_git_runner(take, entry, self.root), entry)
+            resolve.assert_not_called()
+            actual = dex_git_runner(take, original, self.root)
+            self.assertEqual(actual, {**original, 'observeEnvironment': {'PATH':'verified'}})
+            self.assertNotIn('observeEnvironment', original)
+            resolve.return_value = None
+            self.assertIs(dex_git_runner(take, original, self.root), original)
+
+    @unittest.skipUnless(os.name=='nt', 'Windows Git launcher')
+    def test_native_git_requires_matching_build_and_no_exec_override(self):
+        from eveos_qualification_session import native_git_path
+        with patch.dict(os.environ, GIT_EXEC_PATH='custom'):
+            self.assertIsNone(native_git_path())
+        with patch('eveos_qualification_session.subprocess.check_output', side_effect=OSError('unavailable')):
+            self.assertIsNone(native_git_path())
+
     def setUp(self):
         # On Windows, clearing and repopulating the process environment drops empty Git config values.
         # Keep nested patch.dict scopes on a private mapping so later Git fixtures inherit the original.

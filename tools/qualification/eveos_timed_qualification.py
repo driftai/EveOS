@@ -212,7 +212,7 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
     validate_gate_graph(gates)
     validate_dex_runtime(gates)
     if profile == 'affected' and cli:
-        from eveos_qualification_session import preflight, registration
+        from eveos_qualification_session import dex_git_runner, preflight, registration
         preflight(gates)
     if profile=='affected' and any(item['label']=='dex-contracts' for item in gates):
         pin=f"{fingerprint_material['head']}:tools/qualification/eveos_affected_selection.py"
@@ -228,6 +228,8 @@ def run(profile, evidence, *, jobs=3, heartbeat=15, timeout=3600, base='HEAD', f
             'estimate', clock(estimate) if estimate else 'UNKNOWN', 'evidence', evidence)
     fresh_nested = profile in {'affected', 'verify', 'release'} or (profile == 'fast' and fresh)
     runner = partial(run_gate, fresh_nested=fresh_nested)
+    if profile == 'affected' and cli:
+        runner = partial(dex_git_runner, runner)
     cache = None
     try:  # Carrying needs DEX; a checkout without it simply runs every gate.
         import eveos_dex_gate_passes
