@@ -178,7 +178,7 @@ test('Matrix Workshop settings, controls, movement, and slideshow runtime module
         columnGaps: [16, 16, 16, 16],
         ctx: { clearRect() {} },
         getRandomSelectedChar: () => 'A',
-        updateColor() {},
+        updateColor(value) { ctx.color = value; getEl('colorPicker').value = value; },
         updateSpeed() {},
         updateFontSize() {},
         updateFadeSpeed() {},
@@ -259,6 +259,7 @@ test('Matrix Workshop settings, controls, movement, and slideshow runtime module
     ctx.toggleColorCycle(true);
     ctx.toggleColorCycle(false);
     assert.equal(ctx.color, '#00ff00');
+    assert.equal(getEl('colorPicker').value, '#00ff00');
     ctx.toggleMovement(true);
     ctx.updateHorizontalMovement(8);
     ctx.updatePrecipitationMode('dense');

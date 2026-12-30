@@ -36,30 +36,13 @@
         }
 
         function updateTheme(value) {
-            switch (value) {
-                case 'matrix':
-                    color = '#0f0';
-                    break;
-                case 'cyberpunk':
-                    color = '#ff00ff';
-                    break;
-                case 'neon':
-                    color = '#00ffff';
-                    break;
-                case 'monochrome':
-                    color = '#ffffff';
-                    break;
-            }
-            document.getElementById('colorPicker').value = color;
-            updateMenuButtonColor(color);
-
-            // Sync widget colors
-            syncWidgetColors();
-
-            // Update gradient if in gradient mode
-            if (gradientMode && document.getElementById('gradientPresetSelect').value === 'custom') {
-                updateGradientPreset('custom');
-            }
+            const presets = new Map([
+                ['matrix', '#00ff00'],
+                ['cyberpunk', '#ff00ff'],
+                ['neon', '#00ffff'],
+                ['monochrome', '#ffffff']
+            ]);
+            if (presets.has(value)) updateColor(presets.get(value));
         }
 
         function updateGridColor(newColor) {
@@ -86,9 +69,16 @@
         }
 
         function randomizeColor() {
-            color = `#${Math.floor(Math.random() * 16777215).toString(16)}`;
-            document.getElementById('colorPicker').value = color;
-            updateMenuButtonColor(color);
+            updateColor(`#${Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0')}`);
+        }
+
+        function cycleMatrixColor() {
+            // Preserve the saturated 100% / 50% hue cycle in picker-compatible RGB.
+            const sector = Math.random() * 6;
+            const x = Math.round(255 * (1 - Math.abs(sector % 2 - 1)));
+            const rgb = [[255, x, 0], [x, 255, 0], [0, 255, x],
+                [0, x, 255], [x, 0, 255], [255, 0, x]][Math.floor(sector)];
+            updateColor('#' + rgb.map(value => value.toString(16).padStart(2, '0')).join(''));
         }
 
         function syncWidgetColors() {
@@ -124,19 +114,31 @@
             window.EveMatrixDatapackPhone?.syncColor?.(color);
         }
 
+        function normalizeMatrixHex(value) {
+            if (typeof value !== 'string' || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)) return null;
+            const hex = value.slice(1).toLowerCase();
+            return '#' + (hex.length === 3 ? [...hex].map(c => c + c).join('') : hex);
+        }
+
         // Helper: hex color to "r, g, b" string
         function hexToRgbStr(hex) {
-            if (hex.startsWith('hsl')) return '0, 255, 0'; // fallback for HSL
-            hex = hex.replace('#', '');
-            if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-            const n = parseInt(hex, 16);
+            const normalized = normalizeMatrixHex(hex);
+            if (!normalized) return '0, 255, 0'; // fallback for HSL animation
+            const n = parseInt(normalized.slice(1), 16);
             return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
         }
 
         function updateColor(newColor) {
-            color = newColor;
-            updateMenuButtonColor(newColor);
+            const normalized = normalizeMatrixHex(newColor);
+            if (!normalized) return false;
+            color = normalized;
+            document.getElementById('colorPicker').value = color;
+            updateMenuButtonColor(color);
             syncWidgetColors();
+            if (gradientMode && document.getElementById('gradientPresetSelect').value === 'custom') {
+                updateGradientPreset('custom');
+            }
+            return true;
         }
 
         function updateMenuButtonColor(newColor) {
@@ -145,10 +147,10 @@
         }
 
         function getContrastColor(hexcolor) {
-            let r = parseInt(hexcolor.substr(1, 2), 16);
-            let g = parseInt(hexcolor.substr(3, 2), 16);
-            let b = parseInt(hexcolor.substr(5, 2), 16);
-            let yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
+            const normalized = normalizeMatrixHex(hexcolor);
+            if (!normalized) return 'white';
+            const [r, g, b] = hexToRgbStr(normalized).split(', ').map(Number);
+            const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
             return (yiq >= 128) ? 'black' : 'white';
         }
 
@@ -359,45 +361,35 @@
             document.getElementById('toolbar').classList.toggle('hidden');
         }
 
+        function normalizeLineChange(value, fallback) {
+            const parsed = Number.parseInt(value, 10);
+            return Number.isSafeInteger(parsed) ? Math.max(1, parsed) : fallback;
+        }
+
         function updateLineChangeRange() {
-            const min = parseInt(document.getElementById('minLineChange').value);
-            const max = parseInt(document.getElementById('maxLineChange').value);
-            const current = parseInt(document.getElementById('lineChangeSlider').value);
-
-            // Ensure min <= max
-            if (min > max) {
-                document.getElementById('maxLineChange').value = min;
-                maxLineChange = min;
-            } else {
-                minLineChange = min;
-                maxLineChange = max;
-            }
-
-            // Update slider range and adjust its visual width based on range
+            const minInput = document.getElementById('minLineChange');
+            const maxInput = document.getElementById('maxLineChange');
             const slider = document.getElementById('lineChangeSlider');
+            const current = slider.value;
+
+            // Keep the input fields, active bounds and actual rain interval in agreement.
+            minLineChange = normalizeLineChange(minInput.value, normalizeLineChange(minLineChange, 1));
+            maxLineChange = Math.max(minLineChange,
+                normalizeLineChange(maxInput.value, normalizeLineChange(maxLineChange, minLineChange)));
+            minInput.value = minLineChange;
+            maxInput.value = maxLineChange;
             slider.min = minLineChange;
             slider.max = maxLineChange;
 
-            // Adjust slider width based on range
             const range = maxLineChange - minLineChange;
             const baseWidth = 150; // Base width in pixels
-            const width = Math.max(baseWidth, range * 30); // 30 pixels per unit
+            const width = Math.max(baseWidth, range * 30);
             slider.style.width = `${width}px`;
-
-            // Keep current value within new range
-            if (current < min) {
-                slider.value = min;
-                updateLineChangeRate(min);
-            } else if (current > max) {
-                slider.value = max;
-                updateLineChangeRate(max);
-            }
+            updateLineChangeRate(current);
         }
 
         function updateLineChangeRate(newRate) {
-            lineChangeRate = parseInt(newRate);
-            // Ensure rate stays within min/max bounds
-            if (lineChangeRate < minLineChange) lineChangeRate = minLineChange;
-            if (lineChangeRate > maxLineChange) lineChangeRate = maxLineChange;
+            const rate = normalizeLineChange(newRate, normalizeLineChange(lineChangeRate, minLineChange));
+            lineChangeRate = Math.min(maxLineChange, Math.max(minLineChange, rate));
             document.getElementById('lineChangeSlider').value = lineChangeRate;
         }

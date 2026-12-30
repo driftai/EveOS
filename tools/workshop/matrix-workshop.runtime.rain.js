@@ -73,13 +73,7 @@
             // Handle color cycling if enabled
             if (colorCycleEnabled) {
                 if (currentTime - lastColorChange > colorCycleSpeed * 1000) {
-                    color = `hsl(${Math.random() * 360}, 100%, 50%)`;
-                    document.getElementById('colorPicker').value = color;
-                    updateMenuButtonColor(color);
-
-                    // Sync phone widget frame color
-                    syncWidgetColors();
-
+                    cycleMatrixColor();
                     lastColorChange = currentTime;
                 }
             }

@@ -83,6 +83,106 @@ test('workshop preset gradients span CSS pixels and interval bounds update the l
     slider.value = '15';
     ctx.updateLineChangeRange();
     assert.deepEqual([slider.value, evaluate('lineChangeRate')], [10, 10]);
+    // Number controls can be typed past their HTML constraints.
+    const range = (min, max, rate) => {
+        assert.deepEqual(plain(evaluate('[minLineChange, maxLineChange, lineChangeRate]')), [min, max, rate]);
+        assert.deepEqual([Number(elements.minLineChange.value), Number(elements.maxLineChange.value),
+            Number(slider.min), Number(slider.max), Number(slider.value)], [min, max, min, max, rate]);
+    };
+    elements.minLineChange.value = '12';
+    elements.maxLineChange.value = '4';
+    ctx.updateLineChangeRange();
+    range(12, 12, 12);
+    elements.minLineChange.value = '2';
+    elements.maxLineChange.value = '5';
+    ctx.updateLineChangeRange();
+    range(2, 5, 5);
+    elements.minLineChange.value = '';
+    elements.maxLineChange.value = '-2';
+    ctx.updateLineChangeRange();
+    range(2, 2, 2);
+    ctx.updateLineChangeRate('');
+    range(2, 2, 2);
+    elements.minLineChange.value = '0';
+    elements.maxLineChange.value = '4';
+    ctx.updateLineChangeRange();
+    range(1, 4, 2);
+    ctx.updateLineChangeRate('999');
+    range(1, 4, 4);
+});
+
+test('appearance changes keep the actual picker, widgets and gradient in agreement', () => {
+    const { ctx, elements, evaluate } = workshop();
+    let datapackColor;
+    Object.assign(elements, {
+        colorPicker: { value: '' }, toggleToolbar: { style: {} }, bouncyPhoneFrame: { style: {} }
+    });
+    ctx.EveMatrixDatapackPhone = { syncColor: color => { datapackColor = color; } };
+    ctx.document.querySelector = () => null;
+    ctx.document.querySelectorAll = () => [];
+    elements.gradientPresetSelect.value = 'custom';
+    ctx.toggleGradient(true);
+    const checkColor = (expected, contrast) => {
+        assert.equal(evaluate('color'), expected);
+        assert.equal(elements.colorPicker.value, expected);
+        assert.equal(elements.toggleToolbar.style.backgroundColor, expected);
+        assert.equal(elements.toggleToolbar.style.color, contrast);
+        assert.equal(elements.bouncyPhoneFrame.style.borderColor, expected);
+        assert.equal(datapackColor, expected);
+        assert.deepEqual(plain(evaluate('gradientColors')), [expected, '#00ff88', expected]);
+        assert.equal(elements.matrix.getContext('2d').fillStyle.stops[0][1], expected);
+    };
+    ctx.updateTheme('matrix');
+    checkColor('#00ff00', 'black');
+    evaluate('Math.random = () => 0');
+    ctx.randomizeColor();
+    checkColor('#000000', 'white');
+    ctx.updateColor('#AbC');
+    checkColor('#aabbcc', 'black');
+    assert.equal(ctx.getContrastColor('#fff'), 'black');
+    ctx.updateColor('invalid');
+    checkColor('#aabbcc', 'black');
+    elements.gradientPresetSelect.value = 'neon';
+    ctx.updateGradientPreset('neon');
+    const previous = plain(evaluate('gradientColors'));
+    ctx.updateTheme('cyberpunk');
+    assert.deepEqual(plain(evaluate('gradientColors')), previous, 'fixed preset remains independent');
+    assert.equal(elements.colorPicker.value, '#ff00ff');
+    assert.equal(elements.bouncyPhoneFrame.style.borderColor, '#ff00ff');
+});
+
+test('rain color cycling retains saturated hues and updates the actual appearance owner', () => {
+    const { ctx, elements, load, evaluate } = workshop();
+    Object.assign(elements, {
+        colorPicker: { value: '' }, toggleToolbar: { style: {} },
+        bouncyPhoneFrame: { style: {} }, colorCycleControls: { style: {} }
+    });
+    ctx.document.querySelector = () => null;
+    ctx.document.querySelectorAll = () => [];
+    ctx.animateBouncyDots = () => {};
+    load('rain');
+    elements.gradientPresetSelect.value = 'custom';
+    ctx.toggleGradient(true);
+    ctx.toggleColorCycle(true);
+    const checkColor = expected => {
+        assert.equal(evaluate('color'), expected);
+        assert.equal(elements.colorPicker.value, expected);
+        assert.equal(elements.bouncyPhoneFrame.style.borderColor, expected);
+        assert.deepEqual(plain(evaluate('gradientColors')), [expected, '#00ff88', expected]);
+    };
+    evaluate('Math.random = () => 0; lastColorChange = 0');
+    ctx.draw();
+    checkColor('#ff0000');
+    evaluate('Math.random = () => 0.5; lastColorChange = 0');
+    ctx.draw();
+    checkColor('#00ffff');
+    assert.equal(elements.toggleToolbar.style.color, 'black');
+    evaluate('Math.random = () => 0.75; lastColorChange = Date.now()');
+    ctx.draw();
+    checkColor('#00ffff'); // no change before the next interval
+    ctx.toggleColorCycle(false);
+    checkColor('#00ff00');
+    assert.equal(elements.colorCycleControls.style.display, 'none');
 });
 
 test('workshop resize crops native pixels, preserves heads and seeds centered rain only below the old view', () => {
@@ -142,6 +242,42 @@ test('workshop density resets spacing and a wider viewport seeds only new trails
     ctx.resizeCanvases();
     assert.deepEqual(plain(evaluate('rainDrops.slice(0, 5)')), [1, 1, 1, 1, 1]);
     assert.deepEqual(ink.map(({ x, y }) => [x, y]), [[93.5, 17], [93.5, 0], [110.5, 17], [110.5, 0]]);
+});
+
+test('character controls retain one selection and expose their actual disabled state', () => {
+    const { ctx, elements, evaluate } = workshop();
+    const grid = {
+        children: [],
+        set innerHTML(value) { this.children = []; },
+        appendChild(box) { this.children.push(box); }
+    };
+    const controls = { style: {}, setAttribute(key, value) { this[key] = value; } };
+    Object.assign(elements, {
+        characterGrid: grid, characterChangeIntervalControls: controls,
+        customCharSetControls: { style: {} }, customCharInput: { value: 'XY' }
+    });
+    const click = { preventDefault() {}, stopPropagation() {} };
+    ctx.updateCharacterSet('custom');
+    assert.equal(grid.children.length, 2);
+    grid.children[0].onclick(click);
+    assert.deepEqual(plain(evaluate('Array.from(selectedChars)')), ['Y']);
+    assert.equal(controls['aria-disabled'], 'true');
+    assert.ok(elements.lineChangeSlider.disabled);
+    assert.ok(elements.minLineChange.disabled);
+    assert.ok(elements.maxLineChange.disabled);
+    grid.children[1].onclick(click);
+    assert.deepEqual(plain(evaluate('Array.from(selectedChars)')), ['Y']);
+    ctx.selectAllCharacters();
+    assert.deepEqual(plain(evaluate('Array.from(selectedChars)')), ['X', 'Y']);
+    assert.equal(controls['aria-disabled'], 'false');
+    assert.equal(elements.lineChangeSlider.disabled, false);
+    ctx.deselectAllCharacters();
+    assert.deepEqual(plain(evaluate('Array.from(selectedChars)')), ['X']);
+    ctx.updateCustomCharSet('Z');
+    assert.equal(ctx.getRandomSelectedChar(), 'Z');
+    assert.equal(controls['aria-disabled'], 'true');
+    ctx.updateCustomCharSet('');
+    assert.equal(evaluate('alphabet'), 'Z');
 });
 
 test('density changes rebuild the right number of columns at a partial-cell boundary', () => {

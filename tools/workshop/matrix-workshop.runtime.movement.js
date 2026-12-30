@@ -92,9 +92,7 @@
 
             if (!enabled) {
                 // Reset color to default green when disabling
-                color = '#00ff00';
-                document.getElementById('colorPicker').value = color;
-                updateMenuButtonColor(color);
+                updateColor('#00ff00');
             }
         }
 
