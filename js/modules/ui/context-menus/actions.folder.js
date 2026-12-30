@@ -30,17 +30,16 @@ window.EveContextMenuActions = window.EveContextMenuActions || {};
         if (!folderApi) return { items: [], folderIds: [] };
         const folderLinks = getCategoryLinks(workspaceId, categoryName);
         const viewModel = folderApi.buildFolderView(workspaceId, categoryName, folderLinks);
-        const nestedIds = new Set([folderId]);
-        function collectNested(parentId) {
-            const children = viewModel.childrenMap.get(parentId) || [];
-            children.forEach((child) => {
-                if (!child.isGhost) {
-                    nestedIds.add(child.id);
-                    collectNested(child.id);
-                }
-            });
+        const nestedIds = new Set(), pending = [folderId];
+        while (pending.length) {
+            const id = pending.pop();
+            if (nestedIds.has(id)) continue;
+            nestedIds.add(id);
+            const children = viewModel.childrenMap.get(id) || [];
+            for (let i = children.length - 1; i >= 0; i--) {
+                if (!children[i].isGhost) pending.push(children[i].id);
+            }
         }
-        collectNested(folderId);
 
         let items = [];
         const folderIds = Array.from(nestedIds);
@@ -143,73 +142,24 @@ window.EveContextMenuActions = window.EveContextMenuActions || {};
         title.textContent = 'Directory Import/Export';
         modal.style.display = 'flex';
 
-        const workspaceId = getActiveWorkspaceId();
-        const categoryName = window.ctxCatName;
-        const folderId = window.ctxFolderId;
-        window._ctxTempWs = workspaceId;
-        window._ctxTempCat = categoryName;
-        window._ctxTempFolderId = folderId;
-
-        const dataStore = window.EveDataStore;
-        if (!(dataStore && dataStore.captureFolder)) {
-            content.innerHTML = '<p style="color:red;">Data Store module is not available for JSON export.</p>';
+        const scope = { workspaceId: getActiveWorkspaceId(), categoryName: window.ctxCatName, folderId: window.ctxFolderId };
+        if (typeof window.exportFolderBackupJsonOnly !== 'function' || typeof window.importFolderBackup !== 'function') {
+            content.innerHTML = '<p style="color:red;">Folder backup support is unavailable.</p>';
             return;
         }
-
         content.innerHTML = `
             <p style="margin-top: 0; opacity: 0.8; font-size: 0.9rem;">Backup this specific folder, its nested subfolders, and all of their bookmarks into a JSON data pack.</p>
             <div style="display:flex; gap: 10px; margin-top: 15px;">
-                <button class="btn-primary" style="flex:1;" onclick="
-                    try {
-                        const state = window.EveDataStore.captureFolder(window._ctxTempWs, window._ctxTempCat, window._ctxTempFolderId);
-                        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = 'folder_backup_' + window._ctxTempCat.replace(/\\s+/g, '_') + '_' + window._ctxTempFolderId + '.json';
-                        a.click();
-                        if(typeof showToast === 'function') showToast('Folder exported successfully', 'success');
-                    } catch(e) {
-                        console.error('Export failed:', e);
-                        if(typeof showToast === 'function') showToast('Folder export failed', 'error');
-                    }
-                ">Export JSON</button>
-
+                <button class="btn-primary" style="flex:1;" data-folder-export>Export JSON</button>
                 <label class="btn-primary" style="flex:1; cursor:pointer; text-align:center; box-sizing:border-box;">
-                    Import JSON
-                    <input type="file" style="display:none;" onchange="
-                        const file = this.files[0];
-                        if(!file) return;
-                        const reader = new FileReader();
-                        reader.onload = function(e) {
-                            try {
-                                const parsed = JSON.parse(e.target.result);
-                                if (window.EveDataStore && window.EveDataStore.applyFolder) {
-                                    window.EveDataStore.applyFolder(window._ctxTempWs, window._ctxTempCat, window._ctxTempFolderId, parsed);
-                                    if(typeof saveData === 'function') saveData({
-                                        source: 'folder-json-imported',
-                                        meta: {
-                                            workspaceId: window._ctxTempWs,
-                                            categoryName: window._ctxTempCat,
-                                            folderId: window._ctxTempFolderId
-                                        }
-                                    });
-                                    if(typeof renderDashboard === 'function') renderDashboard();
-                                    if(typeof showToast === 'function') showToast('Folder imported successfully', 'success');
-                                    document.getElementById('folderOperationsModal').style.display='none';
-                                }
-                            } catch(err) {
-                                console.error('Import failed:', err);
-                                if(typeof showToast === 'function') showToast('Invalid JSON file', 'error');
-                            }
-                        };
-                        reader.readAsText(file);
-                    ">
+                    Import JSON<input type="file" style="display:none;" accept=".json" data-folder-import>
                 </label>
-            </div>
-        `;
+            </div>`;
+        const input = content.querySelector('[data-folder-import]');
+        const isCurrent = () => modal.style.display !== 'none' && content.querySelector('[data-folder-import]') === input;
+        content.querySelector('[data-folder-export]').onclick = () => window.exportFolderBackupJsonOnly(scope);
+        input.onchange = () => window.importFolderBackup(input, { ...scope, isCurrent });
     };
-
     window.ctxFolderBulkPatch = function () {
         closeAllMenus();
         if (!(window.ctxCatName && window.ctxFolderId)) return;
@@ -220,79 +170,69 @@ window.EveContextMenuActions = window.EveContextMenuActions || {};
         if (!(modal && title && content)) return;
 
         title.textContent = 'Bulk Patch Library Status';
-        const workspaceId = getActiveWorkspaceId();
-        const itemCount = collectFolderItems(workspaceId, window.ctxCatName, window.ctxFolderId).length;
-        window._ctxTempWs = workspaceId;
-        window._ctxTempCat = window.ctxCatName;
-        window._ctxTempFolderId = window.ctxFolderId;
-
-        const statusOptions = window.EveLibrary?.Schema?.LIBRARY_STATUSES
-            ? Object.entries(window.EveLibrary.Schema.LIBRARY_STATUSES).map(([key, value]) => `<option value="${value.id}">${value.label}</option>`).join('')
-            : `<option value="plan_to_read">Plan to Read / Unread</option>
-               <option value="reading">Actively Reading</option>
-               <option value="completed">Completed</option>
-               <option value="on_hold">On Hold</option>
-               <option value="dropped">Dropped</option>`;
-
+        const workspaceId = String(getActiveWorkspaceId()), categoryName = String(window.ctxCatName), folderId = String(window.ctxFolderId);
+        const library = window.EveLibrary, api = library?.ConnectionsAPI, state = library?.State;
+        const statuses = state?.getStatusOptionsForCategory?.(categoryName, workspaceId);
+        if (!Array.isArray(statuses) || !statuses.length || !api?.promoteLinkWithData || !api?.findConnectionByLinkId
+            || !api?.saveConnections || !library.Storage?.saveLibrary || !window.EveBookmarkFolders) {
+            showToast('Library status actions are unavailable.', 'error');
+            return;
+        }
+        const scopedItems = () => [...new Map(collectFolderItems(workspaceId, categoryName, folderId)
+            .filter(link => link?.id && String(link.workspace || 'main') === workspaceId && String(link.category || 'Unsorted') === categoryName)
+            .map(link => [String(link.id), link])).values()];
         content.innerHTML = `
-            <div style="padding: 15px; background: rgba(255,255,255,0.05); border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);">
-                <p style="margin-top: 0;"><strong>Target:</strong> Folder ID [${window.ctxFolderId}] (${itemCount} bookmarks)</p>
-                <p style="opacity: 0.8; font-size: 0.9rem;">Assign a specific library status to all bookmarks in this folder. Unlinked bookmarks will be linked automatically.</p>
-                <div style="margin-top: 15px; display:flex; flex-direction:column; gap:8px;">
-                    <label for="bulkPatchStatusSelect" style="font-weight: bold; font-size:0.9rem;">New Status:</label>
-                    <select id="bulkPatchStatusSelect" style="padding: 8px; background: #222; color: #fff; border: 1px solid #444; border-radius: 4px; width: 100%;">${statusOptions}</select>
-                    <button class="btn-primary" style="margin-top: 10px;" onclick="
-                        const newStatus = document.getElementById('bulkPatchStatusSelect').value;
-                        const folderApi = window.EveBookmarkFolders;
-                        if(folderApi && window.EveLibrary && window.EveLibrary.ConnectionsAPI && window.EveLibrary.EntriesAPI) {
-                            const allLinks = typeof window.EveContextMenuActions.getFolderCategoryLinks === 'function'
-                                ? window.EveContextMenuActions.getFolderCategoryLinks(window._ctxTempWs, window._ctxTempCat)
-                                : [];
-                            const view = folderApi.buildFolderView(window._ctxTempWs, window._ctxTempCat, allLinks);
-                            const folderItems = view.folderLinks.get(window._ctxTempFolderId) || [];
-                            let patched = 0;
-                            const ws = window._ctxTempWs;
-                            const cat = window._ctxTempCat;
-                            const entries = window.EveLibrary.EntriesAPI.getEntriesForWorkspace(ws, cat);
-                            folderItems.forEach(link => {
-                                let conn = window.EveLibrary.ConnectionsAPI.findConnectionByLinkId(link.id);
-                                if (!conn) {
-                                    const entry = window.EveLibrary.EntriesAPI.createEntry(ws, cat, link.title || 'Untitled', '', 'bookmark', link.url || '');
-                                    conn = window.EveLibrary.ConnectionsAPI.createConnection(entry.id, link.id, ws, cat);
-                                    entries.push(entry);
-                                }
-                                if (conn && conn.entryId) {
-                                    const targetEntry = entries.find(e => e.id === conn.entryId);
-                                    if (targetEntry) {
-                                        if (!targetEntry.libraryStatus) targetEntry.libraryStatus = {};
-                                        targetEntry.libraryStatus.id = newStatus;
-                                        patched++;
-                                    }
-                                }
-                            });
-                            if(typeof saveData === 'function') saveData({
-                                skipSuggestions: true,
-                                source: 'folder-library-status-bulk-patched',
-                                meta: {
-                                    workspaceId: window._ctxTempWs,
-                                    categoryName: window._ctxTempCat,
-                                    folderId: window._ctxTempFolderId,
-                                    updatedCount: patched
-                                }
-                            });
-                            if(typeof renderDashboard === 'function') renderDashboard();
-                            if(typeof showToast === 'function') showToast('Successfully patched ' + patched + ' items to ' + newStatus, 'success');
-                            document.getElementById('folderOperationsModal').style.display='none';
-                        } else {
-                            if(typeof showToast === 'function') showToast('Library API unavailable', 'error');
-                        }
-                    ">Apply Status to Folder</button>
+            <div style="padding: 15px; background: rgba(255,255,255,0.05); border-radius: 6px;">
+                <p data-folder-patch-target></p>
+                <p>Assign a library status to all bookmarks in this folder and its subfolders. Unlinked bookmarks will be linked automatically.</p>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <label for="bulkPatchStatusSelect">New Status:</label>
+                    <select id="bulkPatchStatusSelect" style="padding: 8px; background: #222; color: #fff;">
+                        ${statuses.map(status => `<option value="${status}">${status}</option>`).join('')}
+                    </select>
+                    <button class="btn-primary" data-folder-patch-apply>Apply Status to Folder</button>
                 </div>
-            </div>
-        `;
+            </div>`;
+        content.querySelector('[data-folder-patch-target]').textContent = `Folder ${folderId} (${scopedItems().length} bookmarks)`;
+        const button = content.querySelector('[data-folder-patch-apply]');
+        button.onclick = () => {
+            if (modal.style.display === 'none' || content.querySelector('[data-folder-patch-apply]') !== button) return;
+            if (window.__eveCoreStartupHold) return showToast('Library writes are currently held.', 'error');
+            const status = content.querySelector('#bulkPatchStatusSelect').value;
+            if (!state.getStatusOptionsForCategory(categoryName, workspaceId).includes(status)) return showToast('Invalid library status.', 'error');
+            const lib = state.getCategoryLibrary(categoryName, workspaceId);
+            const dataType = state.getCategoryDataType(categoryName, workspaceId);
+            let patched = 0, created = 0, skipped = 0, unchanged = 0;
+            for (const link of scopedItems()) {
+                let conn = api.findConnectionByLinkId(link.id);
+                if (conn && (conn.workspace !== workspaceId || conn.categoryName !== categoryName)) { skipped++; continue; }
+                const wasLinked = !!conn;
+                if (!conn) {
+                    const resolved = library.ConnectionsCore?.findLinkById?.(link.id);
+                    if (!resolved || String(resolved.workspace || 'main') !== workspaceId || String(resolved.category || 'Unsorted') !== categoryName) { skipped++; continue; }
+                    conn = api.promoteLinkWithData(link.id, { status, mediaTypes: [dataType] }, { silent: true, deferSave: true });
+                    if (conn) created++;
+                }
+                const entry = conn && conn.workspace === workspaceId && conn.categoryName === categoryName
+                    && lib.entries.find(item => String(item.id) === String(conn.libraryEntryId));
+                if (!entry || !state.getStatusOptionsForMediaTypes(entry.mediaTypes, dataType).includes(status)) { skipped++; continue; }
+                if (wasLinked && entry.status === status) { unchanged++; continue; }
+                entry.status = status;
+                entry.lastEdited = new Date().toISOString();
+                patched++;
+            }
+            if (patched || created) library.Storage.saveLibrary();
+            if (created) api.saveConnections();
+            if (patched || created) {
+                if (typeof saveData === 'function') saveData({ skipSuggestions: true, source: 'folder-library-status-bulk-patched',
+                    meta: { workspaceId, categoryName, folderId, updatedCount: patched, skippedCount: skipped } });
+                if (typeof renderDashboard === 'function') renderDashboard();
+            }
+            showToast(`Patched ${patched} items to ${status}${unchanged ? `, ${unchanged} unchanged` : ''}${skipped ? `, ${skipped} skipped` : ''}.`, skipped ? 'warning' : 'success');
+            modal.style.display = 'none';
+        };
         modal.style.display = 'flex';
     };
-
     window.ctxFolderDelete = function () {
         closeAllMenus();
         if (window.ctxCatName && window.ctxFolderId && typeof deleteBookmarkFolderPrompt === 'function') {

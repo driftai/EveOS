@@ -23,6 +23,7 @@ window.EveLibrary = window.EveLibrary || {};
         unlinkLink: Core.unlinkLink,
         removeByLinkId: Core.removeByLinkId,
         removeByLibraryEntry: Core.removeByLibraryEntry,
+        removeByLibraryEntries: Core.removeByLibraryEntries,
         syncFromLibraryEntry: Core.syncFromLibraryEntry,
         syncFromLink: Core.syncFromLink,
         syncFromLinks: Core.syncFromLinks,

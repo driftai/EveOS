@@ -388,3 +388,26 @@ test('library folder paths cannot cross a stale sibling or an inconsistent linke
     }
     assert.deepEqual(selections,['folder:a','self'],'Visible path must agree with the actual folder filter');
 });
+
+test('batch library deletion removes only matching connections and saves each owner once', () => {
+    const lib = { entries: [{id:'a'}, {id:'b'}, {id:'keep'}] };
+    let libSaves = 0, connSaves = 0, renders = 0;
+    const ctx = context({ EveLibrary: { ConnectionsCoreModules: {} } });
+    loadFile(ctx, LC + 'lc-actions.promote.js');
+    loadFile(ctx, LIB + 'entry-manager.crud.js');
+    const conn = (id, workspace='work', categoryName='Books') => ({ libraryEntryId:id, workspace, categoryName });
+    const core = { connections:[conn('a'),conn('b'),conn('keep'),conn('a','main'),conn('b','work','Films'),conn('absent')],
+        normalizeCategoryName:String,normalizeWorkspaceId:String,loadConnections(){},saveConnections(){connSaves++;} };
+    Object.assign(core, ctx.EveLibrary.ConnectionsCoreModules.createActionsPromote(core));
+    ctx.EveLibrary.ConnectionsCore = core; loadFile(ctx, LIB + 'library-connections.core.js');
+    const crud = ctx.EveLibrary.EntryManagerModules.createCrudHelpers({
+        State:{getCategoryLibrary:()=>lib}, Storage:{saveLibrary(){libSaves++;}}
+    },{getWorkspaceId:()=> 'work'});
+    crud.batchDelete('Books',['a','b','b','absent'],()=>{renders++;});
+    assert.deepEqual(plain(lib.entries),[{id:'keep'}]);
+    assert.deepEqual(plain(core.connections),[conn('keep'),conn('a','main'),conn('b','work','Films'),conn('absent')]);
+    assert.deepEqual([libSaves,connSaves,renders],[1,1,1]);
+    assert.equal(crud.deleteEntry('Books','keep'),true);
+    assert.deepEqual(plain(core.connections),[conn('a','main'),conn('b','work','Films'),conn('absent')]);
+    assert.deepEqual([libSaves,connSaves],[2,2]);
+});

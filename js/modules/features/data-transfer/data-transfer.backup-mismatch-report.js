@@ -254,7 +254,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         folderParentChecks.forEach(({ record, scope, parentId }) => {
             if (parentId === scope.folderId) {
                 addIssue(record, 'backup_folder_parent_self_cycle', 'broken', 'Backup folder points to itself as parent.', parentId);
-            } else if (!folderKeys.has(`${scopedKey(scope.workspaceId, scope.categoryName)}::${parentId}`)) {
+            } else if (!report.partial && !folderKeys.has(`${scopedKey(scope.workspaceId, scope.categoryName)}::${parentId}`)) {
                 addIssue(record, 'backup_folder_parent_missing', 'broken', 'Backup folder parent is missing from the selected backup.', parentId);
             }
         });
@@ -262,7 +262,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             if (record.type !== 'bookmark') return;
             const scope = getRecordScope(record);
             const backupFolderId = text(record.payload?.bookmark?.folderId || record.payload?.folderId || scope.folderId, '');
-            if (backupFolderId && !folderKeys.has(`${scopedKey(scope.workspaceId, scope.categoryName)}::${backupFolderId}`)) {
+            if (!report.partial && backupFolderId && !folderKeys.has(`${scopedKey(scope.workspaceId, scope.categoryName)}::${backupFolderId}`)) {
                 addIssue(record, 'backup_bookmark_folder_missing', 'broken', 'Backup bookmark references a folder that is not in the selected backup.', backupFolderId);
             }
         });
@@ -297,6 +297,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             generatedAt: new Date().toISOString(),
             rootName: text(meta.rootName || meta.name, ''),
             scannedFiles: Number(meta.scannedFiles || 0),
+            partial: meta.truncated === true,
             manifest: meta.manifest || null,
             stateFiles: Array.isArray(meta.stateFiles) ? meta.stateFiles : [],
             counts: { workspace: 0, card: 0, folder: 0, bookmark: 0, healthy: 0, warning: 0, broken: 0, recoverable: 0 },
@@ -309,7 +310,12 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             report.counts[record.type] = Number(report.counts[record.type] || 0) + 1;
         });
         addInternalBackupIssues(records, report);
-        addManifestIssues(report);
+        if (Array.isArray(meta.errors)) meta.errors.forEach(code => addReportIssue(report, code, 'broken', 'Backup scan could not be completed.', code));
+        if (report.partial) {
+            addReportIssue(report, 'backup_scan_limit_reached', 'warning', 'Partial scan: file limit reached.', 'Unscanned entities and manifest completeness remain unverified.');
+        } else {
+            addManifestIssues(report);
+        }
 
         report.records = records.map(finalizeRecord);
         report.records.forEach((record) => {
@@ -321,7 +327,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 report.counts[issue.severity] = Number(report.counts[issue.severity] || 0) + 1;
             }
         });
-        report.ok = !(report.issues.some((issue) => issue.severity === 'broken') || report.counts.broken > 0);
+        report.ok = !report.partial && !(report.issues.some((issue) => issue.severity === 'broken') || report.counts.broken > 0);
         return report;
     }
 

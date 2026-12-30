@@ -121,8 +121,7 @@ function handleSidebarWorkspaceDrop(ctx, dragId, targetWorkspaceId) {
     }
 
     renderWorkspaceItem = rt.createWorkspaceItemRenderer({
-        renderParentEntries: renderParentEntries,
-        handleSidebarWorkspaceDrop: handleSidebarWorkspaceDrop
+        renderParentEntries: renderParentEntries
     });
 
     function renderRootTree(ctx) {

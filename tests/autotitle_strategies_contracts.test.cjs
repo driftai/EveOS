@@ -406,3 +406,28 @@ test('Concurrent headless lookups share a Camofox request after Lightpanda misse
     assert.equal((await sb.getTitleFromUrlHeadless(url)).source, 'Camofox');
     assert.equal(calls.length, 2);
 });
+
+
+test('AutoTitle discards results of closed, switched or edited bookmark requests', async () => {
+    const fields = { newUrl:{value:'https://site.test/first'}, newTitle:{value:'New draft'},
+        newIcon:{value:'draft.ico'}, newCoverImage:{value:'draft.jpg'}, editId:{value:'one'}, addModal:{style:{display:'flex'}} };
+    let resolve, headless = 0, toasts = 0;
+    const sb = makeSandbox({document:{getElementById:id=>fields[id]}, showToast(){toasts++;},
+        EveLinkForm:{modalRevision:1}, getTitleFromUrl:()=>new Promise(done=>{resolve=done;}),
+        getTitleFromUrlHeadless:async()=>{headless++;return {title:'Stale'};}, location:{protocol:'file:'}});
+    loadAt(sb,'autotitle-ui.js');
+    const button={innerText:'Fetch', dataset:{allowSlowAutotitle:'true'}};
+    for (const change of [
+        ()=>{fields.newUrl.value='https://site.test/other';},
+        ()=>{sb.EveLinkForm.modalRevision++;},
+        ()=>{fields.addModal.style.display='none';},
+        ()=>{fields.editId.value='two';}
+    ]) {
+        fields.newUrl.value='https://site.test/first'; fields.editId.value='one'; fields.addModal.style.display='flex';
+        const pending=sb.fetchTitle(button); change(); resolve({title:'Stale',icon:'old.ico',coverUrl:'old.jpg'});
+        await pending;
+        assert.deepEqual([fields.newTitle.value,fields.newIcon.value,fields.newCoverImage.value],['New draft','draft.ico','draft.jpg']);
+        assert.equal(button.disabled,false);
+    }
+    assert.equal(headless,0); assert.equal(toasts,0);
+});

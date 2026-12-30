@@ -1,4 +1,4 @@
-﻿window.EveBookmarkFocus = window.EveBookmarkFocus || {};
+window.EveBookmarkFocus = window.EveBookmarkFocus || {};
 
 (function () {
     const ns = window.EveBookmarkFocus;
@@ -184,23 +184,32 @@
         }) || null;
     }
 
-    function injectPopupViewerScript(src) {
+    function injectPopupViewerScript(src, isReady) {
         return new Promise((resolve, reject) => {
             const script = document.createElement('script');
             script.src = src;
             script.async = false;
             script.dataset.evePopupScript = src;
-            script.onload = function () {
+            let settled = false;
+            const finish = (error) => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(deadline);
+                script.onload = script.onerror = null;
+                if (error) {
+                    script.remove();
+                    reject(error);
+                    return;
+                }
                 script.dataset.loaded = 'true';
                 resolve();
             };
-            script.onerror = function () {
-                reject(new Error(`Failed to load script: ${src}`));
-            };
+            const deadline = window.setTimeout(() => finish(new Error('Timed out loading popup script: ' + src)), 4000);
+            script.onload = () => finish(isReady() ? null : new Error('Popup script loaded without expected module: ' + src));
+            script.onerror = () => finish(new Error('Failed to load script: ' + src));
             document.head.appendChild(script);
         });
     }
-
     function loadPopupViewerScript(definition) {
         return new Promise((resolve, reject) => {
             const normalizedSrc = String(definition?.src || definition || '').trim();
@@ -228,6 +237,8 @@
                 const startedAt = Date.now();
                 const cleanup = () => {
                     if (pollTimer) clearInterval(pollTimer);
+                    existingScript.removeEventListener('load', resolveIfReady);
+                    existingScript.removeEventListener('error', fallbackInject);
                 };
                 const resolveIfReady = () => {
                     if (settled || !isReady()) return false;
@@ -238,16 +249,10 @@
                 };
                 const fallbackInject = () => {
                     if (settled) return;
+                    settled = true;
                     cleanup();
-                    injectPopupViewerScript(normalizedSrc).then(() => {
-                        if (isReady()) {
-                            resolve();
-                            return;
-                        }
-                        reject(new Error(`Popup runtime script loaded without exposing expected module: ${normalizedSrc}`));
-                    }).catch(reject);
+                    injectPopupViewerScript(normalizedSrc, isReady).then(resolve, reject);
                 };
-
                 const pollTimer = window.setInterval(() => {
                     if (resolveIfReady()) return;
                     if (Date.now() - startedAt >= 1200) {
@@ -255,22 +260,12 @@
                     }
                 }, 50);
 
-                existingScript.addEventListener('load', () => {
-                    resolveIfReady();
-                }, { once: true });
-                existingScript.addEventListener('error', () => {
-                    fallbackInject();
-                }, { once: true });
+                existingScript.addEventListener('load', resolveIfReady, { once: true });
+                existingScript.addEventListener('error', fallbackInject, { once: true });
                 return;
             }
 
-            injectPopupViewerScript(normalizedSrc).then(() => {
-                if (isReady()) {
-                    resolve();
-                    return;
-                }
-                reject(new Error(`Popup runtime script loaded without exposing expected module: ${normalizedSrc}`));
-            }).catch(reject);
+            injectPopupViewerScript(normalizedSrc, isReady).then(resolve, reject);
         });
     }
 

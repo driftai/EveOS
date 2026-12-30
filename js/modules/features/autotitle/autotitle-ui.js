@@ -16,6 +16,15 @@ window.fetchTitle = async function (btn) {
     const url = String(urlInput?.value || '').trim();
     if (!url) return showToast("Please enter a URL first.", "warning");
 
+    if (!btn || btn.disabled) return;
+    const editId = document.getElementById('editId')?.value;
+    const modal = document.getElementById('addModal');
+    const revision = window.EveLinkForm?.modalRevision;
+    const isCurrent = () => document.getElementById('newUrl') === urlInput
+        && String(urlInput.value || '').trim() === url
+        && document.getElementById('editId')?.value === editId
+        && window.EveLinkForm?.modalRevision === revision
+        && (!modal || (document.getElementById('addModal') === modal && modal.style.display === 'flex'));
     const originalText = btn.innerText;
     btn.innerText = "...";
     btn.disabled = true;
@@ -43,6 +52,7 @@ window.fetchTitle = async function (btn) {
             allowSlowCover: allowSlowEnrichment,
             fastTitleOnly: !allowSlowEnrichment
         });
+        if (!isCurrent()) return;
         let data = baseData;
         let headlessFollowup = null;
         const currentCoverScore = scoreCoverUrl(data?.coverUrl, url);
@@ -59,6 +69,7 @@ window.fetchTitle = async function (btn) {
                 lightpandaTimeoutMs: 30000,
                 camofoxTimeoutMs: 45000
             });
+            if (!isCurrent()) return;
             if (headlessFollowup) {
                 const shouldAdoptHeadlessTitle = !!headlessFollowup?.title
                     && headlessFollowup.title !== 'CLOUDFLARE_BLOCK'
@@ -131,6 +142,7 @@ window.fetchTitle = async function (btn) {
             showToast("Could not find a title on that page.", "error");
         }
     } catch (e) {
+        if (!isCurrent()) return;
         console.error(e);
         showToast("Failed to fetch page title. The site might be blocking proxies.", "error");
     } finally {

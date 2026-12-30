@@ -95,6 +95,7 @@ window.EveLibrary.UIShared = window.EveLibrary.UIShared || {};
     };
 
     shared.formatOptionalScore = function (value) {
+        if (value == null || (typeof value === 'string' && !value.trim())) return '';
         const n = Number(value);
         if (!Number.isFinite(n)) return '';
         return n.toFixed(2).replace(/\.?0+$/, '');

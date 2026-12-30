@@ -218,6 +218,51 @@ async function runSmoke(page, payload) {
     }
   });
 
+  // Actual context menu, JSON download, file picker and confirmation. Stub only the
+  // final mutation/persistence boundaries: this UI smoke must never write a live store.
+  await page.locator('#folder-context-menu .ctx-item').filter({ hasText: 'Export Directory' }).click();
+  await page.waitForSelector('#folderOperationsModal [data-folder-export]', { timeout: 5000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-folder-export]').click()]);
+  const bytes = require('node:fs').readFileSync(await download.path());
+  const captured = JSON.parse(bytes.toString('utf8'));
+  const ids = captured.bookmarks.links.map(link => link.id).sort().join('|');
+  if (captured.metadata.workspaceId !== 'main' || captured.metadata.categoryName !== 'Alpha'
+      || captured.metadata.folderId !== 'f-parent' || ids !== 'child-1|parent-1') {
+    throw new Error(`Context folder export used the wrong scope: ${JSON.stringify(captured.metadata)} ${ids}`);
+  }
+  await page.evaluate(() => {
+    const store = window.EveDataStore.Store, transfer = window.EveDataTransfer;
+    window.__folderBackupWitness = { applied: [], saves: 0, apply: store.applyFolderState, persist: transfer.persistAndReloadAfterRestore };
+    store.applyFolderState = state => { window.__folderBackupWitness.applied.push(state.metadata); return true; };
+    transfer.persistAndReloadAfterRestore = async () => { window.__folderBackupWitness.saves++; return { ok: true }; };
+  });
+  try {
+    const input = page.locator('[data-folder-import]');
+    const file = { name: 'folder.json', mimeType: 'application/json', buffer: bytes };
+    await input.setInputFiles(file);
+    await page.waitForSelector('#custom-modal-overlay', { state: 'visible', timeout: 5000 });
+    const prompt = await page.locator('#custom-modal-msg').textContent();
+    if (!prompt.includes('main / Alpha / f-parent')) throw new Error(`Incorrect restore confirmation: ${prompt}`);
+    await page.locator('#custom-modal-cancel').click();
+    await page.waitForFunction(() => !document.querySelector('[data-folder-import]').value);
+    if (await page.evaluate(() => window.__folderBackupWitness.applied.length)) throw new Error('Cancelled restore dispatched a write');
+    await input.setInputFiles(file);
+    await page.waitForSelector('#custom-modal-overlay', { state: 'visible', timeout: 5000 });
+    await page.locator('#custom-modal-confirm').click();
+    await page.waitForFunction(() => window.__folderBackupWitness.saves === 1);
+    const applied = await page.evaluate(() => window.__folderBackupWitness.applied);
+    if (applied.length !== 1 || applied[0].folderId !== 'f-parent' || applied[0].categoryName !== 'Alpha') {
+      throw new Error('Confirmed context restore dispatched outside the selected folder');
+    }
+  } finally {
+    await page.evaluate(() => {
+      const witness = window.__folderBackupWitness;
+      window.EveDataStore.Store.applyFolderState = witness.apply;
+      window.EveDataTransfer.persistAndReloadAfterRestore = witness.persist;
+      delete window.__folderBackupWitness;
+      document.getElementById('folderOperationsModal').style.display = 'none';
+    });
+  }
   await page.evaluate(() => window.EveFolderViewV2.openFolderScopedMap('Alpha', 'f-parent', 'main'));
   await page.waitForFunction(() => {
     const overlay = document.getElementById('constellation-map-overlay');

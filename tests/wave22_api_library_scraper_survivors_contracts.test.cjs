@@ -380,3 +380,55 @@ test('API cache scoped async operations never replace the active category or lea
     failSave = false;
     assert.equal((await rt.savePrefs({ liveResults: false }, 'Alpha')).liveResults, false);
 });
+
+test('API cache clear fences old and concurrent category pool loads', async () => {
+    const pool = label => ({ queries: { [label]: { query: label, sources: {}, createdAt: Date.now() } }, order: [label] });
+    const pools = new Map([['alpha', pool('old')], ['beta', pool('other')], ['gamma', pool('stale')]]);
+    const reads = [], deletes = [];
+    const manager = {
+        categoryContext: 'active',
+        setCategoryContext(value) { this.categoryContext = value; },
+        loadHeavyData(key, fallback, category) {
+            const snapshot = pools.get(category) ?? fallback;
+            return new Promise(resolve => reads.push({ category, resolve: () => resolve(snapshot) }));
+        },
+        deleteHeavyData() {
+            const category = this.categoryContext;
+            return new Promise(resolve => deletes.push(() => { pools.delete(category); resolve(true); }));
+        },
+        deleteData() { return true; }
+    };
+    const ctx = vm.createContext({ window: { StorageManager: manager, EveOS: { API: {} } },
+        console: { log() {}, warn() {} }, localStorage: { getItem: () => null } });
+    runRel(ctx, 'js/modules/features/api-search/api-cache.shared.js');
+    runRel(ctx, 'js/modules/features/api-search/api-cache.storage.js');
+    const rt = ctx.window.EveOS.API.CacheRuntime;
+    const earlier = rt.loadPool('Alpha');
+    const beta = rt.loadPool('Beta');
+    reads[1].resolve();
+    assert.deepEqual(Array.from((await beta).order), ['other']);
+    const clear = rt.clearAll('Alpha');
+    const during = rt.loadPool('Alpha');
+    deletes.shift()();
+    assert.equal(await clear, true);
+    const later = rt.loadPool('Alpha');
+    assert.equal(reads.filter(read => read.category === 'alpha').length, 2, 'clear must detach old in-flight load');
+    const owned = rt._poolLoadPromises.alpha;
+    reads[0].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(rt._poolLoadPromises.alpha, owned, 'old cleanup must retain the newer owner');
+    reads[2].resolve();
+    for (const value of await Promise.all([earlier, during, later])) assert.deepEqual(Array.from(value.order), []);
+    assert.deepEqual(Array.from((await rt.loadPool('Alpha')).order), []);
+    assert.deepEqual(Array.from((await rt.loadPool('Beta')).order), ['other']);
+    assert.equal(Object.hasOwn(rt._poolLoadPromises, 'alpha'), false);
+
+    const gammaClear = rt.clearAll('Gamma');
+    const duringClear = rt.loadPool('Gamma');
+    assert.equal(reads.filter(read => read.category === 'gamma').length, 0, 'do not read from storage during deletion');
+    deletes.shift()();
+    assert.equal(await gammaClear, true);
+    assert.equal(reads[3].category, 'gamma');
+    reads[3].resolve();
+    assert.deepEqual(Array.from((await duringClear).order), []);
+});

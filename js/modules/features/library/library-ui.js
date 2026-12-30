@@ -33,6 +33,7 @@ window.EveLibrary.UIModules = window.EveLibrary.UIModules || {};
     };
 
     const formatOptionalScore = Shared.formatOptionalScore || function (value) {
+        if (value == null || (typeof value === 'string' && !value.trim())) return '';
         const n = Number(value);
         return Number.isFinite(n) ? String(n) : '';
     };

@@ -252,13 +252,6 @@ window.EveSidebarRuntime = window.EveSidebarRuntime || {};
             return targetWorkspaceId;
         };
 
-        ctx.resolveWorkspaceFallbackTargetId = function (event, dragId) {
-            var targetElement = ctx.resolveEventTargetElement(event);
-            if (!(targetElement instanceof Element)) return '';
-            if (!targetElement.closest('.ws-drop-target')) return '';
-            return ctx.resolveWorkspaceDropTargetId(targetElement, dragId);
-        };
-
         ctx.isWorkspaceCollapsed = function (workspaceId) {
             var targetId = String(workspaceId || '').trim();
             return !!targetId && collapsedTabIds.has(targetId);

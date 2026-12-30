@@ -141,14 +141,15 @@ window.EveLibrary.ConnectionsCoreModules = window.EveLibrary.ConnectionsCoreModu
             }
         }
 
-        function removeByLibraryEntry(categoryName, entryId, workspaceId, options = {}) {
+        function removeByLibraryEntries(categoryName, entryIds, workspaceId, options = {}) {
+            const ids = new Set(entryIds.map(String));
+            if (!ids.size) return;
             const before = Core.connections.length;
             const normalizedCategory = Core.normalizeCategoryName(categoryName);
-            const normalizedEntryId = String(entryId);
             const normalizedWorkspace = String(workspaceId || '').trim();
             Core.connections = Core.connections.filter(item => {
                 if (Core.normalizeCategoryName(item.categoryName) !== normalizedCategory) return true;
-                if (String(item.libraryEntryId) !== normalizedEntryId) return true;
+                if (!ids.has(String(item.libraryEntryId))) return true;
                 if (!normalizedWorkspace) return false;
                 return Core.normalizeWorkspaceId(item.workspace) !== Core.normalizeWorkspaceId(normalizedWorkspace);
             });
@@ -157,13 +158,18 @@ window.EveLibrary.ConnectionsCoreModules = window.EveLibrary.ConnectionsCoreModu
             }
         }
 
+        function removeByLibraryEntry(categoryName, entryId, workspaceId, options = {}) {
+            return removeByLibraryEntries(categoryName, [entryId], workspaceId, options);
+        }
+
         return {
             promoteLink,
             promoteLinkWithData,
             unlinkLink,
             removeByLinkId,
             removeByLinkIds,
-            removeByLibraryEntry
+            removeByLibraryEntry,
+            removeByLibraryEntries
         };
     };
 })();

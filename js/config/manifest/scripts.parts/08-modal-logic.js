@@ -14,7 +14,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/modals/logic/link-form.library.handlers.js?v=84467b9c3cca",
     "js/modules/modals/logic/link-form.library.js?v=07642e6ba490",
     "js/modules/modals/logic/link-form.library.metadata.js?v=fccca4291d64",
-    "js/modules/modals/modal-bookmark-focus.view.core.js?v=ede19c5e1c2f",
+    "js/modules/modals/modal-bookmark-focus.view.core.js?v=b9c08a436b3d",
     "js/modules/modals/modal-bookmark-focus.view.panels.js?v=1b5925440cc9",
     "js/modules/modals/modal-bookmark-focus.view.library.js?v=dfaa145ee1ab",
     "js/modules/modals/modal-bookmark-focus.view.js?v=96f3fd333c49",
@@ -24,7 +24,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/modals/modal-bookmark-focus.js?v=7cc0d2155606",
     "js/modules/modals/logic/link-form.cover-images.js?v=ec7048e808a1",
     "js/modules/modals/logic/link-form.related-urls.js?v=e8f679b2ed9e",
-    "js/modules/modals/logic/link-form.modal.js?v=d6ed9af45929",
+    "js/modules/modals/logic/link-form.modal.js?v=1230ad4e0fc2",
     "js/modules/modals/logic/link-form.js?v=51763a0da131",
     "js/modules/modals/logic/category-rename.js?v=51374beedc36",
     "js/modules/modals/logic/workspace.js?v=11efdf6f3a59"

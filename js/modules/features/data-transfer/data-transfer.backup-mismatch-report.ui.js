@@ -90,7 +90,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 <div class="backup-mismatch-list">
                     ${visibleRecords.length
                         ? visibleRecords.map(renderRecordRow).join('')
-                        : '<div class="backup-mismatch-empty">No broken or review-needed backup entities found.</div>'}
+                        : '<div class="backup-mismatch-empty">No broken or review-needed backup entities found among scanned files.</div>'}
                 </div>
                 ${hiddenHealthy ? `<div class="backup-mismatch-footer">${escapeHtml(hiddenHealthy)} healthy or lower-priority rows hidden from the compact report.</div>` : ''}
             </section>
@@ -112,8 +112,8 @@ window.EveDataTransfer = window.EveDataTransfer || {};
             report.rootName = text(rootHandle.name, report.rootName);
             ns.lastBackupMismatchReport = report;
             renderBackupMismatchReport(report);
-            const tone = report.counts.broken > 0 ? 'warning' : 'success';
-            toast(`Backup mismatch report complete: ${report.counts.broken} broken, ${report.counts.warning} review-needed.`, tone);
+            const tone = report.partial || report.counts.broken > 0 ? 'warning' : 'success';
+            toast(`Backup mismatch report ${report.partial ? 'partial' : 'complete'}: ${report.counts.broken} broken, ${report.counts.warning} review-needed.`, tone);
             return report;
         } catch (error) {
             if (error?.name === 'AbortError') {

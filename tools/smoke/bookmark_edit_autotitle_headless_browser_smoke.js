@@ -9,6 +9,7 @@ async function waitForApp(page) {
         typeof window.fetchTitle === 'function'
         && typeof window.getTitleFromUrl === 'function'
         && typeof window.getTitleFromUrlHeadless === 'function'
+        && typeof window.openAddModal === 'function'
         && !!document.getElementById('newUrl')
         && !!document.getElementById('newTitle')
         && !!document.getElementById('newCoverImage')
@@ -60,6 +61,7 @@ async function main() {
                 };
             };
 
+            window.openAddModal();
             document.getElementById('newUrl').value = 'https://example.com/test-page';
             document.getElementById('newTitle').value = '';
             document.getElementById('newCoverImage').value = '';
@@ -101,12 +103,25 @@ async function main() {
                 window.showToast = originalShowToast;
             }
 
+            const title = document.getElementById('newTitle').value;
+            const coverUrl = document.getElementById('newCoverImage').value;
+            let settle;
+            window.getTitleFromUrl = () => new Promise(resolve => { settle = resolve; });
+            const pending = window.fetchTitle(button);
+            // Reopen the ordinary Add form, with the same URL but a different draft.
+            window.openAddModal();
+            document.getElementById('newUrl').value = 'https://example.com/test-page';
+            document.getElementById('newTitle').value = 'New draft';
+            settle({ title: 'Stale title', coverUrl: 'https://example.com/stale.jpg' });
+            await pending;
+            window.getTitleFromUrl = originalGetTitleFromUrl;
+            const staleIgnored = document.getElementById('newTitle').value === 'New draft'
+                && !document.getElementById('newCoverImage').value && !button.disabled;
             return {
                 fastDefault,
                 slowBaseCalls,
                 headlessCalls,
-                title: document.getElementById('newTitle').value,
-                coverUrl: document.getElementById('newCoverImage').value,
+                title, coverUrl, staleIgnored,
                 lastToast: toastMessages[toastMessages.length - 1] || null
             };
         });
@@ -136,6 +151,7 @@ async function main() {
             throw new Error(`Expected Camofox cover to populate field, saw ${result.coverUrl}`);
         }
 
+        if (!result.staleIgnored) throw new Error('A reopened Add form accepted an obsolete autotitle response');
         console.log('BOOKMARK_EDIT_AUTOTITLE_HEADLESS_BROWSER_SMOKE_OK ' + JSON.stringify(result));
     } finally {
         await browser.close();

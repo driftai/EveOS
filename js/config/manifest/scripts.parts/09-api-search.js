@@ -5,7 +5,7 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 window.EveModuleManifestScriptChunks.push([
     // API Search
     "js/modules/features/api-search/api-cache.shared.js?v=20bd40cf6cdf",
-    "js/modules/features/api-search/api-cache.storage.js?v=e0ff075bb294",
+    "js/modules/features/api-search/api-cache.storage.js?v=fefb4d5abd8d",
     "js/modules/features/api-search/api-cache.query.js?v=dcc3e98d130b",
     "js/modules/features/api-search/api-cache.js?v=097ea3c90df5",
     "js/modules/features/api-search/api-core.shared.js?v=84d65ad6719d",

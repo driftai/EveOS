@@ -202,6 +202,8 @@ test('library-ui.shared normalizes country languages, CSV lists, timestamps, and
     assert.equal(UIShared.formatOptionalScore(8.5), '8.5');
     assert.equal(UIShared.formatOptionalScore(9.0), '9');
     assert.equal(UIShared.formatOptionalScore('bad'), '');
+    for (const missing of [null, undefined, '', '  ']) assert.equal(UIShared.formatOptionalScore(missing), '');
+    assert.equal(UIShared.formatOptionalScore(0), '0');
 });
 
 test('RatingsEngineDerived and RatingsEngineConfidence compute weighted/hybrid ratings and confidence breakdowns', () => {

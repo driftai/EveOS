@@ -247,6 +247,9 @@ async function checkRestoreAcknowledgements(context, metrics) {
     check(guardObserved && authoritativeHold.recoveryRetained === true
         && configWrites === prior[0] && connectionWrites === prior[1] && metrics.syncCalls === initialSyncs && !reloads,
         'authoritative generation hold stops remaining owners even while the local token is unchanged');
+    sync.prepareRestoreGenerationGuard = async () => async () => { generation = 'changed-during-verification'; return {ok:true}; };
+    check((await restore()).ok === false && configWrites === prior[0] && connectionWrites === prior[1] && metrics.syncCalls === initialSyncs && !reloads,
+        'successful verifier cannot authorize a competing generation before configuration writes');
     sync.prepareRestoreGenerationGuard = normalPrepare;
     generation = '';
     sync.getStoreOperationMode = async () => 'legacy';

@@ -106,8 +106,15 @@ window.EveOS.API = window.EveOS.API || {};
         }
     }
 
+    const clearingPools = new Map();
+
     async function loadPool(categoryName) {
         const normalized = rt.normalizeCategoryName(categoryName);
+        const clearing = clearingPools.get(normalized);
+        if (clearing) {
+            await clearing;
+            return loadPool(normalized);
+        }
         if (rt._memoryPools[normalized]) {
             const pool = rt._memoryPools[normalized];
             rt.prunePool(pool);
@@ -115,16 +122,19 @@ window.EveOS.API = window.EveOS.API || {};
         }
 
         if (!rt._poolLoadPromises[normalized]) {
-            rt._poolLoadPromises[normalized] = loadScopedValue(rt.CACHE_KEY, { queries: {}, order: [] }, categoryName)
+            const ownedLoad = loadScopedValue(rt.CACHE_KEY, { queries: {}, order: [] }, normalized)
                 .then(function (raw) {
+                    // A clear may have detached this read while its storage request was pending.
+                    if (rt._poolLoadPromises[normalized] !== ownedLoad) return loadPool(normalized);
                     const pool = rt.ensurePoolShape(raw);
                     rt.prunePool(pool);
                     rt._memoryPools[normalized] = pool;
                     return pool;
                 })
                 .finally(function () {
-                    delete rt._poolLoadPromises[normalized];
+                    if (rt._poolLoadPromises[normalized] === ownedLoad) delete rt._poolLoadPromises[normalized];
                 });
+            rt._poolLoadPromises[normalized] = ownedLoad;
         }
 
         return await rt._poolLoadPromises[normalized];
@@ -190,10 +200,18 @@ window.EveOS.API = window.EveOS.API || {};
 
     async function clearAll(categoryName) {
         const normalized = rt.normalizeCategoryName(categoryName);
+        if (clearingPools.has(normalized)) return clearingPools.get(normalized);
         delete rt._memoryPools[normalized];
-        await deleteScopedValue(rt.CACHE_KEY, categoryName);
-        await deleteScopedValue(rt.PREFS_KEY, categoryName);
-        return true;
+        delete rt._poolLoadPromises[normalized];
+        const ownedClear = (async function () {
+            await deleteScopedValue(rt.CACHE_KEY, normalized);
+            await deleteScopedValue(rt.PREFS_KEY, normalized);
+            return true;
+        })().finally(function () {
+            if (clearingPools.get(normalized) === ownedClear) clearingPools.delete(normalized);
+        });
+        clearingPools.set(normalized, ownedClear);
+        return ownedClear;
     }
 
     Object.assign(rt, {

@@ -31,6 +31,6 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/library/library-ui.panels.workflow.js?v=13c4f47e4b8b",
     "js/modules/features/library/library-ui.panels.backups.js?v=2a9341f48d44",
     "js/modules/features/library/library-ui.panels.js?v=9b8f6af3fd4b",
-    "js/modules/features/library/library-ui.js?v=484ac9f92338",
+    "js/modules/features/library/library-ui.js?v=11911979aa26",
     "js/modules/features/library/library-init.js?v=1da6099e6815"
 ]);

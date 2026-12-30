@@ -280,7 +280,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         startImportRead(reader, file, inputElement);
     };
 
-    window.importFolderBackup = function (inputElement) {
+    window.importFolderBackup = function (inputElement, scope) {
         const dataStore = getDataStore();
         if (!inputElement?.files?.length) return;
         const file = inputElement.files[0];
@@ -288,19 +288,21 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         reader.onload = async (e) => {
             try {
                 const json = ns.robustParseJson(e.target.result);
+                if (scope && typeof scope.isCurrent === 'function' && !scope.isCurrent()) return;
+                if (scope && json?.metadata?.type !== 'folder') return showToast('Invalid folder backup', 'error');
                 const appConfig = getAppConfig();
                 const selectedWorkspaceId = String(
-                    getFolderWorkspaceSelect?.()?.value
+                    scope?.workspaceId || getFolderWorkspaceSelect?.()?.value
                     || appConfig.activeWorkspace
                     || json?.metadata?.workspaceId
                     || ''
                 ).trim() || 'main';
                 const selectedCategoryName = String(
-                    getFolderCategorySelect?.()?.value
+                    scope?.categoryName || getFolderCategorySelect?.()?.value
                     || json?.metadata?.categoryName
                     || 'Unsorted'
                 ).trim() || 'Unsorted';
-                const selectedFolderId = String(getFolderSelect?.()?.value || '').trim();
+                const selectedFolderId = String(scope?.folderId || getFolderSelect?.()?.value || '').trim();
                 const remappedState = typeof remapFolderStateForRestore === 'function'
                     ? remapFolderStateForRestore(json, {
                         workspaceId: selectedWorkspaceId,
@@ -311,6 +313,14 @@ window.EveDataTransfer = window.EveDataTransfer || {};
                 const isFolder = remappedState?.metadata?.type === 'folder';
                 const persist = ns.persistAndReloadAfterRestore;
                 if (typeof persist !== 'function') return showToast('Restore persistence is unavailable. No data was applied.', 'error');
+                if (scope) {
+                    const target = remappedState?.metadata;
+                    if (!scope.workspaceId || !scope.categoryName || !scope.folderId || !isFolder
+                        || target.workspaceId !== selectedWorkspaceId || target.categoryName !== selectedCategoryName
+                        || target.folderId !== selectedFolderId) return showToast('Folder restore target is unavailable.', 'error');
+                    if (typeof showConfirm !== 'function' || !(await showConfirm(`Restore folder ${selectedWorkspaceId} / ${selectedCategoryName} / ${selectedFolderId}? This overwrites its subtree.`))) return;
+                    if ((typeof scope.isCurrent === 'function' && !scope.isCurrent()) || getDataStore() !== dataStore || ns.persistAndReloadAfterRestore !== persist) return;
+                }
                 const success = isFolder && dataStore?.applyFolderState ? dataStore.applyFolderState(remappedState) : false;
                 if (success) {
                     resetFileInput(inputElement);

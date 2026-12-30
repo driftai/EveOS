@@ -3,7 +3,7 @@ const { readRepoModule: readModule, createDataTransferVmContext } = require('./h
 
 function createContext() {
     const metrics = {
-        downloads: [],
+        downloads: [], folderCaptures: [],
         toasts: [],
         folderFallbackCalls: 0,
         groupFolderFallbackCalls: 0,
@@ -53,6 +53,7 @@ function createContext() {
                 return { metadata: { type: 'card', workspaceId, categoryName }, bookmarks: { links: [{ id: 'bookmark-1' }] }, library: { categories: {}, connections: [] } };
             },
             captureFolder(workspaceId, categoryName, folderId) {
+                metrics.folderCaptures.push([workspaceId, categoryName, folderId]);
                 return { metadata: { type: 'folder', workspaceId, categoryName, folderId }, bookmarks: { links: [{ id: 'bookmark-1', folderId }] }, library: { categories: {}, connections: [] } };
             },
             captureBookmark(workspaceId, categoryName, linkId) {
@@ -146,6 +147,12 @@ async function main() {
         throw new Error('Successful group folder backup should not fall back to JSON download');
     }
 
+    context.window.exportFolderBackupJsonOnly({ workspaceId:'elsewhere', categoryName:'Different', folderId:'selected' });
+    if (metrics.folderCaptures.at(-1).join('|') !== 'elsewhere|Different|selected' || metrics.downloads.length !== 7) {
+        throw new Error('Context folder export must use its explicit scope, not settings selections');
+    }
+    context.window.exportFolderBackupJsonOnly({ workspaceId:'elsewhere', categoryName:'Different' });
+    if (metrics.downloads.length !== 7) throw new Error('Incomplete explicit scope must not export a different folder');
     console.log(`DATA_TRANSFER_JSON_ONLY_ROUTES_OK ${JSON.stringify({
         downloads: metrics.downloads.map((entry) => entry.download),
         groupFolderFallbackCalls: metrics.groupFolderFallbackCalls,

@@ -159,15 +159,15 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         showToast('Bookmark backup downloaded as JSON.', 'info');
     };
 
-    window.exportFolderBackupJsonOnly = function () {
+    window.exportFolderBackupJsonOnly = function (scope) {
         const dataStore = getDataStore();
         const appConfig = getAppConfig();
         const wsSelect = getFolderWorkspaceSelect();
         const categorySelect = getFolderCategorySelect();
         const folderSelect = getFolderSelect();
-        const workspaceId = String(wsSelect?.value || appConfig.activeWorkspace || '').trim();
-        const categoryName = String(categorySelect?.value || '').trim();
-        const folderId = String(folderSelect?.value || '').trim();
+        const workspaceId = String((scope ? scope.workspaceId : wsSelect?.value || appConfig.activeWorkspace) || '').trim();
+        const categoryName = String((scope ? scope.categoryName : categorySelect?.value) || '').trim();
+        const folderId = String((scope ? scope.folderId : folderSelect?.value) || '').trim();
         if (!workspaceId || !categoryName || !folderId) {
             return showToast('Select workspace, card, and folder first.', 'error');
         }

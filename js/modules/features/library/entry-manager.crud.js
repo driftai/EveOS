@@ -147,8 +147,16 @@ window.EveLibrary.EntryManagerModules = window.EveLibrary.EntryManagerModules ||
 
         function batchDelete(categoryName, entryIds, renderCallback) {
             const lib = State.getCategoryLibrary(categoryName);
-            lib.entries = lib.entries.filter(e => !entryIds.includes(e.id));
-            Storage.saveLibrary();
+            const selected = new Set(entryIds);
+            const removedIds = lib.entries.filter(e => selected.has(e.id)).map(e => e.id);
+            if (removedIds.length) {
+                lib.entries = lib.entries.filter(e => !selected.has(e.id));
+                const connections = window.EveLibrary?.ConnectionsAPI;
+                const workspace = getWorkspaceId();
+                if (connections?.removeByLibraryEntries) connections.removeByLibraryEntries(categoryName, removedIds, workspace);
+                else if (connections?.removeByLibraryEntry) removedIds.forEach(id => connections.removeByLibraryEntry(categoryName, id, workspace));
+                Storage.saveLibrary();
+            }
             if (renderCallback) renderCallback();
         }
 

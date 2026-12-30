@@ -55,22 +55,26 @@ window.EveDataTransfer = window.EveDataTransfer || {};
     }
 
     async function scanJsonFiles(rootHandle, options = {}) {
-        const maxFiles = Number.isFinite(Number(options.maxFiles)) ? Number(options.maxFiles) : 50000;
+        const maxFiles = Number.isFinite(Number(options.maxFiles)) ? Math.max(0, Math.floor(Number(options.maxFiles))) : 50000;
         const records = [];
         const stateFiles = [];
         let scannedFiles = 0;
+        let truncated = false;
         let manifest = null;
 
         async function walk(handle, relativePath) {
-            if (!handle || scannedFiles >= maxFiles) return;
+            if (!handle) return;
             const entries = await listDirectoryEntries(handle);
             for (const { name, handle: childHandle } of entries) {
                 const childPath = relativePath ? `${relativePath}/${name}` : name;
                 if (childHandle.kind === 'directory') {
+                    if (scannedFiles >= maxFiles) { truncated = true; return; }
                     await walk(childHandle, childPath);
+                    if (truncated) return;
                     continue;
                 }
                 if (childHandle.kind !== 'file' || !String(name).toLowerCase().endsWith('.json')) continue;
+                if (scannedFiles >= maxFiles) { truncated = true; return; }
                 scannedFiles += 1;
                 let payload = null;
                 try {
@@ -87,7 +91,7 @@ window.EveDataTransfer = window.EveDataTransfer || {};
         }
 
         await walk(rootHandle, '');
-        return { records, stateFiles, scannedFiles, manifest };
+        return { records, stateFiles, scannedFiles, manifest, truncated };
     }
 
     async function buildBackupMismatchReportFromFolder(rootHandle, options = {}) {

@@ -382,3 +382,55 @@ test('scraped source and result cards keep hostile URLs and titles out of inline
         assert.match(div.innerHTML, /&lt;img src=x onerror=alert\(7\)&gt;/, show + ' escapes group titles');
     }
 });
+
+test('bookmark popup bootstrap retires failed owned scripts and allows a bounded retry', async () => {
+    const scripts = [], timers = new Set();
+    const element = tag => ({tag,dataset:{},removed:false,
+        remove(){this.removed=true;},
+        getAttribute(key){return this[key]||'';},
+        handlers:new Map(),addEventListener(name,fn){this.handlers.set(name,fn);},
+        removeEventListener(name,fn){if(this.handlers.get(name)===fn)this.handlers.delete(name);}});
+    const page = {
+        querySelector:()=>null,
+        querySelectorAll:selector=>selector.startsWith('script')?scripts.filter(s=>!s.removed):[],
+        createElement:element,
+        head:{appendChild(node){if(node.tag==='script')scripts.push(node);}}
+    };
+    const schedule = fn => { const task={fn}; timers.add(task); return task; };
+    const ctx = load('js/modules/modals/modal-bookmark-focus.view.core.js',{
+        document:page,console:{warn(){}},
+        setTimeout:schedule,clearTimeout:task=>timers.delete(task),
+        setInterval:schedule,clearInterval:task=>timers.delete(task)
+    });
+    const api = ctx.EveBookmarkFocus;
+    const first = api.ensurePopupViewerRuntime();
+    assert.equal(api.ensurePopupViewerRuntime(),first,'Concurrent requests should share bootstrap');
+    scripts[0].onerror();
+    assert.equal(await first,false);
+    assert.equal(scripts[0].removed,true,'A failed owned script must not block retry');
+    const second = api.ensurePopupViewerRuntime();
+    assert.equal(scripts.length,2,'Retry should load immediately, not wait on a failed script');
+    assert.equal(timers.size,1,'A stalled owned script needs a bounded timeout');
+    for(const timer of [...timers])timer.fn();
+    assert.equal(await second,false);
+    assert.equal(scripts[1].removed,true);
+    assert.equal(timers.size,0);
+    const third=api.ensurePopupViewerRuntime();
+    Object.assign(ctx,{PopupHistory:{},PopupConfirmation:{},PVUI:{},PVLoader:{},PVState:{},PopupViewer:{},
+        PopupManager:{_initialized:true,openPopup(){return true;}}});
+    scripts[2].onload();
+    assert.equal(await third,true,'A later valid load must recover');
+    assert.equal(timers.size,0,'Successful script must release its deadline');
+    assert.equal(scripts.filter(s=>!s.removed).length,1);
+    delete ctx.PopupHistory; delete ctx.PopupManager;
+    const fourth=api.ensurePopupViewerRuntime(), existing=scripts[2];
+    const queuedPoll=[...timers][0], queuedError=existing.handlers.get('error');
+    queuedError(); queuedError(); queuedPoll.fn();
+    assert.equal(scripts.length,4,'Queued timeout/error must share one recovery injection');
+    assert.equal(existing.handlers.size,0);
+    assert.equal(existing.removed,false,'Do not delete an existing script owned by another loader');
+    scripts[3].onerror();
+    assert.equal(await fourth,false);
+    assert.equal(scripts[3].removed,true);
+    assert.equal(timers.size,0);
+});

@@ -1,18 +1,14 @@
-﻿window.EveSidebarRuntime = window.EveSidebarRuntime || {};
+window.EveSidebarRuntime = window.EveSidebarRuntime || {};
 (function () {
     'use strict';
     var rt = window.EveSidebarRuntime;
     if (rt.workspaceItemReady) return;
     rt.createWorkspaceItemRenderer = function createWorkspaceItemRenderer(deps) {
         var renderParentEntries = deps && deps.renderParentEntries;
-        var handleSidebarWorkspaceDrop = deps && deps.handleSidebarWorkspaceDrop;
         function isCategoryCardSidebarDrag(event) {
             if (!event || !event.dataTransfer) return false;
             if (typeof window.isCategoryCardDragPayload === 'function' && window.isCategoryCardDragPayload(event)) return true;
             return Array.from(event.dataTransfer.types || []).includes('application/x-eve-category-card');
-        }
-        function isSortModeActive() {
-            return !!(rt.isSidebarSortModeActive && rt.isSidebarSortModeActive());
         }
         function getCategoryCardSidebarPayload(event) {
             if (!event || !event.dataTransfer) return null;
@@ -164,42 +160,16 @@
             item.classList.add('ws-group-member-item');
             item.style.setProperty('--ws-group-color', renderOptions.groupColor || '#00d4ff');
         }
+        // Workspace pointer drag owns gesture state; never let a native event
+        // begin or finish that lease. Native category/group drops remain supported.
         function startWorkspaceDrag(e) {
-            if (!nativeWorkspaceDragEnabled || isSortModeActive()) {
-                if (e && typeof e.preventDefault === 'function') e.preventDefault();
-                if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-                return false;
-            }
-            rt._lastWorkspaceDragStartTime = Date.now();
-            rt._isDraggingWorkspace = true;
-            if (typeof ctx.markRecentWorkspaceDragGesture === 'function') {
-                ctx.markRecentWorkspaceDragGesture(420);
-            }
-            ctx.setDragState('workspace', ws.id);
-            e.dataTransfer.setData('text/plain', ws.id);
-            e.dataTransfer.effectAllowed = 'move';
-            item.classList.add('ws-dragging');
-            return true;
+            e?.preventDefault?.();
+            e?.stopPropagation?.();
+            return false;
         }
         function endWorkspaceDrag(e) {
-            rt._isDraggingWorkspace = false;
-            item.classList.remove('ws-dragging');
-            if (typeof ctx.markRecentWorkspaceDragGesture === 'function') {
-                ctx.markRecentWorkspaceDragGesture(260);
-            }
-            var dragId = ctx.getDraggedWorkspaceId();
-            var fallbackTargetId = dragId && !ctx.wasWorkspaceDropApplied()
-                ? ctx.resolveWorkspaceFallbackTargetId(e, dragId)
-                : '';
-            if (dragId && fallbackTargetId && handleSidebarWorkspaceDrop(ctx, dragId, fallbackTargetId)) {
-                ctx.clearDragState();
-                ctx.saveAndRefresh(true);
-                return;
-            }
-            ctx.clearDragState();
+            e?.stopPropagation?.();
         }
-        // Keep visible tabs draggable even when their branch is marked inactive.
-        // Inactive should block open/select behavior, not reorder gestures.
         item.setAttribute('draggable', nativeWorkspaceDragEnabled ? 'true' : 'false');
         item.draggable = nativeWorkspaceDragEnabled;
         item.dataset.wsId = ws.id;

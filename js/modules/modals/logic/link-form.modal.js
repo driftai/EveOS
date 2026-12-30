@@ -136,6 +136,7 @@ window.EveLinkForm = window.EveLinkForm || {};
         const initialCategory = prefs.category;
         const modal = ensureAddModalElements();
         if (!modal) return;
+        ns.modalRevision = (ns.modalRevision || 0) + 1;
 
         modal.modalTitle.innerText = 'Add Link';
         modal.editId.value = '';
@@ -186,6 +187,7 @@ window.EveLinkForm = window.EveLinkForm || {};
         if (!link) return;
         const modal = ensureAddModalElements();
         if (!modal) return;
+        ns.modalRevision = (ns.modalRevision || 0) + 1;
 
         modal.modalTitle.innerText = 'Edit Link';
         modal.editId.value = link.id;

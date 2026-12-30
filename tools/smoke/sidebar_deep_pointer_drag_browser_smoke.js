@@ -39,6 +39,10 @@ async function runSmoke(page) {
             clientX: 80,
             clientY: 120
         }));
+        // Workspaces use pointer gestures, not native HTML drag. A delayed native
+        // dragend from this row must not clear a live pointer ownership lease.
+        source.dispatchEvent(new DragEvent('dragend', {bubbles:true, clientX:80, clientY:120}));
+        const pointerStillOwned = window.EveSidebarRuntime._isDraggingWorkspace === true;
         source.dispatchEvent(new PointerEvent('pointerup', {
             bubbles: true,
             pointerId: 9,
@@ -65,6 +69,7 @@ async function runSmoke(page) {
             deepParentId: deepParent ? deepParent.id || '' : '',
             grandChildren: grand && Array.isArray(grand.subTabs) ? grand.subTabs.map(workspace => workspace.id) : [],
             staleGrandOrder,
+            pointerStillOwned,
             sourceDraggable: source.draggable,
             sourceHasPointerMove: typeof source.onpointermove === 'function',
             groupHeaderHasPointerDrop: typeof groupHeader.__eveSidebarApplyPointerDrop === 'function'
@@ -76,6 +81,7 @@ async function runSmoke(page) {
             && !result.deepParentId
             && result.grandChildren.length === 0
             && !staleGrandOrder.includes('workspace:deep')
+            && result.pointerStillOwned
             && !result.sourceDraggable
             && result.sourceHasPointerMove
             && result.groupHeaderHasPointerDrop;

@@ -22,7 +22,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/autotitle/autotitle-core.fallbacks.js?v=5d2a4a265ea3",
     "js/modules/features/autotitle/autotitle-core.orchestrator.js?v=eb2a8addf358",
     "js/modules/features/autotitle/autotitle-core.js?v=ab8f62d00565",
-    "js/modules/features/autotitle/autotitle-ui.js?v=cda20a6ee530",
+    "js/modules/features/autotitle/autotitle-ui.js?v=9142c2e275d7",
     "js/modules/features/autotitle/autotitle-bulk.js?v=d3e1f334be60",
     "js/modules/features/library/library-bulk-auto-components/lba-utils.text.js?v=70cf33bf2cba",
     "js/modules/features/library/library-bulk-auto-components/lba-utils.sources.js?v=1eeaa7f94b84",

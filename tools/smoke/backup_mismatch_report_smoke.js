@@ -233,6 +233,33 @@ async function main() {
     assert(context.__target.innerHTML.includes('backup_folder_parent_missing'), 'Rendered report should expose folder parent issue');
     assert(context.__target.innerHTML.includes('Backup bookmark references a folder'), 'Rendered report should expose orphan bookmark label');
 
+    const partialRoot = new DirectoryHandle('limited');
+    partialRoot.addJsonFile('manifest.json', { dataPack: { bookmarks: 1, cards: 1, tabs: 1 } });
+    partialRoot.addJsonFile('bookmark.json', {
+        schema: 'eveos.bookmark.v1', entityLink: 'eve://workspace/main/card/Reading/folder/f_1/bookmark/b_ok',
+        entityId: 'b_ok', bookmark: { id: 'b_ok', title: 'Limited', workspace: 'main', category: 'Reading', folderId: 'f_1' }
+    });
+    partialRoot.addJsonFile('more.json', {});
+    const later = partialRoot.addDirectory('later');
+    later.addJsonFile('folder.json', {
+        schema: 'eveos.bookmark-folder.v1', entityLink: 'eve://workspace/main/card/Reading/folder/f_1',
+        entityId: 'f_1', id: 'f_1', workspaceId: 'main', categoryName: 'Reading', name: 'Folder One'
+    });
+    const ns = context.window.EveDataTransfer;
+    const partial = await ns.buildBackupMismatchReportFromFolder(partialRoot, { maxFiles: 2 });
+    assert(partial.scannedFiles === 2, 'File cap must also limit a flat directory');
+    assert(partial.partial === true && partial.ok === false, 'Incomplete scan cannot certify a backup');
+    assert(partial.issues.some(issue => issue.code === 'backup_scan_limit_reached'), 'Partial report must explain its limit');
+    assert(!partial.records.some(record => record.issues.some(issue => issue.code === 'backup_bookmark_folder_missing')), 'Unscanned folders must not be reported missing');
+    assert(!partial.issues.some(issue => issue.code.startsWith('manifest_')), 'Partial counts cannot validate manifest completeness');
+    ns.renderBackupMismatchReport(partial);
+    assert(context.__target.innerHTML.includes('Partial scan'), 'Rendered report must disclose incomplete scan');
+    const full = await ns.buildBackupMismatchReportFromFolder(partialRoot, { maxFiles: 4 });
+    assert(full.scannedFiles === 4 && full.partial === false, 'An exact complete scan must not report truncated');
+    const zero = await ns.buildBackupMismatchReportFromFolder(partialRoot, { maxFiles: 0 });
+    assert(zero.scannedFiles === 0 && zero.partial === true, 'Zero budget must not read any JSON');
+    const missing = await ns.buildBackupMismatchReportFromFolder(null);
+    assert(missing.ok === false && missing.issues.some(issue => issue.code === 'missing_root_handle'), 'No selected root cannot certify a backup');
     console.log('BACKUP_MISMATCH_REPORT_SMOKE_OK');
 }
 
