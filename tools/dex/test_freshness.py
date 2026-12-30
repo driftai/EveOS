@@ -317,21 +317,39 @@ class Freshness(unittest.TestCase):
 
     def test_matrix_control_targets_only_the_exact_observed_source(self):
         from types import SimpleNamespace
-        from freshness_effects import detected, reviewed, unique_line, verified_effects
+        from freshness_effects import CONTROLS, contrasts, detected, reviewed, unique_line, verified_effects
         from qualification_capture import CATALOG, ROOT
 
         name = 'matrix-workshop-canvas'
         policy = json.loads((ROOT/CATALOG).read_bytes())['fixtures'][name]
         source, fixture = policy['effectSource'], policy['entry']
-        files = {p:(ROOT/p).read_text(encoding='utf-8') for p in [fixture, *policy['sources'], *policy['dependencies']]}
-        _, pin, ((line, before, _, assertion, message),) = reviewed(
-            name, policy, lambda path: files[path].encode())
+        paths = [fixture, *policy['sources'], *policy['dependencies']]
+        files = {p:(ROOT/p).read_text(encoding='utf-8') for p in paths}
+        current_policy, current_files = policy, files
+        review = reviewed(name, policy, lambda path: files[path].encode())
+        if review is None:
+            # Stale reviews must refuse current inputs, not be rewritten to pass.
+            self.assertEqual(contrasts(name, policy, {p:v.encode() for p,v in files.items()}), [])
+            pin = CONTROLS[name][0]
+            revision = git(ROOT, 'log', '-1', '--format=%H', '-S', pin, '--',
+                           'tools/dex/freshness_effects.py').decode().strip()
+            self.assertTrue(revision, 'Reviewed control origin must be available in Git')
+            policy = json.loads(git(ROOT, 'show', f'{revision}:{CATALOG}'))['fixtures'][name]
+            source, fixture = policy['effectSource'], policy['entry']
+            paths = [fixture, *policy['sources'], *policy['dependencies']]
+            files = {p:git(ROOT, 'show', f'{revision}:{p}').decode() for p in paths}
+            review = reviewed(name, policy, lambda path: files[path].encode())
+            self.assertIsNotNone(review, 'Historical control must match its exact reviewed inputs')
+        _, pin, ((line, before, _, assertion, message),) = review
         self.assertEqual(unique_line(b'// comment\n' + files[source].encode(), before), line + 1)
         self.assertIsNone(unique_line(files[source].encode() + b'\n' + before.encode(), before))
         result = dict(line=line, assertion=assertion, inputsSha256=pin)
         capture = dict(fixture=name, contrasts=[result], environment=dict(statementPoints=True))
         measured = [dict(ordinal=5, line=line)]
         snap = SimpleNamespace(text=files)
+        if current_files is not files:
+            self.assertEqual(verified_effects(SimpleNamespace(text=current_files), capture, current_policy,
+                                              {'path':current_policy['effectSource']}, measured), {})
         self.assertEqual(verified_effects(snap, capture, policy, {'path':source}, measured)[5]['kind'],
                          'NECESSARY_FOR_TESTED_BEHAVIOR')
         self.assertEqual(verified_effects(snap, capture, policy, {'path':policy['sources'][0]}, measured), {})
