@@ -1,6 +1,5 @@
 const BASE_PATH = "assets/data/country-geography";
 const cache = new Map();
-let indexPromise = null;
 
 async function fetchJson(path) {
   const response = await fetch(path, { cache: "no-store" });
@@ -10,18 +9,22 @@ async function fetchJson(path) {
   return response.json();
 }
 
-export function loadCountryGeographyIndex() {
-  if (!indexPromise) {
-    indexPromise = fetchJson(`${BASE_PATH}/index.json`);
+function cachedJson(path) {
+  if (!cache.has(path)) {
+    cache.set(path, fetchJson(path).catch(error => {
+      cache.delete(path);
+      throw error;
+    }));
   }
-  return indexPromise;
+  return cache.get(path);
+}
+
+export function loadCountryGeographyIndex() {
+  return cachedJson(`${BASE_PATH}/index.json`);
 }
 
 export async function loadCountryGeography(code) {
   const normalized = String(code || "").toUpperCase();
   if (!normalized) throw new Error("Country code is required.");
-  if (!cache.has(normalized)) {
-    cache.set(normalized, fetchJson(`${BASE_PATH}/${normalized}.json`));
-  }
-  return cache.get(normalized);
+  return cachedJson(`${BASE_PATH}/${normalized}.json`);
 }
