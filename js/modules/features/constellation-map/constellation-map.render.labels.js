@@ -6,13 +6,10 @@ window.EveConstellationMap = window.EveConstellationMap || {};
     const renderAnchors = ns._renderAnchors || {};
     const { getScreenPoint } = renderAnchors;
 
-    function shouldRenderLabel(node, isHovered, isSelected) {
+    function shouldRenderLabel(node, isHovered, isSelected, isPointerFocused, isSearchMatch) {
         if (state.labelMode === 'off') return false;
-        if (isHovered || isSelected) return true;
-        if (node.kind !== 'link') return state.labelMode !== 'off';
-        if (state.labelMode === 'focus') return false;
-        if (state.labelMode === 'all') return true;
-        return true;
+        if (isHovered || isSelected || node.kind !== 'link') return true;
+        return state.labelMode !== 'focus' || isPointerFocused || isSearchMatch;
     }
 
     function getAutoLinkLabelBudget() {
@@ -111,6 +108,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
     let _lastCursorX = -1;
     let _lastCursorY = -1;
     let _cachedFocusIds = new Set();
+    let _lastFocusTransform = null, _lastFocusNodes = null;
 
     function renderLabels(ctx) {
         state.labelHitBoxes = [];
@@ -125,7 +123,11 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         // Cache cursor focus IDs — only recalculate when pointer moves
         const px = Number(state.pointer.canvasX) || 0;
         const py = Number(state.pointer.canvasY) || 0;
-        if (px !== _lastCursorX || py !== _lastCursorY) {
+        const focusTransform = [state.transform.tx, state.transform.ty, state.transform.scale, state.canvas.width, state.canvas.height].join(':');
+        if (state.labelMode === 'focus' || px !== _lastCursorX || py !== _lastCursorY ||
+            focusTransform !== _lastFocusTransform || state.nodes !== _lastFocusNodes) {
+            _lastFocusTransform = focusTransform;
+            _lastFocusNodes = state.nodes;
             _lastCursorX = px;
             _lastCursorY = py;
             _cachedFocusIds = getCursorFocusIds();
@@ -148,17 +150,7 @@ window.EveConstellationMap = window.EveConstellationMap || {};
 
             const isPointerFocused = focusIds.has(node.id);
             const isSearchMatch = searchMatchIds.has(node.id);
-            if (!shouldRenderLabel(node, isHovered, isSelected)) continue;
-            if (
-                state.labelMode === 'focus'
-                && node.kind === 'link'
-                && !isHovered
-                && !isSelected
-                && !isPointerFocused
-                && !isSearchMatch
-            ) {
-                continue;
-            }
+            if (!shouldRenderLabel(node, isHovered, isSelected, isPointerFocused, isSearchMatch)) continue;
             const point = getScreenPoint(node);
             const fontSize = isSelected || isHovered
                 ? 13
@@ -208,11 +200,11 @@ window.EveConstellationMap = window.EveConstellationMap || {};
         const rows = Math.ceil(state.canvas.height / GRID_SIZE);
         if (occupancyGrid.length !== cols * rows) {
             occupancyGrid = new Uint8Array(cols * rows);
-            gridCols = cols;
-            gridRows = rows;
         } else {
             occupancyGrid.fill(0);
         }
+        gridCols = cols;
+        gridRows = rows;
 
         let renderedLinkLabels = 0;
         candidates.forEach((box) => {

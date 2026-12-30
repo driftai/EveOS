@@ -94,3 +94,81 @@ test('particle effects draw complete frames and preserve cursor coordinates on t
     memento.drawFrame(0);
     assert.ok(memento.particles[0].vx < 0);
 });
+
+test('DotWave density controls rebuild only when changed and dispose the replaced grid', () => {
+    let density = 1;
+    const ns = load({_shared:{getFxTuningValue: key=>key==='density'?density:1}}, 'constellation-map.fx.base.effect.js');
+    load(ns, 'constellation-map.fx.base.js');
+    load(ns, 'constellation-map.fx.effects.canvas.waveforms.js');
+    class Geometry {
+        constructor(){this.attributes={};this.disposals=0;}
+        setAttribute(name, value){this.attributes[name]=value;}
+        dispose(){this.disposals++;}
+    }
+    class Attribute {constructor(array,itemSize){this.array=array;this.itemSize=itemSize;}}
+    class Material {constructor(options){Object.assign(this,options);this.disposals=0;}dispose(){this.disposals++;}}
+    class Points {constructor(geometry,material){this.geometry=geometry;this.material=material;}}
+    const THREE={BufferGeometry:Geometry,BufferAttribute:Attribute,ShaderMaterial:Material,
+        Color:class{},Points,AdditiveBlending:1};
+    const members=new Set();
+    const scene={add(p){members.add(p);},remove(p){members.delete(p);}};
+    const renderer={frames:0,disposals:0,render(){this.frames++;},dispose(){this.disposals++;}};
+    const effect = new ns._fxCanvasWaveforms.DotWaveEffect();
+    effect.running=true;
+    effect.syncSettings?.(); // manager may update before asynchronous Three.js loading finishes
+    Object.assign(effect,{THREE,scene,renderer,camera:{position:{x:0,z:162}}});
+    effect.buildGrid();
+    const first=effect.points, originalCount=first.geometry.attributes.scale.array.length;
+    assert.equal(originalCount,58*48);
+    effect.syncSettings?.();
+    assert.equal(effect.points,first,'unchanged density must not recreate a GPU grid');
+    density=2;
+    effect.syncSettings?.();
+    const second=effect.points;
+    assert.notEqual(second,first,'live density control must rebuild DotWave geometry');
+    assert.equal(second.geometry.attributes.scale.array.length,82*68);
+    assert.equal(first.geometry.disposals,1);assert.equal(first.material.disposals,1);
+    assert.deepEqual([...members],[second]);
+    effect.syncSettings?.();
+    assert.equal(effect.points,second);
+    effect.drawFrame(1);
+    assert.equal(renderer.frames,1);
+    assert.ok(second.geometry.attributes.position.array.some((value,i)=>i%3===1 && value!==0));
+    assert.equal(second.geometry.attributes.scale.needsUpdate,true);
+    effect.dispose();effect.dispose();
+    assert.equal(second.geometry.disposals,1);assert.equal(second.material.disposals,1);
+    assert.equal(renderer.disposals,1);assert.equal(members.size,0);
+});
+
+test('Focus labels render cursor and search matches and follow moving nodes at a stationary cursor', () => {
+    const state={labelMode:'focus',nodes:[
+        {id:'near',kind:'link',label:'Near',x:100,y:100,radius:8},
+        {id:'match',kind:'link',label:'Match',x:400,y:100,radius:8},
+        {id:'far',kind:'link',label:'Far',x:650,y:100,radius:8}
+    ],pointer:{canvasX:100,canvasY:100},transform:{tx:0,ty:0,scale:1},canvas:{width:800,height:400},
+    searchState:{matches:[{id:'match'}]}};
+    const ns=load({_shared:{state,LABEL_CURSOR_RADIUS:60,LABEL_FOCUS_LIMIT:10,getMapThemeRgba:()=>''},
+        _renderAnchors:{getScreenPoint:n=>({x:n.x,y:n.y})}},'constellation-map.render.labels.js');
+    const ctx={measureText:t=>({width:t.length*8}),beginPath(){},roundRect(){},closePath(){},fill(){},strokeText(){},fillText(){}};
+    ns._renderLabels.renderLabels(ctx);
+    assert.deepEqual(Array.from(state.labelHitBoxes,box=>box.node.id).sort(),['match','near']);
+    state.nodes[0].x=650; state.nodes[2].x=100;
+    ns._renderLabels.renderLabels(ctx);
+    assert.deepEqual(Array.from(state.labelHitBoxes,box=>box.node.id).sort(),['far','match']);
+    state.labelMode='off';ns._renderLabels.renderLabels(ctx);
+    assert.equal(state.labelHitBoxes.length,0);
+});
+
+test('Label collision grid follows a resized viewport even when cell count is unchanged', () => {
+    const state={labelMode:'auto',pointer:{canvasX:0,canvasY:0},transform:{tx:0,ty:0,scale:1},
+        canvas:{width:240,height:480},searchState:{matches:[]},
+        nodes:[{id:'initial',kind:'link',label:'First',x:100,y:100,radius:8}]};
+    const ns=load({_shared:{state,LABEL_CURSOR_RADIUS:50,LABEL_FOCUS_LIMIT:10,getMapThemeRgba:()=>''},
+        _renderAnchors:{getScreenPoint:n=>({x:n.x,y:n.y})}},'constellation-map.render.labels.js');
+    const ctx={measureText:t=>({width:t.length*8}),beginPath(){},roundRect(){},closePath(){},fill(){},strokeText(){},fillText(){}};
+    ns._renderLabels.renderLabels(ctx);
+    state.canvas={width:480,height:240};
+    state.nodes=[{id:'a',kind:'link',label:'A',x:350,y:100,radius:8},{id:'b',kind:'link',label:'B',x:354,y:100,radius:8}];
+    ns._renderLabels.renderLabels(ctx);
+    assert.equal(state.labelHitBoxes.length,1,'overlapping boxes in new right-hand grid columns must still collide');
+});

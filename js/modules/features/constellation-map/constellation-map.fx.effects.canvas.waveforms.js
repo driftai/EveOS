@@ -116,11 +116,18 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             animate();
         }
 
+        syncSettings() {
+            // FXManager invokes this during selection and live tuning, even while
+            // Three.js is still loading. Only rebuild a live initialized grid.
+            if (this.running && this.THREE && this.scene) this.buildGrid();
+        }
+
         buildGrid() {
             const THREE = this.THREE;
             const density = this.getFxValue('density');
             const amountX = Math.max(30, Math.round(34 + density * 24));
             const amountY = Math.max(24, Math.round(28 + density * 20));
+            if (this.points && this.gridConfig?.amountX === amountX && this.gridConfig?.amountY === amountY) return;
             const count = amountX * amountY;
             const separation = 14;
             const positions = new Float32Array(count * 3);
@@ -146,7 +153,9 @@ window.EveConstellationMap = window.EveConstellationMap || {};
                 depthWrite: false,
                 blending: THREE.AdditiveBlending
             });
-            this.points = new THREE.Points(geometry, material);
+            const next = new THREE.Points(geometry, material);
+            this.releaseGrid();
+            this.points = next;
             this.scene.add(this.points);
             this.gridConfig = { amountX, amountY, separation };
         }
@@ -192,13 +201,21 @@ window.EveConstellationMap = window.EveConstellationMap || {};
             this.renderer.render(this.scene, this.camera);
         }
 
+        releaseGrid() {
+            if (!this.points) return;
+            this.scene?.remove(this.points);
+            this.points.geometry.dispose();
+            this.points.material.dispose();
+            this.points = null;
+        }
+
         dispose() {
             super.dispose();
-            if (this.points) {
-                this.points.geometry.dispose();
-                this.points.material.dispose();
+            this.releaseGrid();
+            if (this.renderer) {
+                this.renderer.dispose();
+                this.renderer = null;
             }
-            if (this.renderer) this.renderer.dispose();
         }
     }
 
