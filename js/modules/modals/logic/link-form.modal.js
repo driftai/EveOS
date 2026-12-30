@@ -258,31 +258,30 @@ window.EveLinkForm = window.EveLinkForm || {};
         let previousCategoryName = category;
         let previousFolderId = '';
         if (editId) {
-            const index = liveLinks.findIndex((item) => item.id == editId);
-            if (index > -1) {
-                previousWorkspaceId = String(liveLinks[index].workspace || previousWorkspaceId).trim() || previousWorkspaceId;
-                previousCategoryName = String(liveLinks[index].category || previousCategoryName).trim() || previousCategoryName;
-                previousFolderId = String(liveLinks[index].folderId || '').trim();
-                liveLinks[index].title = title;
-                liveLinks[index].url = url;
-                liveLinks[index].category = category;
-                if (folderId) liveLinks[index].folderId = folderId;
-                else delete liveLinks[index].folderId;
-                if (coverImage) liveLinks[index].coverImage = coverImage;
-                else delete liveLinks[index].coverImage;
-                if (coverImages.length) liveLinks[index].coverImages = coverImages;
-                else delete liveLinks[index].coverImages;
-                if (fixedCoverImage) liveLinks[index].fixedCoverImage = fixedCoverImage;
-                else delete liveLinks[index].fixedCoverImage;
-                if (identifiers.length) liveLinks[index].identifiers = identifiers;
-                else delete liveLinks[index].identifiers;
-                if (relatedUrls.length) liveLinks[index].relatedUrls = relatedUrls;
-                else delete liveLinks[index].relatedUrls;
-                liveLinks[index].priority = priority;
-                liveLinks[index].icon = icon;
-                liveLinks[index].sources = [...window.tempSources];
-                targetId = liveLinks[index].id;
-            }
+            const index = liveLinks.findIndex((item) => String(item?.id) === String(editId));
+            if (index < 0) return showToast('This link is no longer available. Your changes were not saved.', 'warning');
+            previousWorkspaceId = String(liveLinks[index].workspace || previousWorkspaceId).trim() || previousWorkspaceId;
+            previousCategoryName = String(liveLinks[index].category || previousCategoryName).trim() || previousCategoryName;
+            previousFolderId = String(liveLinks[index].folderId || '').trim();
+            liveLinks[index].title = title;
+            liveLinks[index].url = url;
+            liveLinks[index].category = category;
+            if (folderId) liveLinks[index].folderId = folderId;
+            else delete liveLinks[index].folderId;
+            if (coverImage) liveLinks[index].coverImage = coverImage;
+            else delete liveLinks[index].coverImage;
+            if (coverImages.length) liveLinks[index].coverImages = coverImages;
+            else delete liveLinks[index].coverImages;
+            if (fixedCoverImage) liveLinks[index].fixedCoverImage = fixedCoverImage;
+            else delete liveLinks[index].fixedCoverImage;
+            if (identifiers.length) liveLinks[index].identifiers = identifiers;
+            else delete liveLinks[index].identifiers;
+            if (relatedUrls.length) liveLinks[index].relatedUrls = relatedUrls;
+            else delete liveLinks[index].relatedUrls;
+            liveLinks[index].priority = priority;
+            liveLinks[index].icon = icon;
+            liveLinks[index].sources = [...window.tempSources];
+            targetId = liveLinks[index].id;
         } else {
             const newId = Date.now();
             liveLinks.push({

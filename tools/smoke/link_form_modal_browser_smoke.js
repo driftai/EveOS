@@ -43,6 +43,7 @@ async function main() {
             const originalCloseModals = window.closeModals;
             const toasts = [];
             let saveCalls = 0;
+            let lastSaveOptions = null;
 
             window.links = links = [];
             window.config = config = Object.assign({}, window.config || {}, {
@@ -53,7 +54,8 @@ async function main() {
                 window.eveState.config = config;
             }
 
-            window.saveData = function () {
+            window.saveData = function (options) {
+                lastSaveOptions = options;
                 saveCalls += 1;
             };
             window.showToast = function (message, type) {
@@ -95,7 +97,7 @@ async function main() {
                 modal.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
                 const displayAfterOverlayClick = modal.style.display;
 
-                return {
+                const initial = {
                     saveCalls,
                     saved,
                     modalTitle: document.getElementById('modalTitle')?.innerText || '',
@@ -109,6 +111,28 @@ async function main() {
                     displayAfterOverlayClick,
                     lastToast: toasts[toasts.length - 1] || null
                 };
+
+                // Exercise the actual edit commit, not only opening its form.
+                window.openEdit(saved.id);
+                document.getElementById('newTitle').value = 'Edited title';
+                document.getElementById('newCategory').value = 'Beta';
+                window.saveLink();
+                const edited = { link: JSON.parse(JSON.stringify(window.getLiveLinks?.()[0] || window.links[0])),
+                    saveCalls, meta: lastSaveOptions?.meta };
+                // The record can be removed by another ordinary action while its edit is open.
+                window.openEdit(saved.id);
+                if (typeof window.setLiveLinks === 'function') window.setLiveLinks([]);
+                else {
+                    window.links = links = [];
+                    if (window.eveState) window.eveState.links = links;
+                }
+                document.getElementById('newTitle').value = 'Unsaved edit';
+                window.saveLink();
+                return { ...initial, edited, stale: {
+                    saveCalls, display: modal.style.display,
+                    title: document.getElementById('newTitle').value,
+                    toast: toasts[toasts.length - 1] || null
+                } };
             } finally {
                 window.saveData = originalSaveData;
                 window.showToast = originalShowToast;
@@ -168,6 +192,18 @@ async function main() {
             throw new Error(`Expected Link Saved toast, saw ${JSON.stringify(result.lastToast)}`);
         }
 
+        if (result.edited.saveCalls !== 2 || result.edited.link.title !== 'Edited title' ||
+            result.edited.link.category !== 'Beta' || result.edited.link.id !== result.saved.id ||
+            result.edited.meta?.previousCategoryName !== 'Alpha' ||
+            !result.edited.meta?.dataDelta?.updatedLinkIds.includes(String(result.saved.id)) ||
+            !['Alpha','Beta'].every(name => result.edited.meta?.dataDelta?.categoryNames.includes(name))) {
+            throw new Error('Ordinary edit failed or omitted affected old/new scope: ' + JSON.stringify(result.edited));
+        }
+        if (result.stale.saveCalls !== 2 || result.stale.display !== 'flex' ||
+            result.stale.title !== 'Unsaved edit' || result.stale.toast?.type !== 'warning' ||
+            !result.stale.toast.message.includes('not saved')) {
+            throw new Error('Missing edit target was reported as saved or its draft discarded: ' + JSON.stringify(result.stale));
+        }
         console.log('LINK_FORM_MODAL_BROWSER_SMOKE_OK ' + JSON.stringify(result));
     } finally {
         await browser.close();
