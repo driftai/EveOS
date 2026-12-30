@@ -62,11 +62,18 @@ class DexGatePassesTests(unittest.TestCase):
         with patch('eveos_qualification_manifest.DEVELOPMENT_ASSERTION_LEAVES', fixture), patch.object(
                 passes, 'ROOT', self.root), patch.object(
                 passes.observe, 'merge', return_value=dict(newlyObserved=2)) as merge:
-            actual = passes.affected(self.runner, spec, self.root)
-            self.assertEqual((actual['status'], actual['newlyObserved']), ('PASS', 2))
-            self.assertTrue(merge.call_args.args[4][entry])
-            for changed in (dict(label='other'), dict(ownedBrowser=True), dict(argv=['node', entry, 'extra'])):
-                self.assertNotIn('newlyObserved', passes.affected(self.runner, {**spec, **changed}, self.root))
+            # Publication observes this suite itself. Exercise a clean fixture and
+            # both inherited collector guards independently on the private mapping.
+            with patch.dict(os.environ, NODE_OPTIONS='', NODE_V8_COVERAGE=''):
+                actual = passes.affected(self.runner, spec, self.root)
+                self.assertEqual((actual['status'], actual['newlyObserved']), ('PASS', 2))
+                self.assertTrue(merge.call_args.args[4][entry])
+                for changed in (dict(label='other'), dict(ownedBrowser=True), dict(argv=['node', entry, 'extra'])):
+                    self.assertNotIn('newlyObserved', passes.affected(self.runner, {**spec, **changed}, self.root))
+                for key in ('NODE_OPTIONS', 'NODE_V8_COVERAGE'):
+                    with patch.dict(os.environ, {key:'outer-owner'}), patch.object(
+                            passes.observe, 'observation_env', side_effect=AssertionError('nested capture')):
+                        self.assertIs(passes.affected(lambda item, _: item, spec, self.root), spec)
             self.assertEqual((merge.call_count, self.calls), (1, 4))
 
     def test_unchanged_pass_carries_changed_read_reruns_and_failures_never_carry(self):
