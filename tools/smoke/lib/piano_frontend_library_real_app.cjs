@@ -28,6 +28,10 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
  fs.writeFileSync(parentFile,'<!doctype html><html><head></head><body style="margin:0;background:#090f12"><main id="test-root"></main></body></html>');
  const python=process.env.PYTHON || 'python';
  const child=spawn(python,[launcher],{cwd:repo,stdio:['ignore','pipe','pipe']});
+ if (process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1') {
+  console.log(`Piano library fixture pid=${child.pid} port=${portNumber}`);
+  child.stdout.pipe(process.stdout,{end:false}); child.stderr.pipe(process.stderr,{end:false});
+ }
  let stderr=''; child.stderr.on('data',chunk=>{stderr+=String(chunk);});
  try {
   await waitHttp(`http://127.0.0.1:${portNumber}/api/status`);
@@ -334,7 +338,7 @@ async function opaqueRealAppTest(browser, {repo, css, views, frontend, presentat
    await realChild.waitForFunction(()=>window.PianoPlayerQueue?.getState?.().items?.length===3);
     await page.waitForFunction(()=>window.EveAudioflixPianoFrontend?.pendingCount?.()===0);
    assert.equal(await page.locator('.piano-pxp-queue-row').first().locator('button').allTextContents().then(items=>items.includes('+')&&items.includes('−')),true,'manual queue rows must expose + and − entry controls');
-   await page.locator('[data-pxp-mode]').selectOption('ordered');
+   await page.locator('.piano-pxp-queue-row[draggable="true"]').nth(2).waitFor(); await page.locator('[data-pxp-mode]').selectOption('ordered');
    await realChild.waitForFunction(()=>window.PianoPlayerQueue?.getState?.().mode==='ordered');
    await page.locator('[data-pxp-scope="queued"]').click();
    await page.waitForFunction(()=>document.querySelectorAll('.piano-frontend-song').length===2);
