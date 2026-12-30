@@ -269,6 +269,38 @@ class WorkerScriptTests(unittest.TestCase):
         commit()
         self.assertEqual(impact.report(repo, paths=[owner])['testDiscovery']['tests'], [])
 
+class FacadeMemberImpactTests(unittest.TestCase):
+    def test_guarded_member_is_a_direct_registered_review_candidate(self):
+        owner, facade = 'js/compat.js', 'js/force-reload.js'
+        base = 'window.ForceReload = window.ForceReload || {};\n'
+        definition = base + 'ForceReload.ensureBrowserCompatibility = function () {\n    return true;\n};\n'
+        caller = base + ("ForceReload.init = function () {\n"
+            "    if (typeof this.ensureBrowserCompatibility === 'function') {\n"
+            "        this.ensureBrowserCompatibility();\n    }\n};\n")
+        files = {owner:definition, facade:caller, 'js/unrelated.js':caller.replace('ForceReload','Other'),
+                 'js/unknown.js':caller.split('\n',1)[1],
+                 'js/local.js':base+'const ForceReload = local;\n'+caller.split('\n',1)[1],
+                 'js/mismatch.js':caller.replace('this.ensureBrowserCompatibility();','this.unrelated();'),
+                 'js/nested.js':base+('ForceReload.init = function () {\n'
+                     '    function anotherReceiver() {\n'
+                     "        if (typeof this.ensureBrowserCompatibility === 'function') {\n"
+                     '            this.ensureBrowserCompatibility();\n        }\n    }\n};\n')}
+        files['EveOS.html'] = '\n'.join(f'<script src="{path}"></script>' for path in files)
+        files['js/unregistered.js'] = caller
+        with tempfile.TemporaryDirectory() as temp:
+            repo=Path(temp); git(repo,'init','-q'); git(repo,'config','user.name','Fixture'); git(repo,'config','user.email','fixture@example.invalid')
+            for path,source in files.items():
+                file=repo/path; file.parent.mkdir(parents=True,exist_ok=True); file.write_text(source,encoding='utf-8')
+            def commit():
+                git(repo,'add','-A'); git(repo,'commit','-qm','fixture')
+            commit()
+            result=impact.report(repo,paths=[owner]); found={c['path']:c for c in result['affectedCells']}
+            self.assertIn('browser-facade-member-call-candidate',found[facade]['relationshipKinds'])
+            for path in files:
+                if path not in (owner,facade,'EveOS.html'): self.assertNotIn(path,found)
+            self.assertEqual(result['testDiscovery']['currentCoverage'],'NOT_VERIFIED')
+            (repo/'js/duplicate.js').write_text(definition,encoding='utf-8'); commit()
+            self.assertNotIn(facade,{c['path'] for c in impact.report(repo,paths=[owner])['affectedCells']})
 
 if __name__ == '__main__':
     unittest.main()

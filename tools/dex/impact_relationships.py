@@ -24,9 +24,13 @@ FACTORY_MEMBER = r'(Eve[A-Z][\w$]*(?:\.[A-Za-z_$][\w$]*){1,3})'
 FACTORY_DEF = re.compile(r'(?m)^[ \t]*window\.' + FACTORY_MEMBER + r'[ \t]*=[ \t]*(?:async[ \t]+)?function\b')
 FACTORY_CALL = re.compile(r'(?m)^[ \t]*(?:const[ \t]+[A-Za-z_$][\w$]*[ \t]*=[ \t]*)?window\.'
                           + FACTORY_MEMBER + r'[ \t]*\(')
+FACADE_INIT = re.compile(r'(?m)^[ \t]*window\.([A-Za-z_$][\w$]*)\s*=\s*window\.\1\s*\|\|\s*\{\s*\}\s*;')
+FACADE_METHOD = r'(?m)^(?P<indent>[ \t]*){owner}\.([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?function\b[^\r\n]*\{{\r?\n([\s\S]*?)^(?P=indent)\}};'
+FACADE_CALL = r'''(?m)^{indent}(?: {{2}}| {{4}}|\t)if\s*\(\s*typeof\s+this\.([A-Za-z_$][\w$]*)\s*===\s*['"]function['"]\s*\)\s*\{{\s*this\.\1\s*\('''
+FACADE_EDGE = 'browser-facade-member-call-candidate'
 SCRIPT_LIST_EDGE = 'browser-script-list-candidate'
 PYTHON_SCRIPT_PATH_EDGE = 'python-rooted-script-path-candidate'
-DIRECT_ONLY_EDGES = {NAMESPACE_EDGE, PYTHON_SCRIPT_PATH_EDGE}
+DIRECT_ONLY_EDGES = {NAMESPACE_EDGE, PYTHON_SCRIPT_PATH_EDGE, FACADE_EDGE}
 HTML_STYLE_EDGE = 'html-stylesheet-candidate'
 CSS_ASSET_EDGE = 'css-stylesheet-asset-candidate'
 STYLE_MANIFEST_EDGE = 'stylesheet-manifest-candidate'
@@ -259,6 +263,13 @@ class RelationshipInputs:
             elif profile['category'] == 'test-candidate':
                 for member in calls:
                     self.factory_test_reads[member].add(path)
+        if runtime and suffix in JS and profile['category'] == 'source-candidate' and len(owners := set(FACADE_INIT.findall(text))) == 1:
+            owner = next(iter(owners)); escaped = re.escape(owner)
+            if not re.search(r'\b(?:const|let|var|function|class)\s+' + escaped + r'(?![\w$])', text):
+                for method in re.finditer(FACADE_METHOD.format(owner=escaped), text):
+                    self.factory_writes['facade:' + owner + '.' + method[2]].append(path)
+                    self.factory_calls.setdefault(path,set()).update('facade:' + owner + '.' + name for name in
+                        re.findall(FACADE_CALL.format(indent=re.escape(method[1])), method[3]))
         if not runtime:
             return
         if suffix == '.py' and profile['category'] in ('source-candidate', 'script-candidate'):
@@ -358,6 +369,12 @@ class RelationshipInputs:
                 for reader in self.readers[name] & order.keys():
                     if order[owner] <= order[reader]:
                         yield reader, owner, NAMESPACE_EDGE
+            for reader in self.factory_calls.keys() & order.keys():
+                for member in self.factory_calls[reader]:
+                    owners = self.factory_writes.get(member, ())
+                    if (member.startswith('facade:') and len(owners) == 1 and owners[0] in requested_namespace_owners
+                            and owners[0] in order and owners[0] != reader and order[owners[0]] <= order[reader]):
+                        yield reader, owners[0], FACADE_EDGE
 
     def include_loads(self, graph):
         """Retain both directions for comparison, without change-propagation pruning."""

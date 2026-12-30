@@ -527,6 +527,7 @@ With no specific relationship the result stays UNKNOWN. For removed source paths
 paths in a move), range queries also report `priorTestDiscovery` at the base revision. Its test
 paths and npm registrations describe that snapshot only, not what can run at the head.
 Neither set of test leads changes the selected gates.
+Impact also reports a direct lexical facade-member call when one explicitly initialized namespace has a unique written member definition, a guarded `this.member()` call at the direct method-body indentation, and the two files are registered by the same page/manifest. Nested receivers, unrelated namespaces, competing definitions and unregistered callers do not establish that edge. This is a review lead, not a shared assessment, runtime observation or transitive invalidation.
 Impact follows written script loads and candidate code references,
 but not path mentions in documentation or DEX bookkeeping. Reaching a shared
 page or manifest through one script does not make every page consumer affected.
