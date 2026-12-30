@@ -93,12 +93,16 @@ if hasattr(sys, 'monitoring'):
 '''
 
 
+def read_store(path):
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or data.get('schema') != SCHEMA or not isinstance(data.get('blobs'), dict):
+        raise ValueError(f'Unsupported or malformed observation store: {path}')
+    return data
+
+
 def load(root):
     path = Path(root) / STORE
-    if path.exists():
-        data = json.loads(path.read_text(encoding='utf-8'))
-        if data.get('schema') == SCHEMA: return data
-    return dict(schema=SCHEMA, blobs={})
+    return read_store(path) if path.exists() else dict(schema=SCHEMA, blobs={})
 
 
 def save(root, data):
@@ -270,9 +274,7 @@ def footprint_weights(py, js, read):
 
 def import_store(root, source_path, snap):
     """Merge verified exact-blob observations from another checkout's store.json."""
-    incoming = json.loads(Path(source_path).read_text(encoding='utf-8'))
-    if incoming.get('schema') != SCHEMA or not isinstance(incoming.get('blobs'), dict):
-        raise ValueError(f'Unsupported observation store schema: {incoming.get("schema")!r}')
+    incoming = read_store(source_path)
     with observation_store_lock(root):
         store = load(root)
         counts = blob_counts(snap)
@@ -281,7 +283,8 @@ def import_store(root, source_path, snap):
         for oid, row in incoming['blobs'].items():
             path = by_oid.get(oid)
             hits = row.get('hits') if isinstance(row, dict) else None
-            if not isinstance(row, dict) or not path or row.get('ambiguous') or row.get('path') != path or not isinstance(hits, list):
+            if (not isinstance(row, dict) or not path or row.get('ambiguous') or row.get('path') != path
+                or not isinstance(hits, list) or not isinstance(row.get('commands', []), list)):
                 skipped += 1
                 continue
             valid_hits = sorted({int(n) for n in hits if isinstance(n, int) and not isinstance(n, bool) and n > 0})

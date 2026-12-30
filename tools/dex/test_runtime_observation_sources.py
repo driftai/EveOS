@@ -285,3 +285,48 @@ class ObservationStoreConcurrency(unittest.TestCase):
                 results=list(pool.map(lambda path:eo.import_store(root,path,snap),sources))
             self.assertEqual(sum(row['newlyObserved'] for row in results),2)
             self.assertEqual(set(eo.load(root)['blobs']),{'a'*40,'b'*40})
+
+    def test_unknown_or_malformed_existing_store_is_not_replaced_by_import(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            snap = SimpleNamespace(by_path={'a.js': SimpleNamespace(oid='a'*40)})
+            source = root/'incoming.json'
+            source.write_text(json.dumps(dict(schema=eo.SCHEMA, blobs={
+                'a'*40: dict(path='a.js', hits=[1], commands=['test'])})), encoding='utf-8')
+            target = root/eo.STORE
+            target.parent.mkdir(parents=True)
+            self.assertEqual(eo.load(root)['blobs'], {})
+            for invalid in ({'schema': 'future-schema', 'blobs': {'preserve': [1]}},
+                            {'schema': eo.SCHEMA, 'blobs': []}, ['invalid']):
+                with self.subTest(invalid=invalid):
+                    raw = json.dumps(invalid).encode()
+                    target.write_bytes(raw)
+                    with self.assertRaisesRegex(ValueError, 'observation store'):
+                        eo.import_store(root, source, snap)
+                    self.assertEqual(target.read_bytes(), raw)
+                    with self.assertRaisesRegex(ValueError, 'observation store'):
+                        eo.hits_for(root, snap)
+            target.write_text(json.dumps(dict(schema=eo.SCHEMA, blobs={})), encoding='utf-8')
+            self.assertEqual(eo.import_store(root, source, snap)['newlyObserved'], 1)
+            self.assertEqual(eo.hits_for(root, snap)['a.js'], {1})
+            retained = target.read_bytes()
+            source.write_text('[]', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'observation store'):
+                eo.import_store(root, source, snap)
+            self.assertEqual(target.read_bytes(), retained)
+
+    def test_malformed_import_row_does_not_discard_valid_peer_or_split_command_string(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            snap = SimpleNamespace(by_path={f'{k}.js': SimpleNamespace(oid=k*40) for k in 'abc'})
+            incoming = root/'incoming.json'
+            incoming.write_text(json.dumps(dict(schema=eo.SCHEMA, blobs={
+                'a'*40: dict(path='a.js', hits=[1], commands=None),
+                'b'*40: dict(path='b.js', hits=[1], commands='not-a-command-list'),
+                'c'*40: dict(path='c.js', hits=[2], commands=['valid']),
+            })), encoding='utf-8')
+            result = eo.import_store(root, incoming, snap)
+            self.assertEqual((result['files'],result['newlyObserved'],result['skipped']), (1,1,2))
+            self.assertEqual(eo.hits_for(root,snap), {'c.js': {2}})
