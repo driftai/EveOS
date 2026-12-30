@@ -9,6 +9,7 @@ import {
   configureHeadedServices,
   ensureControlPlane,
   ensureLocalModelRuntime,
+  gitHead,
   requestJson,
   runtimeSession,
   runtimeSnapshot,
@@ -61,7 +62,7 @@ function serviceLine(name, status) {
 
 function printSnapshot(snapshot) {
   console.log('SEARCH_MONITOR_RUNTIME_STATUS');
-  console.log(`HEAD ${snapshot.head || 'unknown'}`);
+  if ('head' in snapshot) console.log(`HEAD ${snapshot.head || 'unknown'}`);
   console.log(`CONTROL ${snapshot.control?.service === 'eveos-control-plane' ? 'RUNNING' : 'offline'}`);
   for (const name of Object.keys(SEARCH_MONITOR_SERVICES)) {
     console.log(serviceLine(name, snapshot.services?.[name]?.status));
@@ -86,38 +87,33 @@ async function startStack() {
   const startedServices = new Set(Array.isArray(session.startedServices) ? session.startedServices : []);
   const control = await ensureControlPlane();
   await configureHeadedServices(wanted);
+  const head = gitHead();
+  const startedAt = session.startedAt || new Date().toISOString();
+  function recordStart(extra = {}) {
+    writeRuntimeSession({
+      schema: 'eveos.search-monitor-runtime-session', schemaVersion: 1,
+      head, startedAt, updatedAt: new Date().toISOString(),
+      startedServices: [...startedServices], includeGemini, ...extra,
+    });
+  }
 
   console.log(`SEARCH_MONITOR_RUNTIME_START control=${control.started ? 'started' : 'already-running'}`);
   for (const name of wanted) {
-    const before = await serviceStatus(name);
-    const wasRunning = before?.running === true;
-    console.log(`START ${SEARCH_MONITOR_SERVICES[name].label}: ${before?.state || 'unknown'}`);
+    let wasRunning = true;
     try {
       const timeoutMs = name === 'localMoe' ? modelTimeoutMs : 30_000;
-      const result = await startService(name, timeoutMs);
-      if (result.started) startedServices.add(name);
-      writeRuntimeSession({
-        schema: 'eveos.search-monitor-runtime-session',
-        schemaVersion: 1,
-        head: (await runtimeSnapshot()).head,
-        startedAt: session.startedAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        startedServices: [...startedServices],
-        includeGemini,
+      const result = await startService(name, timeoutMs, before => {
+        wasRunning = before?.running === true;
+        console.log(`START ${SEARCH_MONITOR_SERVICES[name].label}: ${before?.state || 'unknown'}`);
       });
+      if (result.started) startedServices.add(name);
+      recordStart();
       console.log(`READY ${SEARCH_MONITOR_SERVICES[name].label}: ${result.status?.state || 'running'}`);
     } catch (error) {
       const after = await serviceStatus(name);
       if (!wasRunning && (after?.running === true || after?.state === 'starting')) {
         startedServices.add(name);
-        writeRuntimeSession({
-          schema: 'eveos.search-monitor-runtime-session',
-          schemaVersion: 1,
-          head: (await runtimeSnapshot()).head,
-          startedAt: session.startedAt || new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          startedServices: [...startedServices],
-          includeGemini,
+        recordStart({
           lastStartFailure: { service: name, message: String(error?.message || error) },
         });
       }
@@ -379,7 +375,7 @@ function printHelp() {
 Commands:
   plan                 Show the real runtime stack without starting anything.
   start [--gemini]     Start headed detached runtime terminals and leave them running.
-  status               Inspect verified runtime identities/readiness without starting services.
+  status [--brief]     Inspect runtime and save diagnostics. Use --brief for read-only status.
   stop                 Stop only services recorded as started by this runtime session.
   stop --all           Explicitly stop all Search Monitor runtime services (Local Control stays up).
   restart [--gemini]   Stop session-owned services, then start the requested stack again.
@@ -406,30 +402,19 @@ async function main() {
     return;
   }
   if (command === 'status') {
-    await saveAndPrint('search-monitor-runtime-status');
+    if (flag('--brief')) printSnapshot(await runtimeSnapshot({}, { brief: true }));
+    else await saveAndPrint('search-monitor-runtime-status');
     return;
   }
-  if (command === 'start') {
-    await startStack();
-    return;
-  }
-  if (command === 'stop') {
-    await stopStack({ all: flag('--all') });
-    return;
-  }
+  if (command === 'start') return startStack();
+  if (command === 'stop') return stopStack({ all: flag('--all') });
   if (command === 'restart') {
     await stopStack({ all: false });
     await startStack();
     return;
   }
-  if (command === 'qualify') {
-    await qualify();
-    return;
-  }
-  if (command === 'extension-reload') {
-    await extensionReload();
-    return;
-  }
+  if (command === 'qualify') return qualify();
+  if (command === 'extension-reload') return extensionReload();
   throw new Error(`Unknown command: ${command}`);
 }
 

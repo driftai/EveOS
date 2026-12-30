@@ -80,6 +80,10 @@ The browser stage uses the shared AI-control diagnostic wrapper. On failure it c
 
 ## Diagnostics
 
+For a routine health check, run `npm run runtime:search-monitor:status -- --brief`. It reports Local Control, service status, TLO and Nexus without starting services, querying Git, scanning listeners, reading logs or saving a snapshot. Use the original `npm run runtime:search-monitor:status` for a full diagnostic capture including direct service identities.
+
+Startup records the checkout once for the recovery session and persists ownership after each step. Its final diagnostic snapshot checks the checkout again. Existing explicit headed settings are reused from Local Control's response. Missing overrides still get saved. Run `npm run smoke:search-monitor-runtime-harness` to exercise successful and interrupted startups with simulated services.
+
 Runtime snapshots are written under:
 
     data/runtime/smoke-results/

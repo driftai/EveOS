@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROOT, SEARCH_MONITOR_SERVICES, runWindowsBatchSync } from '../runtime/search-monitor-runtime.shared.mjs';
+import { ROOT, PORTS, SEARCH_MONITOR_SERVICES, runWindowsBatchSync } from '../runtime/search-monitor-runtime.shared.mjs';
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(`ASSERT FAILED: ${message}`);
@@ -25,6 +26,84 @@ const liveRuntimeSource = fs.readFileSync(
   path.join(ROOT, 'tools', 'smoke', 'search_monitor_live_runtime_smoke.mjs'),
   'utf8'
 );
+// Exercise both CLI and service orchestration with in-memory transport and storage.
+async function runtimeProbe(argv, { fail = false, cold = false, forced = false } = {}) {
+  const calls = [], sessions = [], logs = [], commands = [], artifacts = [];
+  const started = new Set(['web']);
+  const settings = {
+    default: cold, envForced: forced, services: Object.values(SEARCH_MONITOR_SERVICES)
+      .map(({ key }) => ({ key, overridden: !cold, headless: false })),
+  };
+  async function transport(url, options) {
+    const { pathname } = new URL(url);
+    calls.push(pathname);
+    const reply = payload => ({ ok: true, payload });
+    if (pathname.endsWith('/control-plane/health')) return reply({ ok: true, service: 'eveos-control-plane' });
+    if (pathname.endsWith('/control-plane/consoles')) {
+      const { service, headless } = options.body;
+      if (service === 'default') settings.default = headless;
+      else if (service) Object.assign(settings.services.find(row => row.key === service), { overridden: true, headless });
+      return reply(settings);
+    }
+    if (pathname === '/api/status') return reply({ ok: true, service: 'eveos-local-server' });
+    if (pathname === '/openapi.json') return reply({ info: { title: 'Local MoE Harness' } });
+    if (pathname === '/health') return reply({ ok: true, service: 'eveos-nexus-browser' });
+    for (const [name, service] of Object.entries(SEARCH_MONITOR_SERVICES)) {
+      if (pathname === service.statusPath.split('?')[0]) return reply({ running: started.has(name) });
+      if (pathname === service.startPath.split('?')[0] && options.method === 'POST') {
+        started.add(name);
+        if (fail) throw Error('partial start');
+        return reply({});
+      }
+    }
+    return reply({});
+  }
+  const sandbox = {
+    path, ROOT, SEARCH_MONITOR_SERVICES, PORTS, transport,
+    process: { argv: ['node', cli, ...argv], platform: 'win32' },
+    console: { log: text => logs.push(text), error: text => logs.push(text) },
+    spawnSync: cmd => { commands.push(cmd); return { stdout: cmd === 'git' ? 'current' : '' }; },
+    fs: {
+      readFileSync() { throw Error('absent'); }, mkdirSync() {}, renameSync() {},
+      writeFileSync(file, text) {
+        (file.endsWith('.tmp') ? sessions : artifacts).push(JSON.parse(text));
+      },
+    },
+  };
+  const shared = sharedRuntimeSource.slice(sharedRuntimeSource.indexOf('export const CONTROL_BASE'))
+    .replaceAll('export ', '');
+  const cliBody = runtimeCliSource.slice(runtimeCliSource.indexOf('const args = process.argv'));
+  await vm.runInNewContext(shared + '\nrequestJson = transport;\n' + cliBody, sandbox);
+  return { calls, sessions, logs, commands, artifacts, exit: sandbox.process.exitCode || 0 };
+}
+
+const brief = await runtimeProbe(['status', '--brief']);
+requireCondition(!brief.exit && !brief.commands.length && !brief.sessions.length && !brief.artifacts.length
+  && brief.logs.some(line => line.startsWith('TLO ')) && brief.logs.some(line => line.startsWith('NEXUS ')),
+  'brief runtime inspection must report health without Git, listener scans or persisted diagnostics');
+const full = await runtimeProbe(['status']);
+requireCondition(!full.exit && full.artifacts.length === 2 && full.artifacts.every(row => row.head === 'current')
+  && full.commands.includes('netstat'), 'default status must retain both full diagnostic receipts');
+const warm = await runtimeProbe(['start', '--no-model-wait']);
+requireCondition(!warm.exit && warm.commands.filter(cmd => cmd === 'git').length === 2
+  && warm.commands.filter(cmd => cmd === 'netstat').length === 1 && warm.artifacts.length === 2
+  && warm.calls.filter(url => url.endsWith('/control-plane/consoles')).length === 1
+  && warm.calls.filter(url => url.endsWith('/control-plane/health')).length === 2,
+  'startup must use the saved console choices and one provenance lookup before final diagnostics');
+requireCondition(warm.sessions.length === 3 && warm.sessions.every(row => row.head === 'current')
+  && warm.sessions.map(row => row.startedServices.join(',')).join('|') === '|localMoe|localMoe,nexusBrowser',
+  'each successful step must preserve exact recovery ownership');
+const cold = await runtimeProbe(['start', '--no-model-wait'], { cold: true });
+requireCondition(!cold.exit && cold.calls.filter(url => url.endsWith('/control-plane/consoles')).length === 5,
+  'inherited settings still require explicit console overrides');
+const forced = await runtimeProbe(['start', '--no-model-wait'], { forced: true });
+requireCondition(forced.exit === 1 && !forced.sessions.length && forced.logs.some(line => line.includes('EVEOS_HEADLESS')),
+  'an environment override must still block startup');
+const partial = await runtimeProbe(['start', '--no-model-wait'], { fail: true });
+requireCondition(partial.exit === 1 && partial.sessions.at(-1)?.lastStartFailure?.service === 'localMoe'
+  && partial.sessions.at(-1).startedServices.join(',') === 'localMoe' && partial.artifacts.length === 2,
+  'a partially started service must retain ownership and failure diagnostics');
+
 const sessionPath = path.join(ROOT, 'data', 'runtime', 'search-monitor-runtime-session.json');
 const sessionBefore = fs.existsSync(sessionPath) ? fs.readFileSync(sessionPath, 'utf8') : null;
 

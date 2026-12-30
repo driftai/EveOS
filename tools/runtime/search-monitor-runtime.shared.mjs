@@ -167,7 +167,7 @@ export async function ensureControlPlane({ timeoutMs = 30_000 } = {}) {
   }
 
   const health = await waitUntil(
-    async () => ({ ready: !!(await controlHealth()), value: await controlHealth() }),
+    async () => { const value = await controlHealth(); return { ready: !!value, value }; },
     { timeoutMs, label: 'EveOS Local Control' },
   );
   return { started: true, health };
@@ -180,18 +180,20 @@ export async function configureHeadedServices(serviceNames) {
   });
   if (!keep.ok) throw new Error(`Could not keep Local Control alive: ${keep.payload?.message || keep.text}`);
 
-  const headedDefault = await requestJson(`${CONTROL_BASE}/api/control-plane/consoles`, {
-    method: 'POST',
-    body: { service: 'default', headless: false },
-  });
-  if (!headedDefault.ok) {
-    throw new Error(`Could not enforce headed-by-default terminals: ${headedDefault.payload?.message || headedDefault.text}`);
+  let preferences = keep.payload;
+  if (preferences?.default !== false) {
+    const result = await requestJson(`${CONTROL_BASE}/api/control-plane/consoles`, {
+      method: 'POST', body: { service: 'default', headless: false },
+    });
+    if (!result.ok) throw new Error(`Could not enforce headed-by-default terminals: ${result.payload?.message || result.text}`);
+    preferences = result.payload;
   }
-  let preferences = headedDefault.payload;
 
   for (const name of serviceNames) {
     const service = SEARCH_MONITOR_SERVICES[name];
     if (!service) throw new Error(`Unknown Search Monitor service: ${name}`);
+    const current = preferences?.services?.find(item => item.key === service.key);
+    if (current?.overridden === true && current.headless === false && !preferences.envForced) continue;
     const result = await requestJson(`${CONTROL_BASE}/api/control-plane/consoles`, {
       method: 'POST',
       body: { service: service.key, headless: false },
@@ -214,7 +216,7 @@ export async function serviceStatus(name) {
   return (await safeJson(`${CONTROL_BASE}${service.statusPath}`, { timeoutMs: service.statusTimeoutMs || 6000 })).payload;
 }
 
-export async function directIdentity(name) {
+export async function directIdentity(name, observed) {
   if (name === 'web') {
     const result = await safeJson(`${WEB_BASE}/api/status`, { timeoutMs: 1500 });
     return { ready: result.payload?.ok === true && result.payload?.service === 'eveos-local-server', payload: result.payload };
@@ -228,7 +230,7 @@ export async function directIdentity(name) {
     return { ready: result.payload?.ok === true && result.payload?.service === 'eveos-nexus-browser', payload: result.payload };
   }
   if (name === 'gemini') {
-    const status = await serviceStatus('gemini');
+    const status = observed === undefined ? await serviceStatus('gemini') : observed;
     return { ready: status?.running === true && status?.statusReady === true && status?.websocketReady === true, payload: status };
   }
   return { ready: false, payload: null };
@@ -238,7 +240,7 @@ export async function waitForService(name, timeoutMs = 30_000) {
   const service = SEARCH_MONITOR_SERVICES[name];
   return waitUntil(async () => {
     const status = await serviceStatus(name);
-    const identity = await directIdentity(name);
+    const identity = await directIdentity(name, status);
     return {
       ready: status?.running === true && identity.ready === true,
       value: { status, identity: identity.payload },
@@ -253,10 +255,11 @@ export async function waitForService(name, timeoutMs = 30_000) {
   });
 }
 
-export async function startService(name, timeoutMs = 30_000) {
+export async function startService(name, timeoutMs = 30_000, onBefore) {
   const service = SEARCH_MONITOR_SERVICES[name];
   const before = await serviceStatus(name);
-  const identity = await directIdentity(name);
+  onBefore?.(before);
+  const identity = await directIdentity(name, before);
   if (before?.running === true && identity.ready) {
     return { started: false, status: before, identity: identity.payload };
   }
@@ -322,17 +325,13 @@ export async function waitForTloReady(timeoutMs = 600_000) {
   } });
 }
 
-function readSession() {
+export function runtimeSession() {
   try {
     const payload = JSON.parse(fs.readFileSync(SESSION_PATH, 'utf8'));
     return payload && typeof payload === 'object' ? payload : {};
   } catch (_) {
     return {};
   }
-}
-
-export function runtimeSession() {
-  return readSession();
 }
 
 export function writeRuntimeSession(session) {
@@ -348,8 +347,7 @@ export function clearRuntimeSession() {
 }
 
 function portListeners() {
-  const wanted = new Set(Object.values(PORTS).filter(Number.isFinite));
-  const found = {};
+  const wanted = new Set(Object.values(PORTS).filter(Number.isFinite)), found = {};
   if (process.platform === 'win32') {
     const result = spawnSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true });
     for (const line of String(result.stdout || '').split(/\r?\n/)) {
@@ -398,15 +396,15 @@ function collectLogTails() {
   );
 }
 
-export async function runtimeSnapshot(extra = {}) {
+export async function runtimeSnapshot(extra = {}, { brief = false } = {}) {
   const control = await controlHealth();
   const services = {};
   for (const name of Object.keys(SEARCH_MONITOR_SERVICES)) {
-    services[name] = {
-      status: control ? await serviceStatus(name) : null,
-      identity: await directIdentity(name),
-    };
+    const status = control ? await serviceStatus(name) : null;
+    services[name] = { status };
+    if (!brief) services[name].identity = await directIdentity(name, control ? status : undefined);
   }
+  if (brief) return { control, services, tlo: await tloStatus() };
   const localMoe = await safeJson(`http://127.0.0.1:${PORTS.LOCAL_MOE_HARNESS_PORT}/api/runtime/status`, { timeoutMs: 5000 });
   const nexus = await safeJson(`http://127.0.0.1:${PORTS.NEXUS_BROWSER_PORT}/diagnostics`, { timeoutMs: 2500 });
   return {
@@ -418,13 +416,13 @@ export async function runtimeSnapshot(extra = {}) {
     localMoe: localMoe.payload,
     nexus: nexus.payload,
     listeners: portListeners(),
-    session: readSession(),
+    session: runtimeSession(),
     logs: collectLogTails(),
     ...extra,
   };
 }
 
-function gitHead() {
+export function gitHead() {
   const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
   return String(result.stdout || '').trim();
 }
@@ -437,8 +435,6 @@ export function writeSnapshot(snapshot, label = 'search-monitor-runtime') {
   const content = JSON.stringify(snapshot, null, 2) + '\n';
   fs.writeFileSync(target, content, 'utf8');
   fs.writeFileSync(last, content, 'utf8');
-  return {
-    json: path.relative(ROOT, target).replace(/\\/g, '/'),
-    last: path.relative(ROOT, last).replace(/\\/g, '/'),
-  };
+  const relative = file => path.relative(ROOT, file).replace(/\\/g, '/');
+  return { json: relative(target), last: relative(last) };
 }
