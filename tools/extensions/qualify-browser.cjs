@@ -5,7 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
 const { WebSocketServer } = require('ws');
-const { audit, build } = require('./assemble.cjs');
+const { prepare } = require('./assemble.cjs');
 const { qualifyTabPopup } = require('./tab-collector-browser.cjs');
 const { qualifyPopupLayout } = require('./bridge-popup-layout.cjs');
 const { qualifyCollapses } = require('./bridge-collapse-browser.cjs');
@@ -30,13 +30,41 @@ class StrmFixture extends HTMLElement {
 customElements.define('strmcx-embed',StrmFixture);
 </script><strmcx-embed></strmcx-embed></body></html>`;
 
+async function withPackage(resultDir, variant, port, run, root = ROOT) {
+  const temp = fs.mkdtempSync(path.join(resultDir, variant.id + '-'));
+  try {
+    const source = path.join(root, variant.source);
+    const packageDir = path.join(temp, 'package');
+    const overrides = new Map();
+    if (variant.nexus != null) {
+      const config = path.join(source, variant.nexus, 'runtime-config.js');
+      const text = fs.readFileSync(config, 'utf8');
+      assert(/const port = \d+;/.test(text));
+      overrides.set(config, text.replace(/const port = \d+;/, `const port = ${port};`)
+        .replace(/const controlPort = \d+;/, `const controlPort = ${port};`));
+    }
+    if (variant.id === 'official') {
+      const file = path.join(source, 'core/catalog.js');
+      const catalog = require(file);
+      let text = fs.readFileSync(file, 'utf8');
+      for (const id of ['nexus-browser', 'watchfusion']) {
+        text = text.replaceAll(new URL(catalog.services.find(item => item.id === id).url).origin, `http://127.0.0.1:${port}`);
+      }
+      overrides.set(file, text);
+    }
+    fs.cpSync(source, packageDir, { recursive: true, filter: file => !overrides.has(file) });
+    for (const [file, text] of overrides) {
+      fs.writeFileSync(path.join(packageDir, path.relative(source, file)), text, { flag: 'wx' });
+    }
+    return await run(temp, packageDir, variant);
+  } finally {
+    // The browser and DEX observer must finish with the package before disposal.
+    fs.rmSync(temp, { recursive: true, maxRetries: 3 });
+  }
+}
+
 async function qualifyBrowser() {
-  audit(); // Reject a stale tracked manifest before preparing ignored packaging assets.
-  const trackedManifest = path.join(ROOT, 'extension/manifest.json');
-  const beforeBuild = fs.readFileSync(trackedManifest);
-  build();
-  assert(beforeBuild.equals(fs.readFileSync(trackedManifest)), 'unchanged tracked manifest must survive packaging byte-for-byte');
-  audit({ assets: true });
+  prepare();
   const resultDir = path.join(ROOT, 'data/runtime/smoke-results/extension-browser');
   fs.mkdirSync(resultDir, { recursive: true });
   const fixture = http.createServer((req, res) => {
@@ -55,6 +83,7 @@ async function qualifyBrowser() {
   wss.on('connection', socket => { sockets.push(socket); socket.on('message', value => messages.push(JSON.parse(value))); });
   await new Promise(resolve => fixture.listen(0, '0.0.0.0', resolve));
   const port = fixture.address().port;
+  if (process.env.EVEOS_VISIBLE_TEST_CONSOLE === '1') console.log(`EXTENSION_FIXTURE pid=${process.pid} port=${port}`);
   let pass = 0;
   const diagnostics = [];
   const variants = [
@@ -64,37 +93,17 @@ async function qualifyBrowser() {
     { id: 'collector-standalone', source: 'tools/Tab-Collector/extension', media: null, nexus: null }
   ];
   try {
-    for (const variant of variants) {
-      const temp = fs.mkdtempSync(path.join(resultDir, variant.id + '-'));
-      const packageDir = path.join(temp, 'package');
-      fs.cpSync(path.join(ROOT, variant.source), packageDir, { recursive: true });
-      if (variant.nexus != null) {
-        const config = path.join(packageDir, variant.nexus, 'runtime-config.js');
-        const source = fs.readFileSync(config, 'utf8');
-        assert(/const port = \d+;/.test(source));
-        fs.writeFileSync(config, source.replace(/const port = \d+;/, `const port = ${port};`)
-          .replace(/const controlPort = \d+;/, `const controlPort = ${port};`));
-      }
-      if (variant.id === 'official') {
-        const file = path.join(packageDir, 'core/catalog.js');
-        const catalog = require('../../extension/core/catalog.js');
-        let source = fs.readFileSync(file, 'utf8');
-        for (const id of ['nexus-browser', 'watchfusion']) {
-          source = source.replaceAll(new URL(catalog.services.find(item => item.id === id).url).origin, `http://127.0.0.1:${port}`);
-        }
-        fs.writeFileSync(file, source);
-      }
-      // Only the qualification package receives this localhost port override.
+    async function exercise(temp, packageDir, variant) {
       const context = await chromium.launchPersistentContext(path.join(temp, 'profile'), {
         channel: 'chromium', headless: true,
         viewport: { width: 1000, height: 760 },
-        args: [`--disable-extensions-except=${packageDir}`, `--load-extension=${packageDir}`]
+        args: ['--disable-gpu-shader-disk-cache', `--disable-extensions-except=${packageDir}`, `--load-extension=${packageDir}`]
       });
-      // The DEX observer verifies the loaded package and exact source bytes before attribution.
-      context.__dexExtensionSource = variant.source;
-      context.on('weberror', error => diagnostics.push(`${variant.id}: ${error.error().message}`));
       let page;
       try {
+        // The DEX observer verifies the loaded package and exact source bytes before attribution.
+        context.__dexExtensionSource = variant.source;
+        context.on('weberror', error => diagnostics.push(`${variant.id}: ${error.error().message}`));
         const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
         const extensionId = new URL(worker.url()).hostname;
         await worker.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)));
@@ -234,6 +243,7 @@ async function qualifyBrowser() {
         throw new Error(`${variant.id}: ${error.message}`);
       } finally { await context.close(); }
     }
+    for (const variant of variants) await withPackage(resultDir, variant, port, exercise);
     assert.deepEqual(diagnostics, []);
     fs.writeFileSync(path.join(resultDir, 'result.json'), JSON.stringify({ pass, status: 'PASS', qualification: 'isolated profiles / synthetic media / Nexus port override' }, null, 2));
     return pass;
@@ -246,4 +256,4 @@ async function qualifyBrowser() {
     await new Promise(resolve => fixture.close(resolve));
   }
 }
-module.exports = { qualifyBrowser };
+module.exports = { qualifyBrowser, withPackage };

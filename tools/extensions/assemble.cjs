@@ -16,11 +16,20 @@ function plan(root = ROOT) {
   const registry = readJson(path.join(extension, 'modules.json')).modules;
   const files = new Map(), roots = {}, entries = [];
   const ids = new Set();
-  for (const module of registry) {
+  const sources = registry.map(module => {
     if (!/^[a-z0-9-]+$/.test(module.id) || ids.has(module.id)) throw new Error('Invalid/duplicate extension module ID');
     ids.add(module.id);
     const source = path.resolve(root, module.source);
     if (!source.startsWith(root + path.sep)) throw new Error('Module source must be inside EveOS');
+    return source;
+  });
+  // Git selects tracked and non-ignored working files. Read their actual bytes below.
+  const selected = registry.length ? execFileSync('git',
+    ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+      ...registry.map(module => module.source)], { cwd: root, encoding: 'utf8', windowsHide: true }) : '';
+  const assets = unique(selected.split('\0')).filter(file => /\.(?:js|json|html|css|png|svg|ico|woff2?)$/i.test(file));
+  for (const [i, module] of registry.entries()) {
+    const source = sources[i];
     const prefix = `modules/${module.id}/`;
     const tool = readJson(path.join(source, 'manifest.json'));
     for (const key of ['permissions', 'optional_permissions', 'host_permissions', 'optional_host_permissions']) {
@@ -39,11 +48,10 @@ function plan(root = ROOT) {
         ...group, resources: group.resources.map(file => prefix + file)
       })));
     }
-    const tracked = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', module.source],
-      { cwd: root, encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/).filter(Boolean);
-    for (const file of unique(tracked)) {
-      if (!/\.(?:js|json|html|css|png|svg|ico|woff2?)$/i.test(file)) continue;
-      const full = path.join(root, file), relative = normalize(path.relative(source, full));
+    for (const file of assets) {
+      const full = path.join(root, file);
+      if (!full.startsWith(source + path.sep)) continue;
+      const relative = normalize(path.relative(source, full));
       if (relative.startsWith('../') || fs.lstatSync(full).isSymbolicLink()) throw new Error('Unsafe module asset');
       files.set(prefix + relative, fs.readFileSync(full));
     }
@@ -63,10 +71,11 @@ function plan(root = ROOT) {
   manifest.optional_host_permissions = (manifest.optional_host_permissions || []).filter(value =>
     !(manifest.host_permissions || []).includes(value));
   // Capture a deterministic build identity for each module before the loader starts it.
+  const digests = inventory(files);
   const moduleBuilds = Object.fromEntries(entries.map(({ id }) => {
     const prefix = roots[id];
-    const assets = [...files].filter(([name]) => name.startsWith(prefix))
-      .map(([name, bytes]) => [name, crypto.createHash('sha256').update(bytes).digest('hex')]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const assets = Object.entries(digests).filter(([name]) => name.startsWith(prefix))
+      .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     return [id, crypto.createHash('sha256').update(JSON.stringify(assets)).digest('hex')];
   }));
   files.set('modules/config.js', Buffer.from(
@@ -74,12 +83,16 @@ function plan(root = ROOT) {
     `globalThis.EveOSExtensionModuleRoots = ${JSON.stringify(roots)};\n` +
     `globalThis.EveOSExtensionModuleEntries = ${JSON.stringify(entries)};\n` +
     `globalThis.EveOSExtensionModuleBuilds = Object.freeze(${JSON.stringify(moduleBuilds)});\n`));
-  return { manifest, files, registry };
+  digests['modules/config.js'] = digest(files.get('modules/config.js'));
+  return { manifest, files, registry, digests };
+}
+
+function digest(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
 function inventory(files) {
-  return Object.fromEntries([...files].map(([file, bytes]) => [file,
-    crypto.createHash('sha256').update(bytes).digest('hex')]));
+  return Object.fromEntries([...files].map(([file, bytes]) => [file, digest(bytes)]));
 }
 
 function audit({ assets = false } = {}) {
@@ -98,25 +111,47 @@ function audit({ assets = false } = {}) {
 }
 
 function writeChanged(file, bytes) {
-  const next = Buffer.from(bytes);
-  if (!fs.existsSync(file) || !fs.readFileSync(file).equals(next)) fs.writeFileSync(file, next);
+  const next = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  if (fs.existsSync(file) && fs.readFileSync(file).equals(next)) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, next);
+}
+
+function manifestText(expected) {
+  return JSON.stringify(expected.manifest, null, 2) + '\n';
+}
+
+function writePlan(expected) {
+  for (const [file, bytes] of expected.files) {
+    const target = path.join(EXTENSION, file);
+    writeChanged(target, bytes);
+  }
+  writeChanged(path.join(EXTENSION, 'modules', 'assembly.json'), JSON.stringify(expected.digests, null, 2) + '\n');
+  return expected;
 }
 
 function build() {
-  const expected = plan();
-  for (const [file, bytes] of expected.files) {
-    const target = path.join(EXTENSION, file);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    writeChanged(target, bytes);
-  }
+  const expected = writePlan(plan());
   const manifest = path.join(EXTENSION, 'manifest.json');
-  const manifestText = JSON.stringify(expected.manifest, null, 2) + '\n';
+  const text = manifestText(expected);
   // Preserve an exact Git-equivalent CRLF checkout instead of rewriting a tracked source input.
-  if (!fs.existsSync(manifest) || fs.readFileSync(manifest, 'utf8').replace(/\r\n/g, '\n') !== manifestText) {
-    writeChanged(manifest, manifestText);
+  if (!fs.existsSync(manifest) || fs.readFileSync(manifest, 'utf8').replace(/\r\n/g, '\n') !== text) {
+    fs.writeFileSync(manifest, text);
   }
-  writeChanged(path.join(EXTENSION, 'modules', 'assembly.json'), JSON.stringify(inventory(expected.files), null, 2) + '\n');
   return expected;
+}
+
+function prepare() {
+  // Never repair a stale tracked manifest as a side effect of qualification.
+  const expected = audit();
+  const manifest = path.join(EXTENSION, 'manifest.json');
+  const before = fs.readFileSync(manifest);
+  if (before.toString('utf8').replace(/\r\n/g, '\n') !== manifestText(expected)) {
+    throw new Error('Tracked manifest formatting is stale; run build:eveos-extension');
+  }
+  writePlan(expected);
+  if (!before.equals(fs.readFileSync(manifest))) throw new Error('Tracked manifest changed during packaging');
+  return audit({ assets: true }); // Check the output against fresh working bytes.
 }
 
 if (require.main === module) {
@@ -125,4 +160,4 @@ if (require.main === module) {
     console.log(`EVEOS_EXTENSION_ASSEMBLY_OK modules=${result.registry.length} assets=${result.files.size}`);
   } catch (error) { console.error(`EVEOS_EXTENSION_ASSEMBLY_FAILED: ${error.message}`); process.exitCode = 1; }
 }
-module.exports = { plan, build, audit, inventory };
+module.exports = { plan, build, audit, inventory, prepare };

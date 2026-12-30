@@ -39,7 +39,7 @@ function checkAssemblyPlan() {
   const filename = path.join(ROOT, 'tools/extensions/assemble.cjs');
   const mocks = {
     'node:fs': filesystem,
-    'node:child_process': { execFileSync: () => Array.from(assets.keys()).join('\r\n') }
+    'node:child_process': { execFileSync: () => Array.from(assets.keys()).join('\0') + '\0' }
   };
   const sandbox = { Buffer, module: {}, __dirname: path.dirname(filename), require: id => mocks[id] || require(id) };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
