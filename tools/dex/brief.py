@@ -10,6 +10,7 @@ import ast
 from collections import defaultdict
 import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -78,48 +79,56 @@ def extract_exports(file_path, limit=12, *, source_text=None):
     return found[:limit]
 
 
-def score_snapshot_status(root):
-    """Only use a cells report whose HEAD and evidence fingerprint still agree."""
+def read_score_snapshot(root):
+    """Use the exact CSV bytes verified against the same metadata and evidence."""
     base = Path(root).resolve()
     folder = base / 'data/runtime/dex-cells'
-    if not (folder / 'cells.csv').is_file() or not (folder / 'cells.json').is_file():
-        return 'MISSING'
+    out = folder / 'cells.csv'
+    if not out.is_file() or not out.with_suffix('.json').is_file():
+        return 'MISSING', None
     try:
         from snapshot import git
-        from cell_report import fingerprint
+        from cell_report import fingerprint, cached_report
         head = git(base, 'rev-parse', 'HEAD').decode().strip()
-        meta = json.loads((folder / 'cells.json').read_text(encoding='utf-8'))
-        return ('CURRENT_HEAD' if meta['summary']['commit'] == head and
-                meta.get('fingerprint') == fingerprint(base, head) else 'STALE')
+        key = fingerprint(base, head)
+        meta = json.loads(out.with_suffix('.json').read_text(encoding='utf-8'))
+        if meta['summary']['commit'] != head or meta.get('fingerprint') != key:
+            return 'STALE', None
+        meta, raw = cached_report(out, key)
+        if meta and meta['summary']['commit'] == head:
+            return 'CURRENT_HEAD', (meta, list(csv.DictReader(io.StringIO(raw.decode('utf-8'), newline=''))))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        return 'UNVERIFIED'
+        pass
+    return 'UNVERIFIED', None
 
-def load_roi(root, areas=None):
+
+def score_snapshot_status(root):
+    return read_score_snapshot(root)[0]
+
+
+def load_roi(root, areas=None, *, snapshot=None):
     """Rank areas by unguarded site-weight percentage using cells.csv + cells.json calibration."""
     base = Path(root).resolve()
-    csv_path = base / 'data/runtime/dex-cells/cells.csv'
-    meta_path = base / 'data/runtime/dex-cells/cells.json'
-    if not csv_path.is_file():
+    if snapshot is None:
+        _, snapshot = read_score_snapshot(base)
+    if snapshot is None:
         return [], {}, 0
-    cal = {}
-    if meta_path.is_file():
-        meta = json.loads(meta_path.read_text(encoding='utf-8'))
-        cal = (meta.get('summary') or {}).get('probeEvidence', {}).get('calibrationReadiness', {}).get('byArea', {})
+    meta, rows = snapshot
+    cal = (meta.get('summary') or {}).get('probeEvidence', {}).get('calibrationReadiness', {}).get('byArea', {})
     area_set = set(areas) if areas else None
     by_area = defaultdict(lambda: [0, 0.0, 0.0])
     total_sites = 0
-    with csv_path.open(encoding='utf-8') as fh:
-        for row in csv.DictReader(fh):
-            sites = int(row.get('sites') or 0)
-            if not sites:
-                continue
-            total_sites += sites
-            a = area_of(row['cell'])
-            ran = float(row.get('ran_pct') or 0) / 100.0
-            guarded = float(row.get('guarded_pct') or 0) / 100.0
-            by_area[a][0] += sites
-            by_area[a][1] += sites * ran
-            by_area[a][2] += sites * guarded
+    for row in rows:
+        sites = int(row.get('sites') or 0)
+        if not sites:
+            continue
+        total_sites += sites
+        a = area_of(row['cell'])
+        ran = float(row.get('ran_pct') or 0) / 100.0
+        guarded = float(row.get('guarded_pct') or 0) / 100.0
+        by_area[a][0] += sites
+        by_area[a][1] += sites * ran
+        by_area[a][2] += sites * guarded
     rows = []
     for a, (sites, ran_s, g_s) in by_area.items():
         if area_set and a not in area_set:
@@ -183,28 +192,28 @@ def active_survivors(root, areas=None, target_per_area=15):
     return survivors, dict(source_files)
 
 
-def unrun_targets(root, areas=None, max_ran_pct=25.0, min_sites=30, top=15):
+def unrun_targets(root, areas=None, max_ran_pct=25.0, min_sites=30, top=15, *, snapshot=None):
     """Return highest-site low-ran% product files with auto-extracted exports."""
     base = Path(root).resolve()
-    csv_path = base / 'data/runtime/dex-cells/cells.csv'
-    if not csv_path.is_file():
+    if snapshot is None:
+        _, snapshot = read_score_snapshot(base)
+    if snapshot is None:
         return []
     area_set = set(areas) if areas else None
     rows = []
-    with csv_path.open(encoding='utf-8') as fh:
-        for row in csv.DictReader(fh):
-            path = row['cell']
-            if is_test(path):
-                continue
-            sites = int(row.get('sites') or 0)
-            ran = float(row.get('ran_pct') or 0)
-            if sites < min_sites or ran > max_ran_pct:
-                continue
-            a = area_of(path)
-            if area_set and a not in area_set:
-                continue
-            rows.append(dict(path=path, area=a, sites=sites, ranPct=ran,
-                             unrunSites=round(sites * (1.0 - ran / 100.0))))
+    for row in snapshot[1]:
+        path = row['cell']
+        if is_test(path):
+            continue
+        sites = int(row.get('sites') or 0)
+        ran = float(row.get('ran_pct') or 0)
+        if sites < min_sites or ran > max_ran_pct:
+            continue
+        a = area_of(path)
+        if area_set and a not in area_set:
+            continue
+        rows.append(dict(path=path, area=a, sites=sites, ranPct=ran,
+                         unrunSites=round(sites * (1.0 - ran / 100.0))))
     rows.sort(key=lambda r: (-r['unrunSites'], r['path']))
     out = rows[:top]
     for item in out:
@@ -232,7 +241,7 @@ def _uniq(seq, limit=10):
     return out
 
 
-def inspect_file(root, rel_path, *, score_current=None):
+def inspect_file(root, rel_path, *, score_current=None, snapshot=None):
     """Build a compact ~12-line deterministic test-authoring card (saves reading full 400-line files)."""
     base = Path(root).resolve()
     norm = rel_path.replace('\\', '/').lstrip('./')
@@ -242,15 +251,11 @@ def inspect_file(root, rel_path, *, score_current=None):
     text = fp.read_text(encoding='utf-8', errors='replace')
     lines = text.splitlines()
     cell_row = None
-    csv_path = base / 'data/runtime/dex-cells/cells.csv'
-    if score_current is None:
-        score_current = score_snapshot_status(base) == 'CURRENT_HEAD'
-    if score_current and csv_path.is_file():
-        with csv_path.open(encoding='utf-8') as fh:
-            for row in csv.DictReader(fh):
-                if row.get('cell') == norm:
-                    cell_row = row
-                    break
+    if score_current is not False:
+        if snapshot is None:
+            _, snapshot = read_score_snapshot(base)
+        if snapshot:
+            cell_row = next((row for row in snapshot[1] if row.get('cell') == norm), None)
     checks = []
     fp_path = base / 'data/runtime/dex-observations/footprints.json'
     if fp_path.is_file():
@@ -279,14 +284,14 @@ def inspect_file(root, rel_path, *, score_current=None):
     )
 
 
-def health_alerts(root, score_current=True):
+def health_alerts(root, score_current=True, *, snapshot=None):
     """Return actionable self-catching alerts (overlap candidates, stale reviews/docs, orphan worktrees)."""
     base = Path(root).resolve()
     alerts = []
     meta_path = base / 'data/runtime/dex-cells/cells.json'
     if score_current and meta_path.is_file():
         try:
-            summary = json.loads(meta_path.read_text(encoding='utf-8')).get('summary') or {}
+            summary = (snapshot[0] if snapshot else json.loads(meta_path.read_text(encoding='utf-8'))).get('summary') or {}
             ov = summary.get('overlapEvidence') or {}
             states = ov.get('currentStates') or {}
             cand = int(states.get('CANDIDATE') or 0)
@@ -362,10 +367,10 @@ def _human_print(line):
 
 def cli(args):
     root = Path(args.repo).resolve()
-    score_snapshot = score_snapshot_status(root)
+    score_snapshot, snapshot = read_score_snapshot(root)
     current = score_snapshot == 'CURRENT_HEAD'
     if getattr(args, 'inspect', None):
-        cards = [dict(inspect_file(root, p, score_current=current), scoreSnapshot=score_snapshot) for p in args.inspect]
+        cards = [dict(inspect_file(root, p, score_current=current, snapshot=snapshot), scoreSnapshot=score_snapshot) for p in args.inspect]
         if args.json:
             print(json.dumps(cards, indent=2))
             return
@@ -378,14 +383,14 @@ def cli(args):
                 if c[key]:
                     _human_print(f"  {label}: {', '.join(c[key])}")
         return
-    alerts = health_alerts(root, score_current=current)
+    alerts = health_alerts(root, score_current=current, snapshot=snapshot)
     if not current: alerts.append(f'cellsSnapshot={score_snapshot}; refresh with dex cells')
     verbose = bool(getattr(args, 'verbose', False))
     top = args.top if args.top is not None else (20 if verbose else 8)
     context = args.context if args.context is not None else (4 if verbose else 2)
-    roi, _, total_sites = load_roi(root, areas=args.area) if current else ([], {}, None)
+    roi, _, total_sites = load_roi(root, areas=args.area, snapshot=snapshot) if current else ([], {}, None)
     if args.unrun:
-        items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=top) if current else []
+        items = unrun_targets(root, areas=args.area, max_ran_pct=args.max_ran, top=top, snapshot=snapshot) if current else []
         if args.json:
             print(json.dumps(dict(alerts=alerts, scoreSnapshot=score_snapshot, totalSites=total_sites, roi=roi[:10], unrun=items), indent=2))
             return

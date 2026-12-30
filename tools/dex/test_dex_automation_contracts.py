@@ -231,6 +231,7 @@ class DexAutomationContracts(unittest.TestCase):
         from contextlib import redirect_stdout
         from snapshot import git
         from cell_report import fingerprint, EVIDENCE
+        from hashlib import sha256
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             git(root,'init','-q'); git(root,'config','user.email','fixture@example.invalid'); git(root,'config','user.name','Fixture')
@@ -240,7 +241,7 @@ class DexAutomationContracts(unittest.TestCase):
             report=root/'data/runtime/dex-cells';report.mkdir(parents=True)
             (report/'cells.csv').write_text('cell,sites,ran_pct,guarded_pct,band\nmod.js,100,10,5,THIN\n',encoding='utf-8')
             def seal():
-                (report/'cells.json').write_text(json.dumps({'summary':{'commit':head},'fingerprint':fingerprint(root,head)}),encoding='utf-8')
+                (report/'cells.json').write_text(json.dumps({'summary':{'commit':head},'fingerprint':fingerprint(root,head),'csvSha256':sha256((report/'cells.csv').read_bytes()).hexdigest()}),encoding='utf-8')
             seal()
             args=SimpleNamespace(repo=tmp,inspect=None,json=True,verbose=False,top=5,context=1,area=None,unrun=True,max_ran=25)
             def run():
@@ -250,6 +251,14 @@ class DexAutomationContracts(unittest.TestCase):
             current=run()
             self.assertEqual(current['scoreSnapshot'],'CURRENT_HEAD')
             self.assertEqual(current['unrun'][0]['path'],'mod.js')
+            csv_path=report/'cells.csv'; original=csv_path.read_bytes()
+            csv_path.write_bytes(original.replace(b'100,10,5',b'900,10,5'))
+            corrupt=run()
+            self.assertEqual(corrupt['scoreSnapshot'],'UNVERIFIED')
+            self.assertEqual(corrupt['unrun'],[]);self.assertEqual(corrupt['roi'],[])
+            csv_path.write_bytes(original)
+            self.assertEqual(run()['scoreSnapshot'],'CURRENT_HEAD')
+
             evidence=root/EVIDENCE[0];evidence.parent.mkdir(parents=True);evidence.write_text('{}',encoding='utf-8')
             stale=run()
             self.assertEqual(stale['scoreSnapshot'],'STALE')

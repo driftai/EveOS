@@ -160,6 +160,40 @@ class CellReport(unittest.TestCase):
         self.assertEqual([r['cell'] for r in worst],
                          ['js/modules/features/audioflix/b.js', 'js/modules/features/audioflix/a.js'])
 
+    def test_cache_rebuilds_if_csv_is_changed_or_unsealed(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from snapshot import git
+        from contextlib import redirect_stdout
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, 'init', '-q')
+            git(repo, 'config', 'user.email', 'fixture@example.invalid')
+            git(repo, 'config', 'user.name', 'Fixture')
+            (repo/'source.js').write_text('const x = 1;', encoding='utf-8')
+            git(repo, 'add', 'source.js'); git(repo, 'commit', '-qm', 'source')
+            head = git(repo,'rev-parse','HEAD').decode().strip()
+            out = repo/'report'/'cells.csv'
+            args = SimpleNamespace(repo=repo,ref='HEAD',out=out,flow_parser=None,json=True)
+            rows = [{'cell':'source.js','sites':5}]
+            summary = {'commit':head}
+            with patch.object(cell_report,'build',return_value=(rows,summary)) as build, \
+                 patch.object(cell_report,'record_history',return_value=[]), \
+                 patch('capability_continuity.refresh_live'), redirect_stdout(io.StringIO()):
+                cell_report.cli(args)
+                meta, raw = cell_report.cached_report(out,cell_report.fingerprint(repo,head))
+                self.assertEqual(meta['summary'],summary)
+                self.assertIn(b'source.js',raw)
+                cell_report.cli(args); self.assertEqual(build.call_count,1)
+                out.write_bytes(raw.replace(b'source.js',b'other.js'))
+                cell_report.cli(args); self.assertEqual(build.call_count,2)
+                self.assertEqual(out.read_bytes(),raw)
+                meta.pop('csvSha256')
+                out.with_suffix('.json').write_text(json.dumps(meta),encoding='utf-8')
+                cell_report.cli(args); self.assertEqual(build.call_count,3)
+                self.assertEqual(out.read_bytes(),raw)
+
     def test_history_records_once_per_fingerprint_and_computes_trend(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / 'cells.csv'

@@ -14,6 +14,8 @@ import argparse
 import csv
 from datetime import datetime, timezone
 import hashlib
+import io
+import os
 import json
 from pathlib import Path
 
@@ -55,6 +57,16 @@ def fingerprint(repo, commit):
     for path in sorted((repo / PROBES).glob('*.jsonl')):
         digest.update(path.read_bytes())
     return digest.hexdigest()
+
+
+def cached_report(out, key):
+    """Read one matching, byte-bound advisory artifact pair; old or broken caches rebuild."""
+    try:
+        meta = json.loads(out.with_suffix('.json').read_text(encoding='utf-8'))
+        raw = out.read_bytes()
+        return (meta, raw) if meta['fingerprint'] == key and isinstance(meta['summary'], dict) and meta['csvSha256'] == hashlib.sha256(raw).hexdigest() else (None, None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None
 
 
 def asset_estimate(r):
@@ -205,11 +217,6 @@ def trend_delta(entries):
                 unscored=diff('unscored'), dupCells=diff('dupCells'))
 
 
-def load_csv_rows(out):
-    with Path(out).open('r', encoding='utf-8', newline='') as fh:
-        return list(csv.DictReader(fh))
-
-
 def cell_profile(repo, commit, rows, target):
     """Unified cellular profile: permanent identity, size, clauses, consumers and tests."""
     from checkout_discovery import CheckoutView
@@ -347,25 +354,25 @@ def cli(args):
     commit = subprocess.run(['git', '-C', str(repo), 'rev-parse', args.ref], capture_output=True, text=True,
                             check=True).stdout.strip()
     out = args.out or repo / OUT / 'cells.csv'
-    meta = out.with_suffix('.json')
     key = fingerprint(repo, commit)
-    cached = json.loads(meta.read_text()) if meta.exists() else {}
-    rows = None
-    if cached.get('fingerprint') == key and out.exists():
+    cached, raw = cached_report(out, key)
+    if cached and cached['summary'].get('commit') == commit:
         summary = cached['summary']
-        from capability_continuity import refresh_live
-        refresh_live(repo, summary)
+        rows = list(csv.DictReader(io.StringIO(raw.decode('utf-8'), newline='')))
+        from capability_continuity import refresh_live; refresh_live(repo, summary)
     else:
         rows, summary = build(repo, args.ref, args.flow_parser)
         out.parent.mkdir(parents=True, exist_ok=True)
-        with out.open('w', newline='') as fh:
-            writer = csv.DictWriter(fh, fieldnames=COLUMNS)
-            writer.writeheader()
-            writer.writerows(sorted(rows, key=lambda r: r['cell']))
-        meta.write_text(json.dumps(dict(fingerprint=key, summary=summary), indent=1))
+        buffer = io.StringIO(newline='')
+        writer = csv.DictWriter(buffer, fieldnames=COLUMNS)
+        writer.writeheader(); writer.writerows(sorted(rows, key=lambda r: r['cell']))
+        raw = buffer.getvalue().encode('utf-8')
+        for target, data in ((out, raw), (out.with_suffix('.json'), json.dumps(dict(fingerprint=key, csvSha256=hashlib.sha256(raw).hexdigest(), summary=summary), indent=1).encode('utf-8'))):
+            tmp = target.with_name(f'{target.name}.{os.getpid()}.tmp')
+            try: tmp.write_bytes(data); os.replace(tmp, target)
+            finally: tmp.unlink(missing_ok=True)
     history = record_history(out, key, summary)
     if getattr(args, 'cell', None):
-        rows = rows if rows is not None else load_csv_rows(out)
         profile = cell_profile(repo, commit, rows, args.cell)
         if args.json:
             print(json.dumps(profile, sort_keys=True))
@@ -384,7 +391,6 @@ def cli(args):
         return
     area_name, worst_n = getattr(args, 'area', None), getattr(args, 'worst', None)
     if area_name or worst_n:
-        rows = rows if rows is not None else load_csv_rows(out)
         area_stats = summary.get('areas', {}).get(area_name) if area_name else None
         if area_name and area_stats is None:
             raise ValueError(f'Unknown area {area_name!r}; known: {", ".join(sorted(summary.get("areas", {}))[:10])}')
