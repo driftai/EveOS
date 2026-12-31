@@ -222,6 +222,7 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
     const domUpdates = [];
     const failures = new Set();
     let diskSaved = 0;
+    const reads = [];
     const memoryCache = new Map();
     const diskCache = { 'disk.test': { dataUri: 'data:image/png;base64,DISK', ts: Date.now() } };
     const core = {
@@ -242,7 +243,7 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
         getDomainFromUrl: (u) => new URL(u).hostname,
         isLocalContext: () => false,
         canFetchRemoteFavicons: () => true,
-        getCachedIcon: (k) => memoryCache.get(k) || '',
+        getCachedIcon: (k) => { reads.push(k); return memoryCache.get(k) || ''; },
         isFailureCoolingDown: (k) => failures.has(k),
         markFailure: (k) => failures.add(k),
         getPlaceholderFavicon: (k) => `data:image/svg+xml,${k}`,
@@ -293,4 +294,43 @@ test('core performance-monitor, workspace-helpers, and favicon-cache runtime uph
     failures.delete('offline.test'); // The provider cooldown has elapsed.
     assert.equal(await fc.fetchAndCache('offline.test'), '');
     assert.deepEqual(fetched, ['fresh.test', 'offline.test', 'offline.test']);
+    queued.length = 0;
+    const images = ['fresh.test', 'unknown.test', ' Unknown.TEST ', 'last.test'].map(faviconDomain => ({
+        dataset: { faviconDomain, fallbackApplied: '1' }, style: { display: 'none' }, src: ''
+    }));
+    const root = Object.assign(images[0], {
+        matches: selector => selector.includes('data-fallback-applied'),
+        querySelectorAll: () => images.slice(1)
+    });
+    const refreshed = await fc.refreshRendered({ root, fallbackOnly: true, force: true, maxFetch: 1 });
+    assert.deepEqual({ ...refreshed }, { updated: 4, queued: 1, scanned: 4, total: 4 });
+    assert.equal(root.src, 'data:image/png;base64,FRESH');
+    assert.equal(root.dataset.fallbackApplied, '');
+    assert.ok(images.every(i => i.style.display === ''));
+    assert.equal(images[1].src, 'data:image/svg+xml,fb:unknown.test');
+    assert.deepEqual(queued, [['unknown.test', 32, 'forced-refresh']]);
+
+    const timers = [];
+    favCtx.setTimeout = (fn, ms) => timers.push({ fn, ms });
+    favCtx.window.getLiveLinks = () => [{ url: 'https://later.test' }, { url: 'https://custom.test', icon: 'own' }];
+    async function warmupReads(count) {
+        reads.length = fetched.length = 0;
+        failures.clear();
+        core.warmupScheduled = false;
+        favCtx.document.querySelectorAll = () => Array.from({ length: count }, (_, i) => ({
+            dataset: { faviconDomain: i % 2 ? ' Visible.TEST ' : 'visible.test' }
+        }));
+        fc.warmup({ maxUncached: 12, delayMs: 1 });
+        fc.warmup({ maxUncached: 12 });
+        assert.equal(timers.length, 1);
+        const { fn, ms } = timers.shift();
+        assert.equal(ms, 1500);
+        await fn();
+        assert.deepEqual(fetched, ['visible.test', 'later.test']);
+        return reads.length;
+    }
+    // Duplicate bookmarks must not multiply cache reads, even before the first fetch completes.
+    const single = await warmupReads(1);
+    assert.ok(single > 0);
+    assert.equal(await warmupReads(500), single);
 });

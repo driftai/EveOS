@@ -268,6 +268,20 @@ test('a new owned run fences the last gesture, even after the reservation',async
  f.select();f.enable();await f.sample(120000);
  a.equal(allowed,false);
 });
+test('a replacement run or revised result invalidates a ready reservation without acknowledging it',async()=>{
+ for(const change of [{id:'replacement'},{reason:'failed'}]){
+  let f,allowed,acknowledged=0;
+  let work={id:'first',state:'ready',reason:'passed',acknowledge(){acknowledged++;}};
+  f=fixture({readWork:()=>work,reserve:async(ticket,gate)=>{
+   work={...work,...change};
+   allowed=gate(f.s);
+   return {key:ticket.key,outcome:'not-submitted',gestureAttempted:false};
+  }});
+  f.select();f.enable();await f.sample(120000);
+  a.equal(allowed,false);
+  a.equal(acknowledged,0);
+ }
+});
 test('a terminal qualifier wakes once and keeps the approved objective out of repeat messages',async()=>{
  let work=null,n=0;
  const message='Original objective at stale baseline '+ 'x'.repeat(1300);
