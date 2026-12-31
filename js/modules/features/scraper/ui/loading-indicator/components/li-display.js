@@ -56,11 +56,19 @@ window.LoadingIndicatorModules = window.LoadingIndicatorModules || {};
             return true;
         }
 
+        function dismiss(indicator) {
+            clearSafetyTimer();
+            // The boot click gate checks compact mode, not CSS visibility.
+            // Collapse also detaches the fallback document listener.
+            api.collapse?.();
+            indicator.classList.remove('visible');
+            indicator.style.display = 'none';
+        }
+
         function hide() {
             const loading = document.getElementById('loadingIndicator');
             if (!loading) return false;
-            loading.classList.remove('visible');
-            loading.style.display = 'none';
+            dismiss(loading);
             return true;
         }
 
@@ -83,8 +91,7 @@ window.LoadingIndicatorModules = window.LoadingIndicatorModules || {};
                 // so every completed search left a live 45s timer behind -- and when that timer fired
                 // it did not check whether a NEW search had started in the meantime. Run two searches
                 // inside 45 seconds and the first one's timer tore down the second one mid-flight.
-                clearSafetyTimer();
-                // If not searching, we should hide the overall overlay but maybe keep "Idle" if not specifically hidden
+                dismiss(indicator);
                 indicator.classList.remove('searching');
                 applyMonitorLabels(indicator, DEFAULT_MONITOR_LABELS);
                 if (statusText) statusText.textContent = 'Idle';
@@ -93,10 +100,6 @@ window.LoadingIndicatorModules = window.LoadingIndicatorModules || {};
                 if (resultsFound) resultsFound.textContent = '0';
                 if (dot) dot.style.background = '#e0e0e0';
 
-                // Actually hide the overlay unless we have a specific reason to keep it visible
-                indicator.classList.remove('visible');
-                indicator.style.display = 'none';
-                
                 // Clear any stored stats in the monitor UI if it exists
                 const monitorStatus = document.querySelector('.gemini-monitor-status-text');
                 if (monitorStatus && monitorStatus.textContent.includes('Searching')) {
@@ -182,11 +185,10 @@ window.LoadingIndicatorModules = window.LoadingIndicatorModules || {};
         }
 
         function forceReset() {
-            clearSafetyTimer();
             const indicator = document.getElementById('loadingIndicator');
-            if (!indicator) return;
-            indicator.classList.remove('searching', 'error', 'visible');
-            indicator.style.display = 'none';
+            if (!indicator) return clearSafetyTimer();
+            dismiss(indicator);
+            indicator.classList.remove('searching', 'error');
             applyMonitorLabels(indicator, DEFAULT_MONITOR_LABELS);
             const statusText = indicator.querySelector('.status-text');
             if (statusText) statusText.textContent = 'Idle';

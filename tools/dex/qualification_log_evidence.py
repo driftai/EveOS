@@ -295,16 +295,16 @@ _MERGED_EVENT_BUS = {**EVENT_BUS_GENERATIONS[2],
     _DESKTOP_COLLECTOR:'3fb8ea1145b66ed60b648fcd5d42c5d5b48fc518'}
 _DISCOVERY_EVENT_BUS = {**_MERGED_EVENT_BUS, EVENT_BUS_ARGV[1]:'d2b63e9805cb78ff616289de8f80c040ad95a8e0',
     'js/config/manifest/scripts.parts/11-scraper.search.js':'f115dcd685c1b0554a5e7b75df3cfca46397bdc0'}
-EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, {**_DISCOVERY_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.search.js':'e14d18fc1e9e74c6189429d9bced9e638da5ccd7'})  # last: urd-grid cache-bust only (Drift OK 2026-12-26)
+_GRID_EVENT_BUS = {**_DISCOVERY_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.search.js':'e14d18fc1e9e74c6189429d9bced9e638da5ccd7'}
+_MONITOR_EVENT_BUS = {**_GRID_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.core.js':'aacb4e66d6824720f07612acfa76e08c7f62dd9a'}
+EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, _GRID_EVENT_BUS, _MONITOR_EVENT_BUS)
 EVENT_BUS_DERIVED = frozenset({EVENT_BUS_ARGV[1], _DESKTOP_EXECUTION, _DESKTOP_COLLECTOR})  # owner-retired pins (2026-12-24): checked against Git at head
 def event_bus_owner_generation(exact):
     return (any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
             or (all(exact.get(p,{}).get('oid')==o for p,o in _MERGED_EVENT_BUS.items() if p not in EVENT_BUS_DERIVED) and all(re.fullmatch(r'[0-9a-f]{40}',str(exact.get(p,{}).get('oid'))) for p in EVENT_BUS_DERIVED)))
 
 EVENT_BUS_READERS = ('tools/dex/qualification_log_evidence.py','tools/dex/qualification_evidence.py',
-                     'tools/dex/role_obligations.py','tools/dex/named_case_evidence.py',
-                     'tools/dex/cohort_populations.py','tools/dex/producer_methods.py',
-                     'tools/qualification/eveos_qualification_manifest.py',
+                     'tools/dex/role_obligations.py','tools/dex/named_case_evidence.py','tools/dex/cohort_populations.py','tools/dex/producer_methods.py','tools/qualification/eveos_qualification_manifest.py',
                      'tools/qualification/eveos_timed_qualification.py','tools/qualification/eveos_affected_selection.py',
                      'tools/qualification/eveos_affected_passes.py','tools/qualification/eveos_named_unittest.py',
                      'tools/fixtures/fixture_catalog_reader.py','tools/fixtures/storage/eveos_storage_fixture_inputs.py')
