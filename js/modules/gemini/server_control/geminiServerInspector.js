@@ -14,9 +14,16 @@
         return ['Connecting', 'Open', 'Closing', 'Closed'][Number(code)] || 'Unknown';
     }
 
+    function escapeHtml(value) {
+        return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
     function shortJson(value) {
         try {
-            return JSON.stringify(value || {}, null, 2).slice(0, 700);
+            // Redact nested fields before truncation, including values crossing the limit.
+            return JSON.stringify(value || {}, (key, item) =>
+                /^api[_-]?key$/i.test(key) && item ? '[redacted]' : item, 2).slice(0, 700);
         } catch (error) {
             return String(value || '').slice(0, 700);
         }
@@ -74,7 +81,7 @@
         if (payload.command) {
             return {
                 title: `Command: ${payload.command}`,
-                detail: shortJson(Object.assign({}, payload, { apiKey: payload.apiKey ? '[redacted]' : undefined })),
+                detail: shortJson(payload),
                 kind: 'command'
             };
         }
@@ -100,13 +107,13 @@
         list.innerHTML = traffic.slice(-24).reverse().map(function (entry) {
             const direction = entry.direction === 'out' ? 'Outbound' : 'Inbound';
             return `
-                <article class="gemini-server-inspector-event is-${entry.direction} is-${entry.kind}">
+                <article class="gemini-server-inspector-event is-${escapeHtml(entry.direction)} is-${escapeHtml(entry.kind)}">
                     <div class="gemini-server-inspector-event-head">
                         <span>${direction}</span>
-                        <time>${entry.time}</time>
+                        <time>${escapeHtml(entry.time)}</time>
                     </div>
-                    <strong>${entry.title}</strong>
-                    <p>${entry.detail || 'No detail'}</p>
+                    <strong>${escapeHtml(entry.title)}</strong>
+                    <p>${escapeHtml(entry.detail || 'No detail')}</p>
                 </article>
             `;
         }).join('');
@@ -213,10 +220,10 @@
         return `
             <section class="gemini-server-inspector-card ${statusClass(ok)}">
                 <div class="gemini-server-inspector-card-head">
-                    <span>${title}</span>
-                    <strong>${status}</strong>
+                    <span>${escapeHtml(title)}</span>
+                    <strong>${escapeHtml(status)}</strong>
                 </div>
-                <pre>${detail}</pre>
+                <pre>${escapeHtml(detail)}</pre>
             </section>
         `;
     }
@@ -279,7 +286,7 @@
             '',
             `[Gemini WebSocket]\nState: ${ws ? wsLabel(ws.readyState) : 'Not created'}\nURL: ${window.SocketGlobalState?.WS_URL || WS_FALLBACK}\nAPI ready: ${window.SocketGlobalState?.geminiApiReady ? 'yes' : 'no'}\nAuto reconnect: ${window.SocketGlobalState?.autoReconnectEnabled === false ? 'off' : 'on'}`,
             '',
-            `[Gemini Status Server]\n${status.ok ? shortJson(status.payload).replace(/"apiKey"\s*:\s*"[^"]+"/g, '"apiKey":"[redacted]"') : status.error}`,
+            `[Gemini Status Server]\n${status.ok ? shortJson(status.payload) : status.error}`,
             '',
             `[Recent Traffic]\n${recent}`
         ].join('\n');
