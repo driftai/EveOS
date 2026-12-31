@@ -23,13 +23,6 @@ function scoreMetadata(metadata) {
   return score;
 }
 
-function normalizeLocalText(value, limit = 500) {
-  const text = String(value || '').replace(/\s+/g, ' ').trim();
-  if (!text) return '';
-  if (text.length <= limit) return text;
-  return `${text.slice(0, Math.max(0, limit - 3)).trimEnd()}...`;
-}
-
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -293,7 +286,8 @@ async function extractSnapshot(page) {
 
     return {
       title,
-      description: description ? normalizeLocalText(description, 500) : null,
+      // This callback runs in the page, where Node helpers aren't available.
+      description: description?.length > 500 ? description.slice(0, 497).trimEnd() + '...' : description,
       icon,
       coverUrl: coverCandidates[0] || null,
       canonicalUrl,
@@ -387,7 +381,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+module.exports = { extractSnapshot, scoreMetadata };
+
+if (require.main === module) main().catch((error) => {
   console.error(error && error.stack ? error.stack : String(error));
   process.exit(1);
 });

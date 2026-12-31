@@ -249,3 +249,79 @@ test('search monitor and diagnostics work in an isolated document without a serv
     assert.deepEqual(fallback, ['none', true, 'block', 5]);
     assert.deepEqual(errors, []);
 });
+
+test('Bookmark Intel restores panel width on hide, reuses its popout and controls the local service', async t => {
+    const browser = await require('playwright').chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.route('**/*', r => r.fulfill({ contentType: 'text/html', body:
+        '<main class="app-layout"><section id="bookmarkIntelManagement"><div id="panel"></div></section></main>' }));
+    await page.goto('https://fixture.invalid/');
+    await page.addScriptTag({ path: path.join(ROOT, BASE, 'ui/bookmark-intel/bookmark-intel-manager.js') });
+    const result = await page.evaluate(async () => {
+        const api = BookmarkIntelManager, box = document.querySelector('#panel');
+        const expanded = () => document.querySelector('main').classList.contains('bookmark-intel-workspace-expanded');
+        const posts = [], windows = [];
+        let running = false, focus = 0;
+        window.fetch = async (url, opts) => {
+            if (opts.method === 'POST') {
+                posts.push(new URL(url).pathname);
+                running = url.endsWith('/start');
+            }
+            return { ok: true, json: async () => ({ running, state: running ? 'running' : 'stopped' }) };
+        };
+        window.open = (url, name) => {
+            windows.push([url, name]);
+            return { focus: () => focus++, closed: false };
+        };
+        await api.renderPanelUI(box);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const btn = box.querySelector('.btn-bi-expand');
+        btn.click();
+        const before = [expanded(), btn.getAttribute('aria-pressed')];
+        bookmarkIntelManagement.style.display = 'none';
+        await Promise.resolve();
+        const after = [expanded(), btn.getAttribute('aria-pressed')];
+        const first = api.detach();
+        const reused = api.detach() === first;
+        first.closed = true;
+        const next = api.detach('https://fixture.invalid/other');
+        await api.startService();
+        const on = api.getStatus();
+        await api.stopService();
+        return { before, after, reused, replaced: next !== first && api.getDetachedWindow() === next,
+            windows, focus, posts, states: [on.running, api.getStatus().running] };
+    });
+    assert.deepEqual(result.before, [true, 'true']);
+    assert.deepEqual(result.after, [false, 'false']);
+    assert.deepEqual([result.reused, result.replaced, result.focus], [true, true, 3]);
+    assert.deepEqual(result.windows, [['http://127.0.0.1:9077/', 'eveBookmarkIntelWindow'],
+        ['https://fixture.invalid/other', 'eveBookmarkIntelWindow']]);
+    assert.deepEqual(result.posts, ['/api/bookmark-intel/start', '/api/bookmark-intel/stop']);
+    assert.deepEqual(result.states, [true, false]);
+});
+
+test('rendered metadata survives page isolation and limits descriptions and same-host links', async t => {
+    const { extractSnapshot, scoreMetadata } = require('../server_modules/lightpanda_render_extract.js');
+    const browser = await require('playwright').chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const links = Array.from({ length: 10 }, (_, i) => '<a href="/p' + i + '">Page ' + i + '</a>').join('');
+    await page.route('**/*', r => r.fulfill({ contentType: 'text/html', body:
+        '<title>Home</title><meta property="og:title" content="  North   Star ">' +
+        '<meta name="description" content="  Read    ' + 'x'.repeat(600) + '"><link rel="icon" href="/icon">' +
+        '<link rel="canonical" href="/story"><script type="application/ld+json">{"image":{"url":"cover"}}</script>' +
+        '<a href="https://outside.invalid/">Outside</a><a href="/p0">page 0</a>' + links }));
+    await page.goto('https://fixture.invalid/books/');
+    const result = await extractSnapshot(page);
+    assert.equal(result.title, 'North Star');
+    assert.equal(result.description, 'Read ' + 'x'.repeat(492) + '...');
+    assert.equal(result.coverUrl, 'https://fixture.invalid/books/cover');
+    assert.equal(result.icon, 'https://fixture.invalid/icon');
+    assert.equal(result.canonicalUrl, 'https://fixture.invalid/story');
+    assert.deepEqual(result.quickLinks.map(v => v.url), Array.from({ length: 8 }, (_, i) => 'https://fixture.invalid/p' + i));
+    await page.setContent('<title>Access denied</title>');
+    const blocked = await extractSnapshot(page);
+    assert.equal(blocked.blocked, true);
+    assert.ok(scoreMetadata(result) > scoreMetadata(blocked));
+});
