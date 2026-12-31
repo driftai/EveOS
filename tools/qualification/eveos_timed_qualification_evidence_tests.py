@@ -19,6 +19,18 @@ from eveos_dex_gate_passes_tests import DexGatePassesTests  # noqa: F401  (colle
 
 
 class TimedExecutionEvidenceTests(unittest.TestCase):
+    def test_console_selection_is_exact_additive_and_deduplicated(self):
+        prefs, control = ('server_modules/eveos_console_' + name + '.py' for name in ('prefs', 'control'))
+        consumers = ['search-monitor-runtime-harness', 'local-moe', 'nexus-browser', 'watchfusion']
+        for files, expected in [
+            ([control], ['guardrails', 'control-plane', 'capability-surfaces']),
+            ([prefs], ['guardrails', 'control-plane', *consumers]),
+            ([control, prefs, 'unknown.js'], ['fast', 'control-plane', consumers[0]]),
+            ([prefs, 'server_modules/eveos_console_prefs.py.bak'], ['deep']),
+        ]:
+            gates, _ = runner.affected_plan_for_files(files, 'fixture')
+            self.assertEqual([g['label'] for g in gates], expected, files)
+            self.assertTrue(all(g['dependsOn'] == expected[:1] for g in gates[1:]))
     def test_asset_version_selection_follows_only_clean_checkout_conversion(self):
         with tempfile.TemporaryDirectory(prefix='eveos-crlf-') as folder:
             root = pathlib.Path(folder).resolve()

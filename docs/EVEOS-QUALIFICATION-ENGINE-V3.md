@@ -77,6 +77,13 @@ Bookmark Intelligence, and datapack changes select their respective subsystem su
 changes select their relevant playback, provider, Spotify, or mode checks. Shared runtime inputs
 and unrecognized code paths fall back to a broader profile. The plan records those paths.
 
+Console changes always run the control-plane suite, including the stop and panel tests.
+`server_modules/eveos_console_control.py` also checks the capability inventory.
+`server_modules/eveos_console_prefs.py` also checks Search Monitor startup, Local MoE,
+Nexus Browser and WatchFusion. The two console smoke files select the control-plane suite
+directly. Other server paths keep their own coverage or the shared-runtime fallback.
+Use `npm run --silent qualify:affected:timed -- --plan` to check the combined selection.
+
 Shared guardrails retain asset, coverage, and repository checks. Spotify handoff and Audioflix mode
 checks run in their affected lanes and remain in full guardrails. A combined plan
 reuses the broader profile's mandatory guardrails and omits a narrower npm gate when its command

@@ -124,6 +124,28 @@ def transitive_inventory(root_scripts, scripts):
     return records, duplicates
 
 
+def without_nested_gates(specs, covered_by_profile=()):
+    """Drop only gates already covered by an enclosing profile or another selected command."""
+    scripts = load_package()['scripts']
+    profile_rows, _ = transitive_inventory(covered_by_profile,scripts)
+    covered = {row['id'] for row in profile_rows if row['kind']=='script'}
+    exact_commands = {row['id'] for row in profile_rows if row['kind']=='command'}
+    leaf_commands = set(exact_commands)
+    if not covered_by_profile:
+        leaf_commands.update(r['id'] for r in transitive_inventory(['test:guardrails:shared'],scripts)[0] if r['kind']=='command')
+    for spec in specs:
+        if 'script' in spec:
+            rows, _ = transitive_inventory([spec['script']],scripts)
+            covered.update(r['id'] for r in rows if r['kind']=='script' and r['id']!=spec['script'])
+            leaf_commands.update(r['id'] for r in rows if r['kind']=='command')
+        elif not spec.get('supplementalPure'):
+            leaf_commands.add(' '.join(spec['argv']))
+    return [spec for spec in specs if spec.get('script') not in covered
+            and not (spec.get('ownedBrowser') and ' '.join(spec['argv']) in exact_commands)
+            and not (spec.get('supplementalPure') and ' '.join(spec['argv']) in leaf_commands)
+            and not (spec['label'] == 'world-book-client' and 'smoke:world-book' in covered)
+            and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
+
 
 # Small owner declaration, not a general JavaScript resolver. Static evidence
 # is current only for these exact interface and literal caller objects.

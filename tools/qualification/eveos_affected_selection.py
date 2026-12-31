@@ -3,7 +3,7 @@ import hashlib, json, os, re
 from shutil import which
 import stat, subprocess, sys
 from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_HYDRATION_TESTS, ROOT, dashboard_hydration_registrations,
-                                         DEVELOPMENT_ASSERTION_LEAVES, load_package, transitive_inventory)
+                                         DEVELOPMENT_ASSERTION_LEAVES, load_package, without_nested_gates)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
 sys.path.insert(0,str(ROOT / "tools/fixtures"))
 try:
@@ -167,26 +167,6 @@ def _profile_scripts(argv):
     output = subprocess.run([*argv, '--list-scripts'],
                             cwd=ROOT, capture_output=True, check=True, encoding='utf-8').stdout
     return json.loads(output)
-def _without_nested_gates(specs, covered_by_profile=()):
-    scripts = load_package()['scripts']
-    profile_rows, _ = transitive_inventory(covered_by_profile,scripts)
-    covered = {row['id'] for row in profile_rows if row['kind']=='script'}
-    exact_commands = {row['id'] for row in profile_rows if row['kind']=='command'}
-    leaf_commands = set(exact_commands)
-    if not covered_by_profile:
-        leaf_commands.update(r['id'] for r in transitive_inventory(['test:guardrails:shared'],scripts)[0] if r['kind']=='command')
-    for spec in specs:
-        if 'script' in spec:
-            rows, _ = transitive_inventory([spec['script']],scripts)
-            covered.update(r['id'] for r in rows if r['kind']=='script' and r['id']!=spec['script'])
-            leaf_commands.update(r['id'] for r in rows if r['kind']=='command')
-        elif not spec.get('supplementalPure'):
-            leaf_commands.add(' '.join(spec['argv']))
-    return [spec for spec in specs if spec.get('script') not in covered
-            and not (spec.get('ownedBrowser') and ' '.join(spec['argv']) in exact_commands)
-            and not (spec.get('supplementalPure') and ' '.join(spec['argv']) in leaf_commands)
-            and not (spec['label'] == 'world-book-client' and 'smoke:world-book' in covered)
-            and not (spec['label'] == 'watchfusion-sync' and 'smoke:watchfusion' in covered)]
 def storage_fixture_impact(files, root=ROOT):
     """Trace the browser lanes' declared inputs without implying semantic closure."""
     from eveos_storage_fixture_inputs import INVENTORY, input_paths, read_inventory
@@ -281,6 +261,19 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         selected.append({**gate(label, npm('run', '--silent', script), resources, ('guardrails',), category),
                          'script': script})
         classes.add(label)
+    prefs, control = 'server_modules/eveos_console_prefs.py', 'server_modules/eveos_console_control.py'
+    console = {prefs, control, 'tools/smoke/eveos_console_panel_smoke.py',
+               'tools/smoke/eveos_stop_and_console_smoke.py'}.intersection(lowered)
+    if console:
+        owned.update(console)
+        services = ('services', 'ports', 'playwright')
+        add('control-plane', 'smoke:control-plane', services)
+        if control in console:
+            add('capability-surfaces', 'smoke:capability-surfaces:release', services)
+        if prefs in console:
+            add('search-monitor-runtime-harness', 'smoke:search-monitor-runtime-harness')
+            for label in ('local-moe', 'nexus-browser'):
+                add(label, 'smoke:' + label, services)
     dashboard_entries = {row[2] for row in DASHBOARD_HYDRATION_TESTS}
     dashboard_requested = dashboard_entries if DASHBOARD_HYDRATION_SOURCE in lowered else dashboard_entries.intersection(lowered)
     if dashboard_requested:
@@ -302,6 +295,8 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
     client_inputs = {path.lower() for path in WORLD_BOOK_CLIENT_INPUTS if '/core/' not in path}
     for label, script, category, resources, prefixes in DOMAIN_RULES:
         matches = {path for path in lowered if path.startswith(prefixes)}
+        if label == 'watchfusion' and prefs in console:
+            matches.add(prefs)  # The integration smoke verifies its entry in the console registry.
         if not matches:
             continue
         owned.update(matches)
@@ -367,13 +362,13 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         if nexus and profile != 'ai-control':
             argv.extend(['--also-profile', 'ai-control'])
         base_gate = gate(profile, argv, ('services', 'ports', 'playwright', 'build-output'))
-        selected = _without_nested_gates(selected, _profile_scripts(argv))
+        selected = without_nested_gates(selected, _profile_scripts(argv))
         for item in selected:
             item['dependsOn'] = [profile]
     else:
         base_gate = gate('guardrails', npm('run', '--silent', 'test:guardrails:shared'),
                          ('build-output',), category='build-dependent')
-        selected = _without_nested_gates(selected)
+        selected = without_nested_gates(selected)
     return [base_gate, *selected], {'base': base, 'changedFiles': files, 'affectedClasses': sorted(classes),
                                     'selectionPolicy': 'explicit owners and exact generated token witnesses with conservative fallback',
                                     'synchronizedAssetReferences': sorted(synchronized),
@@ -388,6 +383,10 @@ def validate_affected_selection(gate, npm):
     nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
     transport = 'tools/dex/test_markdown_renderer_transport.py'
     cases = [
+        *(([path], ['guardrails', 'control-plane']) for path in
+          ('tools/smoke/eveos_console_panel_smoke.py', 'tools/smoke/eveos_stop_and_console_smoke.py')),
+        (['server_modules/eveos_console_prefs.py', 'tools/WatchFusion/public/playback-sync.js'],
+         ['guardrails', 'control-plane', 'search-monitor-runtime-harness', 'local-moe', 'nexus-browser', 'watchfusion']),
         *(([nebula+suffix], ['fast','nebula-json-link-contract']) for suffix in ('runtime.js','shared.js')),
         ([nebula+'js'], ['fast']),
         ([nebula+'runtime.js','tools/smoke/nebula_json_link_smoke.js'], ['fast','datapack']),
