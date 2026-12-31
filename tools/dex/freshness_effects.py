@@ -13,7 +13,7 @@ from qualification_evidence import sensitivity_observation
 # Re-review the effect and exact assertion together if any input changes.
 CONTROLS = {
     'matrix-workshop-canvas': (
-        '01663a7bb6dd56f10c7f29914e6e00f222bf54f45c00cb914397d443a013e69e', (
+        '0c637847e6ceea8caaa463d9d676d8e61f8cd13f70e9d1576f9e2c56d754f6d9', (
             (None, 'ctx.drawImage(previousRain,', 'void (previousRain,', None,
              'Matrix resize lost overlapping rain pixels'),)),
 
