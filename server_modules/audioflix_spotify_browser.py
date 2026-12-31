@@ -216,9 +216,8 @@ class SpotifyBrowserManager:
     def session_status(self, payload: dict | None = None) -> dict:
         payload = payload if isinstance(payload, dict) else {}
         with self._lock:
-            session_match = self._session_matches(payload.get("sessionId")) and bool(self._helper_status())
             result = self.status()
-            result["sessionMatch"] = session_match
+            result["sessionMatch"] = self._session_matches(payload.get("sessionId")) and result["helperReachable"]
             return result
 
     def start(self, payload: dict | None = None) -> dict:
