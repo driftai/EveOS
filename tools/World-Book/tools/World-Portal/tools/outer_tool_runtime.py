@@ -96,7 +96,8 @@ class OrogenSyncRuntime:
             state = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
             return self._empty_state()
-        if state.get("format") != SYNC_STATE_FORMAT or not isinstance(state.get("worlds"), dict):
+        if (not isinstance(state, dict) or state.get("format") != SYNC_STATE_FORMAT
+                or not isinstance(state.get("worlds"), dict)):
             return self._empty_state()
         state["version"] = SYNC_STATE_VERSION
         return state
@@ -117,7 +118,7 @@ class OrogenSyncRuntime:
             state = self._load_state()
             worlds = state["worlds"]
             record = worlds.get(world_key) if world_key else None
-            valid = bool(record and (self.sync_dir / str(record.get("file", ""))).is_file())
+            valid = isinstance(record, dict) and (self.sync_dir / str(record.get("file", ""))).is_file()
             payload = {
                 "syncing": valid if world_key else any(
                     (self.sync_dir / str(item.get("file", ""))).is_file()
@@ -173,7 +174,10 @@ class OrogenSyncRuntime:
                             409, "That sync revision belongs to a different or changed operation.",
                             self.status(world_key),
                         )
-                    return self.status(world_key)
+                    # Only an exact retry can restore a lost file for this revision.
+                    existing = self.status(world_key)
+                    if existing["syncing"]:
+                        return existing
             self.sync_dir.mkdir(parents=True, exist_ok=True)
             destination = self.sync_dir / filename
             with tempfile.NamedTemporaryFile(

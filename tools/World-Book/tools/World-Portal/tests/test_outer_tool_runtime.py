@@ -71,6 +71,29 @@ class OrogenSyncRuntimeTests(unittest.TestCase):
             self.store(revision=20, sync_token="sync-token-b", handoff_id="handoff-b")
         self.assertEqual(collision.exception.status, 409)
 
+    def test_exact_retry_repairs_a_missing_heightmap_without_accepting_a_different_owner(self):
+        receipt = self.store()
+        original = self.runtime.resolve_heightmap(self.referer(), COMMIT)
+        original.unlink()
+        self.assertFalse(self.runtime.status("world-a")["syncing"])
+        with self.assertRaises(RuntimeRequestError) as conflict:
+            self.store(sync_token="sync-token-b")
+        self.assertEqual(conflict.exception.status, 409)
+        self.assertFalse(original.exists())
+        retried = self.store()
+        self.assertTrue(retried["syncing"])
+        self.assertEqual(retried["sha256"], receipt["sha256"])
+        self.assertEqual(self.runtime.resolve_heightmap(self.referer(), COMMIT).read_bytes(), PNG)
+        self.assertEqual(self.store(), retried)
+
+    def test_unreadable_state_and_malformed_records_do_not_claim_a_live_map(self):
+        for raw in ('{', '[]', 'null', '{"format":"world-portal-orogen-sync-state","worlds":{"world-a":true}}'):
+            with self.subTest(raw=raw):
+                self.runtime.state_path.write_text(raw, encoding="utf-8")
+                self.assertFalse(self.runtime.status("world-a")["syncing"])
+                self.assertIsNone(self.runtime.resolve_heightmap(self.referer(), COMMIT))
+
+
     def test_native_import_redirect_preserves_only_a_valid_exact_origin_context(self):
         self.store()
         location = self.runtime.redirect_location(
