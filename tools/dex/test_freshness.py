@@ -315,6 +315,28 @@ class Freshness(unittest.TestCase):
                 files[policy['entry']] += b'// changed'
                 self.assertEqual(contrasts(name, policy, files), [])
 
+    def test_isolated_browser_control_resolves_checkout_dependencies_for_both_runs(self):
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from freshness_effects import CONTROLS, contrasts, fingerprint
+        from qualification_capture import ROOT
+
+        files = {'fixture.js': b'require("playwright")', 'effect.js': b'draw();'}
+        policy = dict(entry='fixture.js', sources=['effect.js'], dependencies=[], collector='browser',
+                      effectSource='effect.js', marker='OK', browserArgs=['--canvas-only'])
+        control = (fingerprint(policy, files), ((1, 'draw();', ';', 1, 'lost pixel'),))
+        with patch.dict(CONTROLS, demo=control), patch.dict(os.environ, NODE_PATH='unrelated'), \
+                patch('freshness_effects.subprocess.run', side_effect=[
+                    SimpleNamespace(returncode=0, stdout='OK'),
+                    SimpleNamespace(returncode=1, stderr='unexpected error')]) as run:
+            self.assertEqual(contrasts('demo', policy, files), [])
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertNotEqual(call.kwargs['cwd'], ROOT)
+                self.assertEqual(call.kwargs['env']['NODE_PATH'], str(ROOT / 'node_modules'))
+            self.assertEqual(os.environ['NODE_PATH'], 'unrelated')
+
     def test_matrix_control_targets_only_the_exact_observed_source(self):
         from types import SimpleNamespace
         from freshness_effects import CONTROLS, contrasts, detected, reviewed, unique_line, verified_effects

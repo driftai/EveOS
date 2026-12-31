@@ -117,6 +117,9 @@ def contrasts(name, policy, inputs):
         return []
     env = dict(os.environ)
     env.pop('EVEOS_DEX_CAPTURE_DIR', None)
+    if browser:
+        # The isolated copy lives outside the checkout's Node resolution tree.
+        env['NODE_PATH'] = str(Path(__file__).resolve().parents[2] / 'node_modules')
     results = []
     # No live worktree edits. The exact same isolated copy must pass before any contrast.
     with tempfile.TemporaryDirectory(prefix='dex-effect-') as folder:
