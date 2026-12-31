@@ -326,7 +326,8 @@ class Freshness(unittest.TestCase):
         policy = dict(entry='fixture.js', sources=['effect.js'], dependencies=[], collector='browser',
                       effectSource='effect.js', marker='OK', browserArgs=['--canvas-only'])
         control = (fingerprint(policy, files), ((1, 'draw();', ';', 1, 'lost pixel'),))
-        with patch.dict(CONTROLS, demo=control), patch.dict(os.environ, NODE_PATH='unrelated'), \
+        # Replacing the mapping avoids losing empty Git values in Windows' native environment.
+        with patch.dict(CONTROLS, demo=control), patch.object(os, 'environ', {'NODE_PATH': 'unrelated'}), \
                 patch('freshness_effects.subprocess.run', side_effect=[
                     SimpleNamespace(returncode=0, stdout='OK'),
                     SimpleNamespace(returncode=1, stderr='unexpected error')]) as run:
