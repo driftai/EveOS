@@ -11,6 +11,82 @@ def _git(root, *args):
 
 
 class DexGatePassesTests(unittest.TestCase):
+    def test_named_discovery_preserves_native_empty_git_values_between_tests(self):
+        # A child owns the destructive mock. Never clear the qualification process environment.
+        fixture = """
+import os, subprocess, unittest
+from unittest.mock import patch
+class Native(unittest.TestCase):
+    def test_a(self):
+        with patch.dict(os.environ, NODE_PATH='fixture'):
+            self.assertEqual(os.environ['NODE_PATH'], 'fixture')
+    def test_b(self):
+        p = subprocess.run(['git', 'config', '--get', 'dex.empty'], capture_output=True)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, b''))
+"""
+        env = dict(os.environ)
+        index = int(env.get('GIT_CONFIG_COUNT', 0))
+        env.update({'GIT_CONFIG_COUNT': str(index+1), f'GIT_CONFIG_KEY_{index}': 'dex.empty',
+                    f'GIT_CONFIG_VALUE_{index}': ''})
+        self._named_probe({'test_native': fixture}, env, 2)
+
+    def test_isolated_git_modules_run_once_and_fail_closed(self):
+        fixture = """
+import os, pathlib, time, unittest
+class History(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with pathlib.Path(__name__).open('x') as f: f.write(str(os.getpid()))
+    def test_a(self):
+        if __name__ == 'test_serial':
+            end = time.monotonic() + 10
+            while not pathlib.Path('test_ledger').exists() and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertTrue(pathlib.Path('test_ledger').exists())
+        self.assertFalse(os.getenv('FIXTURE_FAIL') and __name__ == 'test_ledger')
+    @unittest.skip('fixture')
+    def test_b(self): pass
+    @unittest.expectedFailure
+    def test_c(self): self.fail()
+"""
+        sources = dict.fromkeys(('test_ledger', 'test_dex', 'test_serial'), fixture)
+        self._named_probe(sources, dict(os.environ), 9)
+        self.assertNotEqual((self.root/'test_ledger').read_bytes(), (self.root/'test_serial').read_bytes())
+        for name in sources:
+            (self.root/name).unlink()
+        self._named_probe(sources, dict(os.environ, FIXTURE_FAIL='1'), 9, failure=True)
+
+    def _named_probe(self, sources, env, total, failure=False):
+        here = Path(__file__).resolve().parent
+        for name, source in sources.items():
+            (self.root/f'{name}.py').write_text(source)
+        runner = self.root/'probe.py'
+        runner.write_text(f"""
+import pathlib, sys, unittest
+sys.path.extend([{str(here)!r}, {str(here.parent/'dex')!r}])
+from eveos_named_unittest import _optional_runner
+if __name__ == '__main__':
+    suite = unittest.defaultTestLoader.discover('.')
+    result = _optional_runner(pathlib.Path('.'), workers=2)(verbosity=0).run(suite)
+    sys.exit(not result.wasSuccessful())
+""")
+        artifact = self.root/'dex-named-unittest-outcomes.json'
+        artifact.unlink(missing_ok=True)
+        p = subprocess.run([sys.executable, '-B', runner.name], cwd=self.root, env=env,
+                           capture_output=True, text=True, timeout=45)
+        self.assertEqual(p.returncode, int(failure), p.stderr[-1500:])
+        self.assertEqual(p.stderr.count(f'Ran {total} tests in '), 1, p.stderr[-1500:])
+        if failure:
+            self.assertIn('test_ledger.History.test_a', p.stderr)
+            self.assertFalse(artifact.exists())
+        else:
+            data = json.loads(artifact.read_bytes())
+            self.assertEqual(data['testsRun'], total)
+            if 'test_ledger' in sources:
+                self.assertEqual(data['outcomes'], {f'{name}.History.test_{suffix}': status
+                    for name in sources for suffix, status in
+                    [('a','PASS'), ('b','SKIPPED'), ('c','EXPECTED_FAILURE')]})
+
     def test_native_git_scope_preserves_other_gates_and_explicit_environment(self):
         from eveos_qualification_session import dex_git_runner
         original = dict(label='dex-contracts', argv=[sys.executable, '-B', 'fixture'])

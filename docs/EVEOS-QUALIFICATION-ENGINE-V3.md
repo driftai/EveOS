@@ -218,10 +218,23 @@ verifies that supplied file before native discovery; missing or mismatched
 bytes hold that gate without launching fixtures. Any path to the exact
 parser is valid; the verified absolute path is sent only to the gate child.
 No parser is fetched or written to the owner's settings.
-Unknown files retain
-the existing conservative fallback. Browser, integration and release gates
+Unknown files retain the existing conservative fallback. Browser, integration and release gates
 keep their existing freshness requirements.
 
+On Windows, `npm run --silent qualify:affected:timed -- --base <prior-commit>`
+uses a single fresh DEX discovery when selected. With CPython 3.12 and the
+configured parser, up to three spawned workers run reviewed private Git
+fixture modules while the original process runs the remaining suite. Each
+module keeps its class and module fixtures together. Custom or ambiguous
+suites stay serial. A worker failure fails the gate. Optional case evidence
+requires exact coverage of the discovered identities with verified outcomes
+in every partition. The gate log records `DEX_ISOLATED` wall time and the
+sum of worker durations. The sum can exceed elapsed time.
+
+Windows environment mocks can drop empty native Git configuration values.
+Prefer mocking a private mapping. Between cases the named runner restores
+only inherited empty Git values still present as empty in Python and missing
+from the native environment. It never copies configuration values to reports.
 
 To include DEX graph evidence, supply `--dex-impact <receipt>` and its
 `--dex-impact-sha256 <digest>` with the affected profile. Both Git trees,
