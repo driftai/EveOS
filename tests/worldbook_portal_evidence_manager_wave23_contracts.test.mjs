@@ -274,3 +274,133 @@ test('World-Portal ui/world-manager.js: refresh, world switching, add/save/expor
     assert.equal(els.get('worldSaveState').textContent, 'All saved.');
     mgr.destroy();
 });
+
+test('World Portal keeps Forge previews, layer choices and pending returns scoped to the active world', async (t) => {
+    const browser = await require('playwright').chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const root = '/tools/World-Book/tools/World-Portal/';
+    const base = 'http://127.0.0.1' + root;
+    await page.context().route('**/*', route => {
+        const url = route.request().url();
+        if (!url.startsWith(base)) return route.abort();
+        const path = url.slice(base.length);
+        if (path === '' || path === 'outer/orogen/import.html') {
+            return route.fulfill({ contentType: 'text/html', body: '<div id="viewport"></div>' });
+        }
+        if (/^assets\/js\/[a-z0-9_/-]+\.js$/i.test(path)) {
+            const file = new URL('..' + root + path, import.meta.url);
+            return route.fulfill({ contentType: 'text/javascript', body: require('node:fs').readFileSync(file) });
+        }
+        return route.fulfill({ status: 404, body: '' });
+    });
+    await page.goto(base);
+    await page.evaluate(async () => {
+        const { createHeightmapForge } = await import('./assets/js/heightmap/heightmap-forge-controller.js');
+        const { createOuterToolPort } = await import('./assets/js/outer/outer-tool-port-controller.js');
+        const { emitWorldStateChange } = await import('./assets/js/world/world-events.js');
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 32;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#075f94';
+        ctx.fillRect(0, 0, 64, 32);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(16, 8, 32, 16);
+        const textureBlob = await new Promise(resolve => canvas.toBlob(resolve));
+        const records = {};
+        for (const id of ['Atlas', 'Boreal']) {
+            // The same layer IDs exist in both records. Only the user's selection should expire.
+            records[id] = { id, name: id, assets: {
+                layers: [
+                    { id: 'alt', type: 'binary-land-mask', name: id + ' alternate' },
+                    { id: 'mask', type: 'binary-land-mask', name: id + ' land', isCanonical: true },
+                    { id: 'height', type: 'procedural-heightmap', name: id + ' relief', isCanonical: true },
+                ],
+                canonical: { maskLayerId: 'mask', heightmapLayerId: 'height' },
+            } };
+        }
+        const portal = {
+            activeWorldId: 'Atlas',
+            getActiveWorld: () => records[portal.activeWorldId],
+            getActiveRecord: () => records[portal.activeWorldId],
+            getActiveSurface: () => portal.activeWorldId === 'Atlas' ? { textureBlob } : {},
+        };
+        window.changeWorld = id => {
+            portal.activeWorldId = id;
+            emitWorldStateChange('activeWorldId', id);
+        };
+        window.port = createOuterToolPort({ portal });
+        window.forge = createHeightmapForge({ portal, state: {} });
+        await forge.open();
+    });
+    const stats = await page.evaluate(() => forge.getCurrentResult()?.validation);
+    assert.ok(stats, await page.textContent('#heightmapForgeStatus'));
+    assert.deepEqual([stats.width, stats.height, stats.landmassCount], [1024, 512, 1]);
+    assert.ok(stats.landCoverage > 0.2 && stats.landCoverage < 0.3);
+    assert.equal(await page.isEnabled('#heightmapExportMask'), true);
+    await page.evaluate(() => forge.applyParameters({ elevation: { seed: 42 } }, { regenerate: false }));
+    assert.equal(await page.inputValue('#heightmapSeed'), '42');
+    await page.waitForFunction(() => port.registry.isLoaded(), null, { timeout: 4000 });
+    await page.evaluate(() => port.open());
+    assert.equal(await page.inputValue('#outerPortMask'), 'mask');
+    await page.selectOption('#outerPortMask', 'alt');
+    assert.match(await page.textContent('#outerPortPairState'), /Atlas alternate \+ Atlas relief/);
+    await page.setInputFiles('#outerPortReturnFiles', {
+        name: 'atlas-height.png', mimeType: 'image/png', buffer: Buffer.from('pending'),
+    });
+    assert.match(await page.inputValue('#outerPortReturnFiles'), /atlas-height\.png$/);
+    await page.evaluate(() => { forge.close(); changeWorld('Boreal'); });
+    await page.waitForFunction(() => document.querySelector('#outerPortPairState').textContent.includes('Boreal'),
+        null, { timeout: 4000 });
+    assert.equal(await page.inputValue('#outerPortMask'), 'mask');
+    assert.match(await page.textContent('#outerPortPairState'), /Boreal land \+ Boreal relief/);
+    assert.equal(await page.inputValue('#outerPortReturnFiles'), '');
+    assert.equal(await page.evaluate(() => forge.getCurrentResult() === null), true);
+    assert.equal(await page.isDisabled('#heightmapExportMask'), true);
+    await page.evaluate(() => forge.open());
+    assert.match(await page.textContent('#heightmapForgeStatus'), /does not have a visual map/);
+    await page.evaluate(async () => {
+        forge.close();
+        changeWorld('Atlas');
+        await forge.open();
+    });
+    assert.equal(await page.isEnabled('#heightmapExportMask'), true);
+    await page.evaluate(() => { forge.destroy(); port.destroy(); });
+    assert.equal(await page.locator('#outerToolPortOverlay, #heightmapForgeOverlay').count(), 0);
+    assert.deepEqual(errors, []);
+});
+
+test('World Portal separates ocean from weak land, clipped peaks and shared-land elevation changes', async () => {
+    const { analyzeHeightmap, compareHeightmaps, analyzeVisual, compareVisuals } = await import(
+        '../tools/World-Book/tools/World-Portal/assets/js/refinement/raster-intelligence.js'
+    );
+    const height = analyzeHeightmap(Uint8Array.of(0, 1, 64, 65, 128, 129, 200, 201, 255, 0), 5, 2);
+    assert.equal(height.landCoverage, 0.8);
+    assert.equal(height.relief, 254);
+    assert.deepEqual(height.terrainCoverage, { lowlands: 0.25, hills: 0.25, mountains: 0.25, peaks: 0.25 });
+    assert.equal(height.nearBlackLand.share1to8, 1 / 8);
+    assert.equal(height.clippedPeakShare, 1 / 8);
+    assert.deepEqual(height.anomalyFlags.sort(), ['clipped-peaks', 'near-black-land-risk']);
+    const sea = analyzeHeightmap(new Uint8Array(8), 4, 2);
+    assert.equal(sea.highestPoint, null);
+    assert.equal(sea.elevationCenter, null);
+    assert.equal(sea.nonZeroPixels, 0);
+    const delta = compareHeightmaps([0, 20, 40, 30, 80], [90, 30, 36, 0, 0]);
+    assert.equal(delta.sharedLandShareOfA, 1 / 2);
+    assert.equal(delta.sharedLandShareOfB, 2 / 3);
+    assert.equal(delta.meanBiasBMinusA, 3);
+    assert.equal(delta.meanAbsoluteError, 7);
+    assert.equal(delta.rootMeanSquareError, Math.sqrt(58));
+    assert.equal(compareHeightmaps([0, 2], [2, 0]).correlation, 0);
+
+    const gray = (...values) => Uint8ClampedArray.from(values.flatMap(x => [x, x, x, 255]));
+    const mask = gray(0, 0, 255, 255);
+    assert.equal(analyzeVisual(mask, 2, 2).contextProfile.likelyRole, 'binary-mask');
+    const visual = compareVisuals(mask, gray(0, 8, 235, 255));
+    assert.equal(visual.materiallyChangedPixelShare, 0.25);
+    assert.equal(visual.meanAbsoluteChannelDifference, 7);
+});
