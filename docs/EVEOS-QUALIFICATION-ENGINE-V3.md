@@ -48,6 +48,11 @@ release evidence is required.
 
 Preview the affected plan before launching checks.
 
+For `server_modules/lightpanda_render_extract.js`, shared guardrails run the renderer
+CLI and isolated Chromium contracts in `tests/scraper_monitor_search_contracts.test.cjs`.
+The selector also runs `smoke:server-security` for bridge and cookie behavior.
+Changes to the Python caller or other unclassified server code retain deep qualification.
+
 Changes to native Store sources served by the selection fixture also report
 `additionalFixtureEvidenceRequired`. The entry identifies the fixture and its
 matched paths using the same inventory consumed by the server. Structural

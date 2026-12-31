@@ -325,3 +325,59 @@ test('rendered metadata survives page isolation and limits descriptions and same
     assert.equal(blocked.blocked, true);
     assert.ok(scoreMetadata(result) > scoreMetadata(blocked));
 });
+
+test('Lightpanda CLI honors the readiness budget, keeps the better snapshot and stops the owned helper', async () => {
+    const vm = require('node:vm');
+    const fs = require('node:fs');
+    const filename = path.join(ROOT, 'server_modules/lightpanda_render_extract.js');
+    const script = new vm.Script(fs.readFileSync(filename, 'utf8'), { filename });
+    const target = 'https://fixture.invalid/item';
+    const cookies = [{ name: 'theme', value: 'dark', url: target }];
+    async function render(closed) {
+        const calls = [], signals = [], output = [], errors = [];
+        const snapshots = [{ title: 'Name', coverUrl: 'cover', quickLinks: [] }, { genericTitle: true }];
+        const page = {
+            goto: async url => calls.push(url), isClosed: () => closed,
+            waitForFunction: async (_fn, _arg, options) => calls.push(options?.timeout),
+            waitForTimeout: async () => {}, waitForLoadState: async () => {},
+            evaluate: async () => snapshots.shift(), content: async () => '<title>Name</title>'
+        };
+        const context = { newPage: async () => page, addCookies: async data => calls.push(JSON.stringify(data)) };
+        const child = {
+            exitCode: null, stderr: { on() {} },
+            kill(signal) { signals.push(signal); this.exitCode = 0; },
+            once(_event, done) { done(); }
+        };
+        const net = {
+            createServer: () => ({ unref() {}, on() {}, listen(_port, _host, done) { done(); },
+                address: () => ({ port: 32123 }), close(done) { done(); } }),
+            createConnection: () => ({ setTimeout() {}, destroy() {}, once(name, done) { if (name === 'connect') done(); } })
+        };
+        const modules = {
+            net, os: { networkInterfaces: () => ({}) },
+            child_process: { spawn: () => child },
+            'playwright-core': { chromium: { connectOverCDP: async url => {
+                calls.push(url);
+                return { contexts: () => [context] };
+            } } }
+        };
+        const entry = {};
+        await script.runInNewContext({
+            require: Object.assign(id => modules[id], { main: entry }), module: entry, Buffer,
+            setTimeout: fn => queueMicrotask(fn),
+            process: { argv: ['node', filename, 'fixture-bin', target, Buffer.from(JSON.stringify(cookies)).toString('base64')],
+                exit: code => errors.push(code) },
+            console: { log: text => output.push(JSON.parse(text)), error: text => errors.push(text) }
+        });
+        assert.deepEqual(signals, ['SIGTERM']);
+        return { calls, errors, output };
+    }
+    const result = await render(false);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.calls, ['ws://127.0.0.1:32123', JSON.stringify(cookies), target, 8000]);
+    assert.deepEqual(result.output, [{ metadata: { title: 'Name', coverUrl: 'cover', quickLinks: [] }, html: '<title>Name</title>' }]);
+    const failure = await render(true);
+    assert.deepEqual(failure.output, []);
+    assert.match(failure.errors[0], /page closed during navigation/);
+    assert.equal(failure.errors[1], 1);
+});

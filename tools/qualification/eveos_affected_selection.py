@@ -1,7 +1,6 @@
 """Proportional affected-test selection for EveOS qualification."""
-import hashlib, json, os, re
+import hashlib, json, os, re, stat, subprocess, sys
 from shutil import which
-import stat, subprocess, sys
 from eveos_qualification_manifest import (DASHBOARD_HYDRATION_SOURCE, DASHBOARD_HYDRATION_TESTS, ROOT, dashboard_hydration_registrations,
                                          DEVELOPMENT_ASSERTION_LEAVES, load_package, without_nested_gates)
 from eveos_timed_qualification_execution import DEX_DISCOVERY_ARGS
@@ -12,11 +11,10 @@ finally:
     sys.path.pop(0)
 sys.path.insert(0,str(ROOT / "tools/fixtures/storage"))
 WORLD_BOOK_CLIENT = 'tools/smoke/world_book_client_smoke.js'
-WORLD_BOOK_CLIENT_INPUTS = (
-    WORLD_BOOK_CLIENT, 'js/modules/core/eveos-local-control.js',
-    'js/modules/features/world-book/world-book.client.js',
-    'js/modules/features/world-book/world-book.notes.client.js',
-)
+WORLD_BOOK_CLIENT_INPUTS = (WORLD_BOOK_CLIENT, 'js/modules/core/eveos-local-control.js',
+                            'js/modules/features/world-book/world-book.client.js',
+                            'js/modules/features/world-book/world-book.notes.client.js')
+LIGHTPANDA_RENDERER = 'server_modules/lightpanda_render_extract.js'
 INDEX_PARITY_SMOKE = 'tools/smoke/nexus_index_chunked_bundle_browser_smoke.js'
 INDEX_PARITY_INPUTS = {INDEX_PARITY_SMOKE, *('js/modules/features/search-advanced/sa-index.records.' + x + '.js'
                        for x in ('local', 'worker', 'chunking', 'worker-context'))}
@@ -72,8 +70,7 @@ ASSET_MANIFEST = re.compile(r'js/config/manifest/scripts\.parts/[0-9]{2}-[a-z0-9
 def synchronized_asset_references(base, files, root=ROOT, *, fork=None):
     """Recognize only unchanged manifest structure across commit, index and working copy."""
     candidates = [p for p in files if p == 'EveOS.html' or ASSET_MANIFEST.fullmatch(p)]
-    if not candidates:
-        return set()
+    if not candidates: return set()
     fork = comparison_base(base, root) if fork is None else fork
     result = set()
     for name in candidates:
@@ -155,8 +152,7 @@ def graph_impacts(base, receipt, digest, root=ROOT, *, fork=None):
 def _local_only(path):
     return (_documentation(path)
             or path.startswith(('tools/qualification/eveos_affected_', 'tools/qualification/eveos_timed_qualification',
-                                'tools/qualification/eveos_qualification_manifest',
-                                'tools/qualification/eveos_engineering_safeguards',
+                                'tools/qualification/eveos_qualification_manifest', 'tools/qualification/eveos_engineering_safeguards',
                                 'tools/qualification/eveos_publication_scope.py',
                                 'tests/publication_', 'tools/audit/', 'tools/hooks/'))
             or path in ('tools/qualification/test_eveos_timed_qualification.py', 'tools/fixtures/test_catalog.py')
@@ -261,6 +257,9 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         selected.append({**gate(label, npm('run', '--silent', script), resources, ('guardrails',), category),
                          'script': script})
         classes.add(label)
+    if LIGHTPANDA_RENDERER in direct:  # Shared guardrails exercise the CLI and the real browser callback.
+        owned.add(LIGHTPANDA_RENDERER)
+        add('server-security', 'smoke:server-security', (), 'pure')
     prefs, control = 'server_modules/eveos_console_prefs.py', 'server_modules/eveos_console_control.py'
     console = {prefs, control, 'tools/smoke/eveos_console_panel_smoke.py',
                'tools/smoke/eveos_stop_and_console_smoke.py'}.intersection(lowered)
@@ -297,8 +296,7 @@ def build_affected_plan(files, base, gate, npm, *, synchronized=(), verified_lea
         matches = {path for path in lowered if path.startswith(prefixes)}
         if label == 'watchfusion' and prefs in console:
             matches.add(prefs)  # The integration smoke verifies its entry in the console registry.
-        if not matches:
-            continue
+        if not matches: continue
         owned.update(matches)
         if label == 'world-book' and matches <= client_inputs:
             classes.add('world-book-client')
@@ -383,6 +381,9 @@ def validate_affected_selection(gate, npm):
     nebula = 'js/modules/features/search-advanced/sa-nebula-json-link.'
     transport = 'tools/dex/test_markdown_renderer_transport.py'
     cases = [
+        ([LIGHTPANDA_RENDERER], ['guardrails', 'server-security']),
+        (['server_modules/lightpanda_render_extract.js.bak'], ['deep']),
+        ([LIGHTPANDA_RENDERER, 'server_modules/lightpanda_upgrade.py'], ['deep', 'server-security']),
         *(([path], ['guardrails', 'control-plane']) for path in
           ('tools/smoke/eveos_console_panel_smoke.py', 'tools/smoke/eveos_stop_and_console_smoke.py')),
         (['server_modules/eveos_console_prefs.py', 'tools/WatchFusion/public/playback-sync.js'],

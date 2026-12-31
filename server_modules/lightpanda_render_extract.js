@@ -357,7 +357,7 @@ async function main() {
           return width * height >= 40000;
         });
       },
-      { timeout: 8000 }
+      undefined, { timeout: 8000 }
     ).catch(() => null);
     let first = null;
     let second = null;
