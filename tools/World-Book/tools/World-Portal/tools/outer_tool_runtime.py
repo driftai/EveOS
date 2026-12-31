@@ -148,7 +148,10 @@ class OrogenSyncRuntime:
         if revision <= 0:
             raise RuntimeRequestError(400, "A positive sync revision is required.")
         digest = hashlib.sha256(data).hexdigest()
-        filename = f"{hashlib.sha256(f'{world_key}:{sync_token}'.encode()).hexdigest()}.png"
+        # A session can reuse its token. Never overwrite the map referenced by the
+        # current state file before the new revision is durably published.
+        key = json.dumps([world_key, sync_token, revision, digest]).encode()
+        filename = f"{hashlib.sha256(key).hexdigest()}.png"
         with self._lock:
             state = self._load_state()
             previous = state["worlds"].get(world_key)
@@ -194,7 +197,11 @@ class OrogenSyncRuntime:
                 "updatedAt": utc_now(),
             }
             state["worlds"][world_key] = record
-            self._write_state(state)
+            try:
+                self._write_state(state)
+            except OSError:
+                destination.unlink(missing_ok=True)
+                raise
             if isinstance(previous, dict) and previous.get("file") != filename:
                 try:
                     (self.sync_dir / str(previous.get("file", ""))).unlink(missing_ok=True)

@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -92,6 +93,109 @@ class WorldBookHttpTests(unittest.TestCase):
             self.assertEqual(handler.send_error_json.call_args.args[0], 404)
 
 
+    def workspace(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        state = self.runtime['default_state']()
+        state['project']['title'] = 'Before'
+        state['imports'] = [{'id': 'local'}]
+        self.enterContext(patch.dict(self.runtime, STATE=state, STATE_PATH=root/'state.json',
+                                     CONFIG={'rootPath': str(root)}, CONFIG_PATH=root/'config.json',
+                                     RECOVERY_ROLLBACKS_DIR=root/'rollbacks', IMPORTS_DIR=root/'imports'))
+        return root, state
+
+    def call(self, method, path, data=None, error=None):
+        handler = self.handler('/api/' + path, json.dumps(data).encode() if data is not None else b'')
+        getattr(handler, 'do_' + method)()
+        if error is not None:
+            handler.send_json.assert_not_called()
+            handler.send_error_json.assert_called_once()
+            self.assertEqual(handler.send_error_json.call_args.args[0], error)
+            return
+        handler.send_error_json.assert_not_called()
+        handler.send_json.assert_called_once()
+        result = handler.send_json.call_args.args[0]
+        self.assertTrue(result['ok'])
+        return result
+
+    def test_failed_workspace_and_state_writes_leave_current_book_intact(self):
+        root, state = self.workspace()
+        rt = self.runtime
+        folder = root/'new'
+        folder.mkdir()
+        original = json.dumps(state, sort_keys=True)
+        config = dict(rt['CONFIG'])
+        incoming = rt['default_state']()
+        incoming['project']['title'] = 'Replacement'
+        with patch.dict(rt, atomic_write_json=Mock(side_effect=OSError('disk full'))), patch('builtins.print'):
+            for kind in ('state', 'config', 'restore_active_state', 'restore_worldbook_only'):
+                with self.subTest(kind=kind), patch.dict(state, clear=False), patch.dict(rt['CONFIG']):
+                    if kind == 'state':
+                        self.call('POST', kind, {'state': incoming}, 500)
+                    elif kind == 'config':
+                        self.call('POST', kind, {'rootPath': str(folder)}, 500)
+                    else:
+                        with self.assertRaisesRegex(OSError, 'disk full'):
+                            rt[kind](incoming)
+                    self.assertIs(rt['STATE'], state)
+                    self.assertEqual(state['project']['title'], 'Before')
+                    self.assertEqual(json.dumps(state, sort_keys=True), original)
+                    self.assertEqual(rt['CONFIG'], config)
+
+    def test_save_and_restore_keep_imports_only_for_the_requested_scope(self):
+        root, state = self.workspace()
+        for invalid in [None, [], {'project': None}, {'virtualRoot': []}]:
+            self.call('POST', 'state', {'state': invalid}, 400)
+            self.assertEqual(state['project']['title'], 'Before')
+        self.assertFalse((root/'state.json').exists())
+        self.call('POST', 'state', {'state': {'imports': [{'id': 'kept'}], 'ui': {'sidebarWidth': 512}}})
+        self.assertEqual(state['ui']['sidebarWidth'], 512)
+        self.assertEqual(state['ui']['lastVirtualFolderId'], 'root')
+        self.assertEqual(state['selectedVirtualId'], 'root')
+        self.assertEqual(json.loads((root/'state.json').read_text('utf8')), state)
+        rolled = self.call('POST', 'state/rollback', {'reason': 'before edit'})['rollback']
+        stored = json.loads(Path(rolled['path']).read_text('utf8'))
+        self.assertEqual((stored['reason'], stored['state']), ('before edit', state))
+        incoming = self.runtime['default_state']()
+        incoming['imports'] = [{'id': 'backup'}]
+        incoming['project']['title'] = 'After'
+        self.runtime['restore_worldbook_only'](incoming)
+        self.assertEqual((state['project']['title'], state['ui']['sidebarWidth']), ('After', 512))
+        self.assertEqual(state['imports'], [{'id': 'kept'}])
+        self.runtime['restore_active_state'](incoming)
+        self.assertEqual(state['imports'], [{'id': 'kept'}])
+        self.runtime['restore_active_state'](incoming, preserve_imports=False)
+        self.assertEqual(state['imports'], [{'id': 'backup'}])
+        self.assertEqual(json.loads((root/'state.json').read_text('utf8')), state)
+
+    def test_folder_rename_moves_only_descendant_metadata_and_preserves_utf8_notes(self):
+        root, state = self.workspace()
+        self.call('POST', 'config', {'rootPath': str(root/'missing')}, 404)
+        self.call('POST', 'config', {'rootPath': str(root)})
+        self.assertTrue(self.call('GET', 'config')['rootExists'])
+        self.call('POST', 'create', {'name': 'Maps', 'kind': 'folder'})
+        for name in ('', 'a/b', '..', 'notes.bin'):
+            self.call('POST', 'create', {'name': name}, 400)
+        self.call('POST', 'create', {'name': 'Maps', 'kind': 'folder'}, 409)
+        note = self.call('POST', 'create', {'parentPath': 'Maps', 'name': ' A.md ', 'content': 'first'})['entry']
+        self.assertEqual(note['relativePath'], 'Maps/A.md')
+        self.assertEqual(self.call('GET', 'list?path=Maps')['entries'][0]['name'], 'A.md')
+        self.call('POST', 'write', {'path': 'Maps/A.md', 'content': 'Café — 星'})
+        self.assertFalse((root/'Maps/A.md.eve-tmp').exists())
+        self.call('GET', 'read?path=Maps', error=404)
+        state['fileMeta'] = {key: {'notes': key} for key in ['Maps', 'Maps/A.md', 'Maps2/B.md']}
+        self.call('POST', 'rename', {'path': 'Maps', 'newName': 'Nested/Atlas'}, 400)
+        changed = self.call('POST', 'rename', {'path': 'Maps', 'newName': 'Atlas'})
+        self.assertEqual((changed['oldPath'], changed['newPath']), ('Maps', 'Atlas'))
+        self.assertEqual({k: v['notes'] for k, v in state['fileMeta'].items()},
+                         {'Atlas': 'Maps', 'Atlas/A.md': 'Maps/A.md', 'Maps2/B.md': 'Maps2/B.md'})
+        read = self.call('GET', 'read?path=Atlas%2FA.md')
+        self.assertEqual((read['editable'], read['content']), (True, 'Café — 星'))
+        with patch.dict(self.runtime, open_external=Mock(), reveal_external=Mock()):
+            for op in ('open', 'reveal'):
+                self.call('POST', op, {'path': 'Atlas/A.md'})
+                self.runtime[op + '_external'].assert_called_once_with(root/'Atlas/A.md')
+
+
 class WorldPortalSyncTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -132,3 +236,44 @@ class WorldPortalSyncTests(unittest.TestCase):
         failure = self.invoke('POST', 409, b'\x89PNG\r\n\x1a\n', **{'X-World-Portal-Source-Commit': 'old'})
         self.assertEqual(failure['liveSourceCommit'], 'abc')
         self.sync.store.assert_not_called()
+
+    def test_short_upload_and_non_numeric_revision_never_reach_storage(self):
+        png = b'\x89PNG\r\n\x1a\nfixture'
+        headers = {'X-World-Portal-Source-Commit': 'abc', 'X-World-Portal-Revision': '7'}
+        self.invoke('POST', 400, png, **headers, **{'Content-Length': str(len(png) + 1)})
+        headers['X-World-Portal-Revision'] = 'broken'
+        self.invoke('POST', 400, png, **headers)
+        self.sync.store.assert_not_called()
+
+    def test_failed_replacement_preserves_the_original_world_bytes_and_allows_retry(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        runtime = self.portal.OrogenSyncRuntime(directory)
+        self.enterContext(patch.object(self.portal, 'OROGEN_SYNC', runtime))
+        commit = 'ab' * 20
+        self.enterContext(patch.object(self.portal, 'submodule_commit', return_value=commit))
+        self.enterContext(patch('builtins.print'))
+        headers = {'X-World-Portal-' + k: v for k, v in {
+            'World-Key': 'New%20World', 'World-Name': 'My%20Map', 'Revision': '7', 'Sync-Token': 'sync-token-a',
+            'Tool-Id': 'orogen', 'Handoff-Id': 'handoff-a', 'Source-Commit': commit.upper()
+        }.items()}
+        png = b'\x89PNG\r\n\x1a\noriginal'
+        first = self.invoke('POST', 200, png, **headers)
+        self.assertEqual((first['worldName'], first['worldKey'], first['revision']), ('My Map', 'New World', 7))
+        self.assertEqual(first['sha256'], self.invoke('POST', 200, png, **headers)['sha256'])
+        self.invoke('POST', 409, png + b'changed', **headers)
+        headers['X-World-Portal-Revision'] = '8'
+        original = next(directory.glob('*.png'))
+        with patch.object(runtime, '_write_state', side_effect=OSError('disk full')):
+            self.invoke('POST', 500, png + b'new', **headers)
+        self.assertEqual(original.read_bytes(), png)
+        self.assertEqual(list(directory.glob('*.png')), [original])
+        query = '?worldKey=New%20World'
+        self.assertEqual(self.invoke('GET', 200, query=query)['revision'], 7)
+        retry = self.invoke('POST', 200, png + b'new', **headers)
+        self.assertEqual(retry['revision'], 8)
+        self.assertEqual([p.read_bytes() for p in directory.glob('*.png')], [png + b'new'])
+        stale = self.invoke('DELETE', 409, query=query, **{'X-World-Portal-If-Token': 'old-token'})
+        self.assertTrue(stale['syncing'])
+        cleared = self.invoke('DELETE', 200, query=query, **{'X-World-Portal-If-Token': 'sync-token-a'})
+        self.assertFalse(cleared['syncing'])
+        self.assertFalse(list(directory.glob('*.png')))

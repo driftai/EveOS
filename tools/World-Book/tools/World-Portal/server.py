@@ -319,20 +319,24 @@ class NoCacheHandler(EveOSPortalMixin, http.server.SimpleHTTPRequestHandler):
             self._json(400, {"error": "Invalid Content-Length.", "syncing": False})
             return
         if length <= 0 or length > MAX_SYNC_BYTES:
-            self._json(413, {"error": "Sync payload missing or too large.", "syncing": sync_active()})
-            return
+            return self._json(413, {"error": "Sync payload missing or too large.", "syncing": sync_active()})
         data = self.rfile.read(length)
+        if len(data) != length:
+            return self._json(400, {"error": "Incomplete sync upload.", "syncing": sync_active()})
         if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            self._json(415, {"error": "World sync expects a PNG heightmap.", "syncing": sync_active()})
-            return
+            return self._json(415, {"error": "World sync expects a PNG heightmap.", "syncing": sync_active()})
         try:
             source_commit = self.headers.get("X-World-Portal-Source-Commit", "").lower()
             if source_commit != (live_commit := (submodule_commit(PROJECT_ROOT / "outer" / "orogen") or "").lower()):
                 raise RuntimeRequestError(409, "Pinned Orogen changed; reload World Portal before syncing.")
+            try:
+                revision = int(self.headers.get("X-World-Portal-Revision", "0"))
+            except ValueError:
+                raise RuntimeRequestError(400, "Invalid sync revision.") from None
             result = OROGEN_SYNC.store(
                 world_key=self.headers.get("X-World-Portal-World-Key", ""),
                 world_name=urllib.parse.unquote(self.headers.get("X-World-Portal-World-Name", "")),
-                revision=int(self.headers.get("X-World-Portal-Revision", "0")),
+                revision=revision,
                 sync_token=self.headers.get("X-World-Portal-Sync-Token", ""),
                 handoff_id=self.headers.get("X-World-Portal-Handoff-Id", ""),
                 tool_id=self.headers.get("X-World-Portal-Tool-Id", ""),

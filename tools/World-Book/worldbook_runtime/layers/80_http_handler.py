@@ -178,8 +178,7 @@ class WorldBookHandler(WorldBookResponseMixin, SimpleHTTPRequestHandler):
                     raise NotADirectoryError(f"Workspace path is not a folder: {root}")
 
                 with LOCK:
-                    CONFIG["rootPath"] = str(root.resolve())
-                    save_config()
+                    save_config(rootPath=str(root.resolve()))
 
                 return self.send_json({
                     "ok": True,
@@ -193,24 +192,7 @@ class WorldBookHandler(WorldBookResponseMixin, SimpleHTTPRequestHandler):
                     raise ValueError("State payload is missing.")
 
                 with LOCK:
-                    STATE.clear()
-                    STATE.update(incoming)
-                    STATE.setdefault("schemaVersion", SCHEMA_VERSION)
-                    STATE.setdefault("appVersion", APP_VERSION)
-                    STATE.setdefault("project", default_state()["project"])
-                    STATE.setdefault("virtualRoot", default_virtual_root())
-                    STATE.setdefault("selectedVirtualId", "root")
-                    STATE.setdefault("fileMeta", {})
-                    STATE.setdefault("imports", [])
-                    ensure_taxonomy_state(STATE)
-                    ensure_links_and_theme_state(STATE)
-                    STATE.setdefault("ui", {})
-                    STATE["ui"].setdefault("sidebarWidth", 380)
-                    STATE["ui"].setdefault("lastPhysicalFolderPath", "")
-                    STATE["ui"].setdefault("lastVirtualFolderId", "root")
-                    STATE["ui"].setdefault("linksCollapsed", False)
-                    ensure_integration_state(STATE)
-                    save_state()
+                    commit_loaded_state(incoming)
 
                 return self.send_json({"ok": True, "savedAt": now_iso()})
 

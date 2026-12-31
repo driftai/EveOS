@@ -278,16 +278,18 @@ STATE = load_state()
 LOCK = threading.RLock()
 
 
-def save_config() -> None:
-    CONFIG["updatedAt"] = now_iso()
-    atomic_write_json(CONFIG_PATH, CONFIG)
+def save_config(**changes) -> None:
+    candidate = {**CONFIG, **changes, "updatedAt": now_iso()}
+    atomic_write_json(CONFIG_PATH, candidate)
+    CONFIG.update(candidate)
 
 
-def save_state() -> None:
-    ensure_taxonomy_state(STATE)
-    ensure_links_and_theme_state(STATE)
-    ensure_history_state(STATE)
-    STATE["schemaVersion"] = SCHEMA_VERSION
-    STATE["appVersion"] = APP_VERSION
-    STATE["project"]["updatedAt"] = now_iso()
-    atomic_write_json(STATE_PATH, STATE)
+def save_state(state: dict | None = None) -> None:
+    state = STATE if state is None else state
+    ensure_taxonomy_state(state)
+    ensure_links_and_theme_state(state)
+    ensure_history_state(state)
+    state["schemaVersion"] = SCHEMA_VERSION
+    state["appVersion"] = APP_VERSION
+    state["project"]["updatedAt"] = now_iso()
+    atomic_write_json(STATE_PATH, state)

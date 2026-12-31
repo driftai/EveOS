@@ -39,6 +39,17 @@ def create_state_rollback(reason: str) -> dict:
     return {"path": str(path), "name": path.name}
 
 
+def commit_loaded_state(candidate: dict) -> None:
+    """Caller holds LOCK. Publish a detached book only after atomic replacement succeeds."""
+    for field in ("project", "virtualRoot"):
+        if field in candidate and not isinstance(candidate[field], dict):
+            raise ValueError(f"Invalid World Book {field}.")
+    normalize_loaded_state(candidate)
+    save_state(candidate)
+    STATE.clear()
+    STATE.update(candidate)
+
+
 def restore_active_state(incoming: dict, preserve_imports: bool = True) -> None:
     if not isinstance(incoming, dict):
         raise ValueError("Backup state is missing or invalid.")
@@ -47,29 +58,26 @@ def restore_active_state(incoming: dict, preserve_imports: bool = True) -> None:
         restored = json.loads(json.dumps(incoming))
         if preserve_imports:
             restored["imports"] = existing_imports
-        normalize_loaded_state(restored)
-        STATE.clear()
-        STATE.update(restored)
-        save_state()
+        commit_loaded_state(restored)
 
 
 def restore_worldbook_only(incoming: dict) -> None:
     if not isinstance(incoming, dict) or not isinstance(incoming.get("virtualRoot"), dict):
         raise ValueError("Backup does not contain a valid virtual World Book.")
     with LOCK:
-        STATE["virtualRoot"] = json.loads(json.dumps(incoming["virtualRoot"]))
-        STATE["selectedVirtualId"] = incoming.get("selectedVirtualId") or "root"
+        restored = json.loads(json.dumps(STATE))
+        restored["virtualRoot"] = json.loads(json.dumps(incoming["virtualRoot"]))
+        restored["selectedVirtualId"] = incoming.get("selectedVirtualId") or "root"
         if isinstance(incoming.get("project"), dict):
-            STATE["project"] = json.loads(json.dumps(incoming["project"]))
+            restored["project"] = json.loads(json.dumps(incoming["project"]))
         for key in ("tagDefinitions", "statusDefinitions"):
             if isinstance(incoming.get(key), list):
-                STATE[key] = json.loads(json.dumps(incoming[key]))
+                restored[key] = json.loads(json.dumps(incoming[key]))
         for key in ("tagAutomation", "integrations", "integrity"):
             if isinstance(incoming.get(key), dict):
-                STATE[key] = json.loads(json.dumps(incoming[key]))
+                restored[key] = json.loads(json.dumps(incoming[key]))
         incoming_ui = incoming.get("ui") if isinstance(incoming.get("ui"), dict) else {}
-        STATE.setdefault("ui", {})
+        restored.setdefault("ui", {})
         if "theme" in incoming_ui:
-            STATE["ui"]["theme"] = json.loads(json.dumps(incoming_ui["theme"]))
-        normalize_loaded_state(STATE)
-        save_state()
+            restored["ui"]["theme"] = json.loads(json.dumps(incoming_ui["theme"]))
+        commit_loaded_state(restored)
