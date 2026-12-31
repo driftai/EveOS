@@ -90,14 +90,14 @@
         rt.removeManualOrderEntry('group', targetId, cfg);
 
         if (cfg.sidebarOrderMode === rt.ORDER_MODE_MANUAL && wasRootGroup && groupRoots.length) {
-            var rootTokens = rt.getManualOrderTokensForParent('', cfg).slice();
-            var insertIndex = rootTokenIndex >= 0 ? Math.min(rootTokenIndex, rootTokens.length) : rootTokens.length;
-            groupRoots.forEach(function (workspaceId, offset) {
-                var token = rt.makeOrderToken('workspace', workspaceId);
-                if (rootTokens.indexOf(token) !== -1) return;
-                rootTokens.splice(insertIndex + offset, 0, token);
+            // Normalization already appended the newly ungrouped workspaces at the end.
+            var promoted = groupRoots.map(function (id) { return rt.makeOrderToken('workspace', id); });
+            var promotedSet = new Set(promoted);
+            var rootTokens = rt.getManualOrderTokensForParent('', cfg).filter(function (token) {
+                return !promotedSet.has(token);
             });
-            rt.setManualOrderTokensForParent('', rootTokens, cfg);
+            var index = rootTokenIndex < 0 ? rootTokens.length : rootTokenIndex;
+            rt.setManualOrderTokensForParent('', rootTokens.slice(0, index).concat(promoted, rootTokens.slice(index)), cfg);
         }
 
         return true;
