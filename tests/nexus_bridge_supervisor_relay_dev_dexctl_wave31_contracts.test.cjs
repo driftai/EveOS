@@ -10,15 +10,6 @@ const { EventEmitter } = require('node:events');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function preserveShebangOffsets(raw) {
-    const nl = raw.indexOf('\n');
-    if (!raw.startsWith('#!') || nl < 0) return raw;
-    const head = raw.slice(0, nl);
-    const cr = head.endsWith('\r') ? '\r' : '';
-    const bodyLen = head.length - cr.length;
-    return '//' + ' '.repeat(Math.max(0, bodyLen - 2)) + cr + raw.slice(nl);
-}
-
 test('nexus bridge-supervisor: PID claim, health checks, IPC preservation, fail-limit restart & shutdown', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-sup-'));
     try {
@@ -42,7 +33,7 @@ test('nexus bridge-supervisor: PID claim, health checks, IPC preservation, fail-
         };
 
         const abs = path.join(ROOT, 'tools/Nexus-Browser/scripts/bridge-supervisor.js');
-        const source = preserveShebangOffsets(fs.readFileSync(abs, 'utf8'));
+        const source = fs.readFileSync(abs, 'utf8');
         const mockReq = (id) => {
             if (id === 'node:child_process') {
                 return {

@@ -64,44 +64,43 @@ function makeDomNode(tag = "div") {
   return node;
 }
 
+let _sharedWorkerSelf = null;
+let _activeWorkerListeners = null;
+
 async function makeFakeWorkerClass() {
-  const maskMod = await import("../tools/World-Book/tools/World-Portal/assets/js/refinement/mask-intelligence.js");
-  const rasterMod = await import("../tools/World-Book/tools/World-Portal/assets/js/refinement/raster-intelligence.js");
-  const coreMod = await import("../tools/World-Book/tools/World-Portal/assets/js/refinement/evidence-assimilation-core.js");
-  const workerPath = path.join(ROOT, "tools/World-Book/tools/World-Portal/assets/js/refinement/refinement-worker.js");
-  const workerSrc = fs.readFileSync(workerPath, "utf8")
-    .replace(/^import\s+[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "");
+  if (!_sharedWorkerSelf) {
+    _sharedWorkerSelf = {
+      onmessage: null,
+      postMessage: (data) => {
+        const target = _activeWorkerListeners;
+        queueMicrotask(() => {
+          for (const fn of target?.get("message") || []) fn({ data });
+        });
+      },
+    };
+    globalThis.self = _sharedWorkerSelf;
+    await import("../tools/World-Book/tools/World-Portal/assets/js/refinement/refinement-worker.js");
+  }
+  const sharedSelf = _sharedWorkerSelf;
+  globalThis.self = sharedSelf;
 
   return class FakeWorker {
     constructor() {
       this._listeners = new Map();
-      const selfScope = {
-        onmessage: null,
-        postMessage: (data) => {
-          queueMicrotask(() => {
-            for (const fn of this._listeners.get("message") || []) fn({ data });
-          });
-        },
-      };
-      const ctx = {
-        self: selfScope,
-        ...maskMod,
-        ...rasterMod,
-        ...coreMod,
-        Uint8Array, Uint8ClampedArray, Uint16Array, Int32Array, Float32Array, Float64Array,
-        Math, Number, Array, Object, Map, Set, String, Error,
-      };
-      vm.runInNewContext(workerSrc, ctx, { filename: "refinement-worker.js" });
-      this._self = selfScope;
     }
     addEventListener(type, fn) { if (!this._listeners.has(type)) this._listeners.set(type, []); this._listeners.get(type).push(fn); }
-    postMessage(msg) { this._self.onmessage?.({ data: msg }); }
+    postMessage(msg) {
+      globalThis.self = sharedSelf;
+      _activeWorkerListeners = this._listeners;
+      sharedSelf.onmessage?.({ data: msg });
+    }
     terminate() { this.terminated = true; }
   };
 }
 
 async function installBrowserGlobals(rgbaByBlob) {
   const prev = {
+    self: globalThis.self,
     window: globalThis.window,
     document: globalThis.document,
     Worker: globalThis.Worker,
