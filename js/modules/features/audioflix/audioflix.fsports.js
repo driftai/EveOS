@@ -32,42 +32,22 @@ window.EveAudioflixFsPorts = window.EveAudioflixFsPorts || {};
     } = registry;
     let liveObjectUrls = [];
     // Track blobs stay separate so refreshing Soundboard ports cannot revoke playing music.
-    let pathObjectUrls = [];
-    // Enumerate every GRANTED folder (top-level audio files, matching the server port behavior)
-    // into soundboard-shaped raw items. The id embeds the persisted record id + filename so the
-    // existing per-item maps (portVolumes / exposedPortedSounds / portHotkeys) keep working
-    // unchanged across sessions and across server/browser modes.
-    // Resolve an absolute disk path to a playable blob: URL through the granted folder handles.
-    //
-    // A localized music track stores a real path (C:\...\All Songs\track.mp3). A browser cannot
-    // open that path — fetch('file://') is blocked, and even a file:// page treats other file URLs
-    // as separate origins — so playback used to go through the localhost port server and simply
-    // fell silent whenever that server was not running. The handles the user already granted for
-    // Browser Folders can serve the same bytes with no server at all, which is why the soundboard
-    // works offline and the music library did not.
-    //
-    // Handles expose only their folder NAME, never an absolute path, so match on the parent folder
-    // name and confirm by actually opening the file; failing that, accept any granted folder that
-    // directly holds a file of that name.
+    const pendingPaths = new Map();
+    // Resolve localized tracks through user-granted directories even when the server is down.
+    // Cache only completed reads. A grant refresh invalidates pending work as well.
     const pathBlobCache = new Map();
     // Playback releases on handoff/end; this reserve only covers abandoned preparations.
     const MAX_PATH_BLOB_CACHE = 8;
 
     function rememberPathBlob(cacheKey, url) {
-        if (pathBlobCache.has(cacheKey)) {
-            const previous = pathBlobCache.get(cacheKey);
-            if (previous && previous !== url) { try { URL.revokeObjectURL(previous); } catch {} }
-            pathBlobCache.delete(cacheKey);
-        }
         while (pathBlobCache.size >= MAX_PATH_BLOB_CACHE) {
             const oldestKey = pathBlobCache.keys().next().value;
             const oldestUrl = pathBlobCache.get(oldestKey);
             pathBlobCache.delete(oldestKey);
-            pathObjectUrls = pathObjectUrls.filter((entry) => entry !== oldestUrl);
+
             try { URL.revokeObjectURL(oldestUrl); } catch {}
         }
         pathBlobCache.set(cacheKey, url);
-        pathObjectUrls.push(url);
     }
 
     function releaseFileUrl(url) {
@@ -77,7 +57,7 @@ window.EveAudioflixFsPorts = window.EveAudioflixFsPorts || {};
         for (const [key, cached] of pathBlobCache)
             if (cached === target) { pathBlobCache.delete(key); managed = true; }
         if (!managed) return false;
-        pathObjectUrls = pathObjectUrls.filter((entry) => entry !== target);
+
         try { URL.revokeObjectURL(target); } catch {}
         return true;
     }
@@ -205,22 +185,36 @@ window.EveAudioflixFsPorts = window.EveAudioflixFsPorts || {};
 
     async function fileUrlForPath(localPath) {
         if (!supported() || !localPath) return '';
-        const cacheKey = paths?.key?.(localPath) || String(localPath);
+        const cacheKey = /^fsport:\/\//i.test(localPath) ? String(localPath) : paths?.key?.(localPath) || String(localPath);
         const cached = pathBlobCache.get(cacheKey);
         if (cached) {
             pathBlobCache.delete(cacheKey);
             pathBlobCache.set(cacheKey, cached);
             return cached;
         }
+        if (pendingPaths.has(cacheKey)) return pendingPaths.get(cacheKey);
+        const pending = resolvePathFile(localPath).then(file => {
+            if (!file || pendingPaths.get(cacheKey) !== pending) return '';
+            try {
+                const url = URL.createObjectURL(file);
+                rememberPathBlob(cacheKey, url);
+                return url;
+            } catch { return ''; }
+        }).finally(() => {
+            if (pendingPaths.get(cacheKey) === pending) pendingPaths.delete(cacheKey);
+        });
+        pendingPaths.set(cacheKey, pending);
+        return pending;
+    }
+
+    async function resolvePathFile(localPath) {
         const browserPath = parseBrowserMusicPath(localPath);
         if (browserPath?.segments?.length) {
             const record = await grantedRecord(browserPath.id);
             if (!record) return '';
             try {
                 const handle = await openRelativeFile(record.handle, browserPath.segments);
-                const url = URL.createObjectURL(await handle.getFile());
-                rememberPathBlob(cacheKey, url);
-                return url;
+                return await handle.getFile();
             } catch {
                 return '';
             }
@@ -246,18 +240,14 @@ window.EveAudioflixFsPorts = window.EveAudioflixFsPorts || {};
                 const relative = paths?.relativeAfterFolder?.(localPath, rec.handle.name) || [];
                 let handle = relative.length ? await openRelativeFile(rec.handle, relative) : null;
                 if (!handle) handle = await rec.handle.getFileHandle(file);
-                const url = URL.createObjectURL(await handle.getFile());
-                rememberPathBlob(cacheKey, url);
-                return url;
+                return await handle.getFile();
             } catch { /* not in this folder — keep looking */ }
         }
         for (const rec of ordered) {
             try {
                 const handle = await findFileInTree(rec.handle, file);
                 if (!handle) continue;
-                const url = URL.createObjectURL(await handle.getFile());
-                rememberPathBlob(cacheKey, url);
-                return url;
+                return await handle.getFile();
             } catch { /* unreadable tree - keep looking */ }
         }
         return '';
@@ -294,8 +284,8 @@ window.EveAudioflixFsPorts = window.EveAudioflixFsPorts || {};
 
     // Drop cached track blobs so the next lookup re-resolves (used after a new folder is granted).
     function clearPathCache() {
-        pathObjectUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { } });
-        pathObjectUrls = [];
+        pendingPaths.clear();
+        pathBlobCache.forEach((url) => { try { URL.revokeObjectURL(url); } catch {} });
         pathBlobCache.clear();
     }
 

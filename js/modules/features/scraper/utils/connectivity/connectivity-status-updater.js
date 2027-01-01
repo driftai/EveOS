@@ -21,7 +21,7 @@ const ConnectivityStatusUpdater = {
                 const wasOfflineMode = DirectSearch._offlineMode;
 
                 // Determine offline mode logic
-                DirectSearch._offlineMode = !(connectionStatus.canAccessWikipedia ||
+                DirectSearch._offlineMode = connectionStatus.online === false || !(connectionStatus.canAccessWikipedia ||
                     (connectionStatus.needsCorsProxy && window.CORSProxyManager && CORSProxyManager._functional));
 
                 DirectSearch._functional = true;
@@ -42,9 +42,9 @@ const ConnectivityStatusUpdater = {
         // Update SearchManager
         if (window.SearchManager) {
             try {
-                SearchManager._functional = connectionStatus.canAccessWikipedia ||
-                    connectionStatus.canAccessFandom ||
-                    (window.CORSProxyManager && CORSProxyManager._functional);
+                SearchManager._functional = connectionStatus.online !== false && Boolean(
+                    connectionStatus.canAccessWikipedia || connectionStatus.canAccessFandom ||
+                    (window.CORSProxyManager && CORSProxyManager._functional));
 
                 console.log(`Updated SearchManager._functional to ${SearchManager._functional}`);
             } catch (error) {

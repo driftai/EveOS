@@ -63,8 +63,8 @@ const ConnectivityGoogleUI = {
             // Test direct access first (no JS rendering)
             if (window.ConnectivityGoogleAPI) {
                 try {
-                    await ConnectivityGoogleAPI.testBasicConnectivity();
-                    results.directAccessible = true;
+                    const basic = await ConnectivityGoogleAPI.testBasicConnectivity();
+                    results.directAccessible = basic.accessible;
                 } catch (e) { /* Ignore here, handled in detailed test */ }
             } else {
                 // Fallback if API module missing (shouldn't happen in facade)

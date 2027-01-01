@@ -9,6 +9,7 @@
 
 const ConnectivityCore = {
     _initialized: false,
+    _checkId: 0,
 
     // Test URLs
     _testUrls: {
@@ -59,11 +60,13 @@ const ConnectivityCore = {
      * @param {boolean} isOnline 
      */
     setOnlineStatus: function (isOnline) {
+        ++this._checkId;
         this._connectionStatus.online = isOnline;
         if (!isOnline) {
             this._connectionStatus.canAccessWikipedia = false;
             this._connectionStatus.canAccessFandom = false;
             this._connectionStatus.canAccessGeneral = false;
+            this._connectionStatus.canAccessGoogle = false;
         }
     },
 
@@ -74,7 +77,7 @@ const ConnectivityCore = {
     runTests: async function () {
         // Skip test if we're offline
         if (!navigator.onLine) {
-            this._connectionStatus.online = false;
+            this.setOnlineStatus(false);
             this._connectionStatus.lastCheck = new Date();
             console.log('ConnectivityCore: Test skipped (offline)');
             return this._connectionStatus;
@@ -97,53 +100,28 @@ const ConnectivityCore = {
             console.log('ConnectivityCore: Running on localhost - skipping proxy tests');
         }
 
-        // Test each endpoint
-        try {
-            // Wikipedia test always runs
-            this._connectionStatus.canAccessWikipedia = await this.testUrl(this._testUrls.wikipedia, true);
-            console.log(`Wikipedia API access: ${this._connectionStatus.canAccessWikipedia ? 'Available' : 'Unavailable'}`);
-        } catch (e) {
-            console.warn('Wikipedia connectivity test failed:', e);
-            this._connectionStatus.canAccessWikipedia = false;
+        // Publish one complete result. A newer check or network event supersedes this run.
+        const checkId = ++this._checkId;
+        const next = {};
+        for (const [service, key] of [
+            ['wikipedia', 'canAccessWikipedia'], ['fandom', 'canAccessFandom'],
+            ['general', 'canAccessGeneral'], ['google', 'canAccessGoogle']
+        ]) {
+            const direct = service === 'wikipedia';
+            if (!direct && skipProxyTests) {
+                next[key] = true;
+                continue;
+            }
+            try {
+                next[key] = await this.testUrl(this._testUrls[service], direct);
+            } catch (error) {
+                console.warn(`Connectivity check failed for ${service}:`, error);
+                next[key] = false;
+            }
+            if (this._checkId !== checkId) return this._connectionStatus;
         }
-
-        // Skip proxy-dependent tests when running locally
-        if (!skipProxyTests) {
-            try {
-                this._connectionStatus.canAccessFandom = await this.testUrl(this._testUrls.fandom);
-                console.log(`Fandom access: ${this._connectionStatus.canAccessFandom ? 'Available' : 'Unavailable'}`);
-            } catch (e) {
-                console.warn('Fandom connectivity test failed:', e);
-                this._connectionStatus.canAccessFandom = false;
-            }
-
-            try {
-                this._connectionStatus.canAccessGeneral = await this.testUrl(this._testUrls.general);
-            } catch (e) {
-                this._connectionStatus.canAccessGeneral = false;
-            }
-
-            try {
-                this._connectionStatus.canAccessGoogle = await this.testUrl(this._testUrls.google);
-            } catch (e) {
-                this._connectionStatus.canAccessGoogle = false;
-            }
-        } else {
-            // Assume available for local dev
-            this._connectionStatus.canAccessFandom = true;
-            this._connectionStatus.canAccessGeneral = true;
-            this._connectionStatus.canAccessGoogle = true;
-        }
-
-        // Determine if CORS proxy is needed
-        this._connectionStatus.needsCorsProxy = !skipProxyTests && !(
-            this._connectionStatus.canAccessWikipedia ||
-            this._connectionStatus.canAccessFandom
-        );
-
-        console.log(`CORS proxy needed: ${this._connectionStatus.needsCorsProxy ? 'Yes' : 'No'}`);
-
-        return this._connectionStatus;
+        next.needsCorsProxy = !skipProxyTests && !(next.canAccessWikipedia || next.canAccessFandom);
+        return Object.assign(this._connectionStatus, next);
     },
 
     /**
