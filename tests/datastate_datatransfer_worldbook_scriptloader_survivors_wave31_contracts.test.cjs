@@ -8,46 +8,35 @@ const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function runFileInVm(relPath, extraGlobals = {}) {
-    const abs = path.join(ROOT, relPath);
-    const code = fs.readFileSync(abs, 'utf8');
-    const win = extraGlobals.window || {};
-    const ctx = vm.createContext({
-        console,
-        setTimeout,
-        clearTimeout,
-        URL,
-        TextEncoder,
-        TextDecoder,
-        ...extraGlobals,
-        window: win
-    });
-    ctx.globalThis = ctx;
-    vm.runInContext(code, ctx, { filename: abs });
-    return { ctx, win };
+function execSource(rel, globals) {
+    const file = path.join(ROOT, rel);
+    const sandbox = vm.createContext(Object.assign({ console, setTimeout, clearTimeout, URL, TextEncoder, TextDecoder }, globals));
+    sandbox.globalThis = sandbox;
+    vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
+    return sandbox.window;
 }
 
 test('world-book narration clips and runtime honor ready idempotency guard', () => {
     // world-book.narration.clips.js:L5 — if (clips.ready) return;
-    const clips = runFileInVm('js/modules/features/world-book/world-book.narration.clips.js', {
+    const clipsWin = execSource('js/modules/features/world-book/world-book.narration.clips.js', {
         window: { EveWorldBookNarrationClips: { ready: true, marker: 'preserved' } }
     });
-    assert.equal(clips.win.EveWorldBookNarrationClips.marker, 'preserved');
-    assert.equal(clips.win.EveWorldBookNarrationClips.split, undefined);
+    assert.equal(clipsWin.EveWorldBookNarrationClips.marker, 'preserved');
+    assert.equal(clipsWin.EveWorldBookNarrationClips.split, undefined);
 
     // world-book.narration.runtime.js:L4 — if (runtime.ready) return;
     // Without EveWorldBookNarrationClips, skipping the guard throws on line 6.
-    const runtime = runFileInVm('js/modules/features/world-book/world-book.narration.runtime.js', {
+    const runtimeWin = execSource('js/modules/features/world-book/world-book.narration.runtime.js', {
         window: { EveWorldBookNarrationRuntime: { ready: true, marker: 'kept' } }
     });
-    assert.equal(runtime.win.EveWorldBookNarrationRuntime.marker, 'kept');
-    assert.equal(runtime.win.EveWorldBookNarrationRuntime.snapshot, undefined);
+    assert.equal(runtimeWin.EveWorldBookNarrationRuntime.marker, 'kept');
+    assert.equal(runtimeWin.EveWorldBookNarrationRuntime.snapshot, undefined);
 });
 
 test('backup-mismatch scanner guards null directory handle without invoking listDirectoryEntries', async () => {
     // data-transfer.backup-mismatch-report.scan.js:L66 — if (!handle) return;
     let listed = 0;
-    const scan = runFileInVm('js/modules/features/data-transfer/data-transfer.backup-mismatch-report.scan.js', {
+    const scanWin = execSource('js/modules/features/data-transfer/data-transfer.backup-mismatch-report.scan.js', {
         window: {
             EveDataTransfer: {
                 importParseFsReady: true,
@@ -64,7 +53,7 @@ test('backup-mismatch scanner guards null directory handle without invoking list
             }
         }
     });
-    const out = await scan.win.EveDataTransfer.scanBackupMismatchJsonFiles(null);
+    const out = await scanWin.EveDataTransfer.scanBackupMismatchJsonFiles(null);
     assert.equal(listed, 0, 'null handle must short-circuit before calling listDirectoryEntries');
     assert.equal(out.records.length, 0);
     assert.equal(out.scannedFiles, 0);
@@ -72,8 +61,8 @@ test('backup-mismatch scanner guards null directory handle without invoking list
 
 test('data-state captureFolder scopes knowledge contexts to the captured category', () => {
     // data-state.capture.scoped.captures.js:L339 — applyKnowledgeContexts(state, [normalizedCategory]);
-    const cap = runFileInVm('js/modules/features/data-state/data-state.capture.scoped.captures.js', { window: {} });
-    const factory = cap.win.EveDataStore.CaptureModules.createCaptureScopedCaptureHelpers;
+    const capWin = execSource('js/modules/features/data-state/data-state.capture.scoped.captures.js', { window: {} });
+    const factory = capWin.EveDataStore.CaptureModules.createCaptureScopedCaptureHelpers;
     const filterCalls = [];
     const base = {
         cloneBookmarkFolders: (v) => v,
@@ -167,7 +156,7 @@ test('script-loader emits parallel critical loading and critical-loaded telemetr
         measure: () => ({ duration: 12 }),
         now: () => 12
     };
-    runFileInVm('js/script-loader.js', {
+    execSource('js/script-loader.js', {
         window: win,
         document: doc,
         performance: perf,

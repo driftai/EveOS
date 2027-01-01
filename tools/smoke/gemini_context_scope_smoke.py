@@ -391,6 +391,13 @@ def main():
         "folder overview must count nested children/subFolders and skip malformed non-dict entries",
     )
 
+    import server_modules.eve_state_store_gemini_structure as gemini_structure_facade
+    assert_true(
+        hasattr(gemini_structure_facade, "__all__")
+        and "build_structured_scope" in gemini_structure_facade.__all__,
+        "gemini structure facade must publish __all__ including build_structured_scope",
+    )
+
     print("GEMINI_CONTEXT_SCOPE_SMOKE_OK")
 
 

@@ -369,6 +369,39 @@ class WorldBookRuntimeContractTests(unittest.TestCase):
             rt["world_portal_status"] = orig_status
             rt["WORLD_PORTAL_PROCESS"] = orig_proc
 
+    def test_90_main_entrypoint_guard_executes_main_and_closes_server(self):
+        layer_path = WB_ROOT / "worldbook_runtime" / "layers" / "90_main.py"
+        events = []
+        class FakeDir:
+            def mkdir(self, parents=False, exist_ok=False): events.append("mkdir")
+        class FakeServer:
+            def __init__(self, addr, _h): events.append(("bind", addr))
+            def serve_forever(self): events.append("serve"); raise KeyboardInterrupt()
+            def server_close(self): events.append("close")
+        class FakeParser:
+            def __init__(self, **_k): pass
+            def add_argument(self, *_a, **_k): pass
+            def parse_args(self): return SimpleNamespace(port=8798, host="127.0.0.1", no_browser=True)
+        ns = {
+            "__name__": "__main__", "__file__": str(layer_path),
+            "argparse": SimpleNamespace(ArgumentParser=FakeParser), "CONFIG": {"port": 8766},
+            "DATA_DIR": FakeDir(), "IMPORTS_DIR": FakeDir(), "RECOVERY_UPLOADS_DIR": FakeDir(),
+            "RECOVERY_ROLLBACKS_DIR": FakeDir(), "RECOVERY_TEMP_DIR": FakeDir(), "NARRATION_DOCUMENTS_DIR": FakeDir(),
+            "reconcile_reader_restore": lambda: events.append("reconcile"),
+            "cleanup_recovery_staging": lambda: events.append("cleanup"),
+            "mimetypes": SimpleNamespace(add_type=lambda *a: events.append(("mime", a))),
+            "save_config": lambda: events.append("save_config"),
+            "ThreadingHTTPServer": FakeServer, "WorldBookHandler": object,
+            "threading": SimpleNamespace(Timer=lambda *_a: SimpleNamespace(start=lambda: None)),
+            "webbrowser": SimpleNamespace(open=lambda *_a: None),
+            "restore_world_portal_desired_state_async": lambda: events.append("restore_portal"),
+            "stop_world_portal": lambda persist=False: events.append(("stop_portal", persist)),
+        }
+        exec(compile(layer_path.read_text(encoding="utf-8"), str(layer_path), "exec"), ns)
+        self.assertIn(("bind", ("127.0.0.1", 8798)), events)
+        self.assertIn("close", events)
+        self.assertIn(("stop_portal", False), events)
+
 
 if __name__ == "__main__":
     unittest.main()

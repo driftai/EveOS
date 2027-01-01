@@ -91,3 +91,12 @@ class PinnedScorecardImpactTests(unittest.TestCase):
             source.write_text('uncommitted = True\n',encoding='utf-8')
             with self.assertRaisesRegex(ValueError,'requires a clean candidate checkout'):
                 pinned_scorecard_impact(repo,old,pair)
+
+    def test_cli_help_entrypoint_exposes_scorecard_pair_flag(self):
+        import os, subprocess, sys
+        script = Path(__file__).resolve().with_name('pinned_scorecard_impact.py')
+        env = dict(os.environ, PYTHONPATH=str(script.parent))
+        proc = subprocess.run([sys.executable, '-B', str(script), '--help'],
+                              capture_output=True, text=True, env=env, timeout=15)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn('--scorecard-pair', proc.stdout)
