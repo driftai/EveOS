@@ -273,8 +273,8 @@ async function probeProgressDispatch(browser) {
 
 async function probeFrontendPageAndQueueIsolation(browser) {
     const page = await browser.newPage();
-    const source = (name, pathName) => fs.readFileSync(process.env.PIANO_PRE_FIX
-        ? path.join(process.env.PIANO_PRE_FIX, name) : path.join(repo, pathName), 'utf8');
+    const sourcePath = (name, pathName) => process.env.PIANO_PRE_FIX
+        ? path.join(process.env.PIANO_PRE_FIX, name) : path.join(repo, pathName);
     try {
         await page.setContent('<main id="host"><div data-piano-frontend><header class="piano-frontend-header"></header></div></main>'
             + '<ol class="audioflix-provider-queue-list"><li>First</li><li>Second</li></ol>');
@@ -288,9 +288,9 @@ async function probeFrontendPageAndQueueIsolation(browser) {
                 return query(selector);
             };
         });
-        await page.addScriptTag({ type: 'module', content: source('sheet_progress.js', 'tools/Piano-Auto-Player/web/sheet_progress.js') });
+        await page.addScriptTag({ type: 'module', path: sourcePath('sheet_progress.js', 'tools/Piano-Auto-Player/web/sheet_progress.js') });
         await page.waitForFunction(() => window.PianoSheetProgressProjection);
-        await page.addScriptTag({ content: source('audioflix.queue.reorder.js', 'js/modules/features/audioflix/audioflix.queue.reorder.js') });
+        await page.addScriptTag({ path: sourcePath('audioflix.queue.reorder.js', 'js/modules/features/audioflix/audioflix.queue.reorder.js') });
         await page.addScriptTag({ path: path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.media.js') });
         const result = await page.evaluate(async () => {
             window.EveAudioflixPianoFrontend.mount(document.querySelector('#host'));
@@ -351,7 +351,7 @@ async function probeUnchangedLibraryRefresh(browser) {
         </script>`}));
         await page.goto('http://127.0.0.1:8765/piano-test');
         const pathName = process.env.PIANO_LIBRARY_BEFORE || path.join(repo, 'js/modules/features/audioflix/audioflix.piano.frontend.js');
-        await page.addScriptTag({ content: fs.readFileSync(pathName, 'utf8') });
+        await page.addScriptTag({ path: pathName });
         await page.evaluate(() => {
             window.listReplies = 0;
             window.cacheWrites = 0;

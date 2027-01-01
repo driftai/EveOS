@@ -4,7 +4,8 @@ const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
 const root = path.resolve(__dirname, '../..');
-const code = fs.readFileSync(path.join(root, 'js/modules/features/audioflix/audioflix.native.provider-capture.js'), 'utf8');
+const filename = path.join(root, 'js/modules/features/audioflix/audioflix.native.provider-capture.js');
+const code = fs.readFileSync(filename, 'utf8');
 async function exercise(isFile) {
   const calls = [];
   const location = isFile
@@ -31,7 +32,7 @@ async function exercise(isFile) {
       : {ok:true,deviceId:'sd:7',rendererRunning:true}};
   };
   const ctx = {window,document,fetch,AbortController,URL,Date,setTimeout,clearTimeout,console};
-  vm.createContext(ctx);vm.runInContext(code,ctx);
+  vm.createContext(ctx);vm.runInContext(code,ctx, { filename });
   const api=window.EveAudioflixNativeProviderCapture;
   const started=await api.start({source:'provider-tab'});
   assert.equal(started.deviceId,'sd:7');

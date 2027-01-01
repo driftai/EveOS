@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const repo = process.argv[2] || path.resolve(__dirname, '..', '..');
-const waveformSource = fs.readFileSync(path.join(repo,'js/modules/features/audioflix/audioflix.audio.waveform.js'),'utf8');
-const layerSource = fs.readFileSync(path.join(repo,'js/modules/features/audioflix/audioflix.audio.layers.js'),'utf8');
-const providerLayerSource = fs.readFileSync(path.join(repo,'js/modules/features/audioflix/audioflix.audio.provider-layers.js'),'utf8');
+function loadAudioModule(name) {
+ const filename = path.resolve(repo, 'js/modules/features/audioflix', name);
+ vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
+}
 class FakeNode {
   constructor(){this.connections = new Set();this.gain={value:1};this.fftSize=1024;}
   connect(node){this.connections.add(node);return node;}
@@ -46,12 +47,12 @@ const win={
 };
 const context=vm.createContext({window:win, Audio:FakeAudio, console, WeakMap, WeakSet, Set, Map, Date, Number, Math, Promise, Uint8Array, setTimeout,
  CustomEvent:class{constructor(type,init){this.type=type;this.detail=init.detail;}}});
-vm.runInContext(waveformSource,context,{filename:'waveform.js'});
+loadAudioModule('audioflix.audio.waveform.js');
 let main=new FakeAudio();
 const wave=win.EveAudioflixAudioWaveform.createController(()=>main);
 win.EveAudioflixAudio={getWaveformController:()=>wave};
-vm.runInContext(providerLayerSource,context,{filename:'provider-layers.js'});
-vm.runInContext(layerSource,context,{filename:'layers.js'});
+loadAudioModule('audioflix.audio.provider-layers.js');
+loadAudioModule('audioflix.audio.layers.js');
 let sharedCount=0;
 const ctl=win.EveAudioflixAudioLayers.createController({
  state:()=>({preferredSinkId:''}),dispatch:()=>{}, shouldPreferUrl:()=>true,

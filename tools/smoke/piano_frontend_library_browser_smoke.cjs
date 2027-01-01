@@ -7,7 +7,13 @@ const { chromium } = require('playwright');
 const { opaqueRealAppTest } = require('./lib/piano_frontend_library_real_app.cjs');
 const { testPianoRetention } = require('./lib/piano_frontend_retention_browser.cjs');
 const repo = path.resolve(__dirname, '../..');
-const read = p => fs.readFileSync(path.join(repo, p), 'utf8');
+const read = p => {
+  const file = path.join(repo, p);
+  const source = fs.readFileSync(file, 'utf8');
+  // Keep Playwright's path label when a shared frame fixture needs the script text.
+  return p.startsWith('js/modules/features/audioflix/') && p.endsWith('.js')
+    ? source + '\n//# sourceURL=' + file : source;
+};
 const ui = read('js/modules/features/audioflix/audioflix.piano.ui.js');
 const views = read('js/modules/features/audioflix/audioflix.piano.views.js');
 const frontend = read('js/modules/features/audioflix/audioflix.piano.frontend.js');
