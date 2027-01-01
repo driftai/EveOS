@@ -13,6 +13,8 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
         publicUrl: '', exposureMode: 'local', appVersion: '',
         message: 'Checking Piano Auto Player...'
     };
+    let refreshId = 0;
+    let launchId = 0;
     let launchPollTimer = 0;
     let launchPollDeadline = 0;
     let unavailableSince = 0;
@@ -108,8 +110,11 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
     }
 
     async function refresh() {
+        if (state.busy) return { ...state };
+        const id = ++refreshId;
         const wasRunning = state.running === true;
         const [managed, direct, exposure] = await Promise.all([findController(), directStatus(), sharedExposure()]);
+        if (id !== refreshId) return { ...state };
         if (managed) {
             unavailableSince = 0;
             apply(managed.payload, managed.baseUrl);
@@ -183,8 +188,9 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
         launchPollTimer = 0;
     }
 
-    async function pollLaunch() {
-        stopLaunchPolling();
+    async function pollLaunch(id) {
+        if (id !== launchId) return;
+        launchPollTimer = 0;
         if (Date.now() >= launchPollDeadline) {
             state.phase = 'stopped';
             state.message = 'No Piano runtime was detected yet. Press Start when you are ready to choose a mode.';
@@ -192,6 +198,8 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
             return;
         }
         const managed = await findController();
+        if (id !== launchId) return;
+        ++refreshId;
         if (managed) {
             apply(managed.payload, managed.baseUrl);
             if (state.running) {
@@ -202,11 +210,14 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
         state.phase = 'selecting';
         state.message = 'Choose Piano exposure mode in the opened terminal.';
         publish();
-        launchPollTimer = setTimeout(pollLaunch, 900);
+        launchPollTimer = setTimeout(() => pollLaunch(id), 900);
     }
 
     async function setRunning(enabled) {
         if (state.busy) return { ...state };
+        ++refreshId;
+        ++launchId;
+        stopLaunchPolling();
         state.busy = true;
         state.phase = enabled ? 'selecting' : 'stopping';
         state.message = enabled ? 'Opening Piano selective boot...' : 'Stopping Piano Auto Player...';
@@ -223,9 +234,7 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
                 state.phase = 'selecting';
                 state.message = payload.message || 'Choose Localhost, LAN, or Cloudflare Router in the Piano terminal.';
                 launchPollDeadline = Date.now() + 90_000;
-                void pollLaunch();
-            } else if (!enabled) {
-                stopLaunchPolling();
+                void pollLaunch(launchId);
             }
             publish();
             return { ...state };
@@ -242,6 +251,7 @@ window.EveAudioflixPiano = window.EveAudioflixPiano || {};
 
     async function openSetup() {
         if (state.busy) return { ...state };
+        ++refreshId;
         state.busy = true;
         state.message = 'Opening Piano setup...';
         publish();

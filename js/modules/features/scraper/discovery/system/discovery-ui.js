@@ -63,8 +63,8 @@ DiscoveryUI.highlightSearchTerms = function (text, searchTerm) {
     if (window.DUIUtils) {
         return DUIUtils.highlightSearchTerms(text, searchTerm);
     } else {
-        console.warn('DiscoveryUI: DUIUtils not loaded, returning original text');
-        return text || '';
+        console.warn('DiscoveryUI: DUIUtils not loaded, returning escaped text');
+        return DiscoveryUI.highlightSearchTerms.escapeHtml(String(text ?? ''));
     }
 };
 

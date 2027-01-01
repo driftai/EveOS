@@ -11,69 +11,71 @@ const DUIResults = {};
  * @param {string} searchTerm - The search term
  */
 DUIResults.renderGoogleSearchResults = function (results, container, searchTerm) {
-    if (!results || !container) return;
+    if (!Array.isArray(results) || !container) return;
+    const targetContainer = container.querySelector('.google-search-results-container.fandom-results') || container;
+    targetContainer.querySelectorAll(':scope > .google-result').forEach(row => row.remove());
 
-    // Find the correct container for Fandom results
-    const fandomContainer = container.classList.contains('fandom-results') ?
-        container :
-        document.querySelector('.google-search-results-container.fandom-results');
-
-    // Use fandom container if available, otherwise use provided container
-    const targetContainer = fandomContainer || container;
+    const communities = [];
+    for (const item of results) {
+        if (typeof item?.domain !== 'string') continue;
+        const domain = item.domain.trim();
+        try {
+            const url = new URL(/^https?:\/\//i.test(domain) ? domain : 'https://' + domain);
+            if (!url.hostname.endsWith('.fandom.com') || url.hostname === 'www.fandom.com' ||
+                url.username || url.password || url.port) continue;
+            url.protocol = 'https:';
+            communities.push({ item, url });
+        } catch { /* Ignore a malformed provider row without losing other results. */ }
+    }
+    const setLabel = (element, value) => {
+        if (typeof window.DUIUtils?.highlightSearchTerms === 'function') {
+            element.innerHTML = window.DUIUtils.highlightSearchTerms(value, searchTerm);
+        } else {
+            element.textContent = value;
+        }
+    };
 
     // Update search stats
     const statsEl = targetContainer.querySelector('.google-search-stats');
     if (statsEl) {
         const randomMs = Math.floor(Math.random() * 900) + 100;
-        statsEl.textContent = `About ${results.length} results (0.${randomMs} seconds)`;
+        statsEl.textContent = `About ${communities.length} results (0.${randomMs} seconds)`;
     }
 
     // For each result, create a Google-like search result
-    results.forEach(result => {
+    communities.forEach(({ item: result, url }) => {
         const resultElement = document.createElement('div');
         resultElement.className = 'google-result';
 
-        // Format URL
-        let displayUrl = result.domain || '';
-        if (!displayUrl.startsWith('https://')) {
-            displayUrl = 'https://' + displayUrl;
-        }
-
-        // Create trimmed URL display format
-        let urlObj;
-        let hostname = '';
-        let pathDisplay = '';
-
-        try {
-            urlObj = new URL(displayUrl);
-            hostname = urlObj.hostname;
-            pathDisplay = urlObj.pathname === '/' ? '' : urlObj.pathname;
-        } catch (e) {
-            hostname = displayUrl;
-        }
-
-        // Create URL line with breadcrumb format
+        const displayUrl = url.href === url.origin + '/' ? url.origin : url.href;
         const urlLine = document.createElement('div');
         urlLine.className = 'google-result-url';
-        urlLine.innerHTML = `
-            <img src="${window.EveFaviconUtils && typeof window.EveFaviconUtils.getBestEffortSrc === 'function' ? window.EveFaviconUtils.getBestEffortSrc(hostname, 32) : ''}" class="google-result-favicon" onerror="this.style.display='none'">
-            <span class="google-site-url">${hostname}</span>
-            <span class="google-url-path">${pathDisplay}</span>
-        `;
+        const icon = document.createElement('img');
+        icon.className = 'google-result-favicon';
+        icon.onerror = () => { icon.style.display = 'none'; };
+        const src = window.EveFaviconUtils?.getBestEffortSrc?.(url.hostname, 32);
+        if (src) icon.src = src;
+        else icon.hidden = true;
+        const site = document.createElement('span');
+        site.className = 'google-site-url';
+        site.textContent = url.hostname;
+        const path = document.createElement('span');
+        path.className = 'google-url-path';
+        path.textContent = url.pathname === '/' ? '' : url.pathname;
+        urlLine.append(icon, site, path);
 
         // Create title with highlighting
         const resultTitle = document.createElement('a');
         resultTitle.className = 'google-result-title';
         resultTitle.href = displayUrl;
         resultTitle.target = '_blank';
-        // Use DUIUtils for highlighting
-        const highlightFn = (window.DUIUtils && DUIUtils.highlightSearchTerms) ? DUIUtils.highlightSearchTerms : (t) => t;
-        resultTitle.innerHTML = highlightFn(result.name || result.domain, searchTerm);
+        resultTitle.rel = 'noopener noreferrer';
+        setLabel(resultTitle, result.name || url.hostname);
 
         // Create description with highlighting
         const resultDesc = document.createElement('div');
         resultDesc.className = 'google-result-description';
-        resultDesc.innerHTML = highlightFn(result.description || 'Fandom community wiki page', searchTerm);
+        setLabel(resultDesc, result.description || 'Fandom community wiki page');
 
         // Create sidebar with site links if available
         const sidelinks = document.createElement('div');
@@ -88,8 +90,9 @@ DUIResults.renderGoogleSearchResults = function (results, container, searchTerm)
         const randomPages = commonPages.sort(() => 0.5 - Math.random()).slice(0, 2);
         randomPages.forEach(page => {
             const link = document.createElement('a');
-            link.href = `${displayUrl}/wiki/${page}`;
+            link.href = `${url.origin}/wiki/${page}`;
             link.target = '_blank';
+            link.rel = 'noopener noreferrer';
             link.textContent = page;
             sidelinks.appendChild(link);
         });
@@ -107,7 +110,7 @@ DUIResults.renderGoogleSearchResults = function (results, container, searchTerm)
         const addButton = document.createElement('button');
         addButton.className = 'google-result-add-btn';
         addButton.innerHTML = '+ Add to collection';
-        addButton.dataset.domain = result.domain;
+        addButton.dataset.domain = url.hostname;
         addButton.dataset.name = result.name || '';
         addButton.dataset.url = displayUrl;
         addButton.dataset.description = result.description || '';

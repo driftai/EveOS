@@ -1,41 +1,14 @@
 'use strict';
-const { test, before, after } = require('node:test');
+const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { chromium } = require('playwright');
+const { fixture } = require('./helpers/scraper_browser_fixture.cjs');
 
-let browser;
-before(async () => { browser = await chromium.launch(); });
-after(async () => browser?.close());
-
-const root = 'js/modules/features/scraper/';
 const discovery = ['utils/event-manager/em-input', 'utils/event-manager/em-discovery', 'search/discovery-broker/sdb-ui',
     ...['wd-core', 'wd-search', 'wd-mode-direct', 'wd-mode-server', 'wd-media', 'wd-enhancer', 'wikipedia-discovery']
         .map(file => 'discovery/wikipedia-internal/' + file)];
 const status = ['status-data-components/sd-preferences', 'status-data-components/sd-formatting',
     'status-data-components/sd-collector', 'status-data', 'status-error-manager', 'status-templates',
     'status-html-generator', 'status-view', 'status-ui', 'ui-module-status'].map(file => 'ui/module-status/' + file);
-
-async function fixture(t, scripts, markup) {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(3500);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
-    const files = new Map(scripts.map(name => ['/' + root + name + '.js', path.resolve(__dirname, '..', root, name + '.js')]));
-    await page.route('**/*', route => {
-        const url = new URL(route.request().url());
-        if (url.origin !== 'http://127.0.0.1') return route.abort();
-        if (url.pathname === '/') return route.fulfill({
-            contentType: 'text/html',
-            body: markup + [...files.keys()].map(src => '<script src="' + src + '"></script>').join(''),
-        });
-        if (!files.has(url.pathname)) return route.abort();
-        return route.fulfill({ path: files.get(url.pathname), contentType: 'text/javascript' });
-    });
-    await page.goto('http://127.0.0.1/');
-    return page;
-}
 
 async function panel(t) {
     const page = await fixture(t, [...status, 'utils/event-manager/em-input'],

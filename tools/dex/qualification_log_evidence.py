@@ -297,12 +297,12 @@ _MONITOR_EVENT_BUS = {**_GRID_EVENT_BUS, 'js/config/manifest/scripts.parts/11-sc
 _STATUS_EVENT_BUS = {**_MONITOR_EVENT_BUS,
     'js/config/manifest/scripts.parts/11-scraper.core.js':'712453c778bec0445e1b57f6860f660050f9a84a',
     'js/config/manifest/scripts.parts/11-scraper.search.js':'9afbac6bbbd949efbb85ab23daa5bd2dc1a8bc21'}
-EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, _GRID_EVENT_BUS, _MONITOR_EVENT_BUS, _STATUS_EVENT_BUS)
+EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, _GRID_EVENT_BUS, _MONITOR_EVENT_BUS, _STATUS_EVENT_BUS,
+    {**_STATUS_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.search.js':'402afbdc6d682297a2aabb2942bca6486a55b42c'})
 EVENT_BUS_DERIVED = frozenset({EVENT_BUS_ARGV[1], _DESKTOP_EXECUTION, _DESKTOP_COLLECTOR})  # owner-retired pins (2026-12-24): checked against Git at head
 def event_bus_owner_generation(exact):
     return (any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)
             or (all(exact.get(p,{}).get('oid')==o for p,o in _MERGED_EVENT_BUS.items() if p not in EVENT_BUS_DERIVED) and all(re.fullmatch(r'[0-9a-f]{40}',str(exact.get(p,{}).get('oid'))) for p in EVENT_BUS_DERIVED)))
-
 EVENT_BUS_READERS = ('tools/dex/qualification_log_evidence.py','tools/dex/qualification_evidence.py',
                      'tools/dex/role_obligations.py','tools/dex/named_case_evidence.py','tools/dex/cohort_populations.py','tools/dex/producer_methods.py','tools/qualification/eveos_qualification_manifest.py',
                      'tools/qualification/eveos_timed_qualification.py','tools/qualification/eveos_affected_selection.py',

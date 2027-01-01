@@ -77,7 +77,8 @@ def _fixed(graph):
 _URD_GRID_GRAPH = {**_DISCOVERY_GRAPH, 'tools/dex/qualification_log_evidence.py': '5791b46e34a283e43633e41f64cd1217c6250749'}
 _MONITOR_GRAPH = {**_URD_GRID_GRAPH, 'tools/dex/qualification_log_evidence.py': '7ace3bac66a671d0754f45fbb2f57315bccd7033'}
 _STATUS_GRAPH = {**_MONITOR_GRAPH, 'tools/dex/qualification_log_evidence.py': '58e62be46bdaa598ac41952fb31d76f751923b6d'}
-OWNERS = _fixed(_STATUS_GRAPH)
+_RESULTS_GRAPH = {**_STATUS_GRAPH, 'tools/dex/qualification_log_evidence.py': '477ffac23db69e82e5abe26836bd860d341ab01b'}
+OWNERS = _fixed(_RESULTS_GRAPH)
 
 
 def asset_owner_generation(objects):
@@ -85,7 +86,7 @@ def asset_owner_generation(objects):
              'tools/dex/qualification_log_evidence.py':'ae7668022735901da52690ae160674efcc101026'}
     visible = {**_PREVIOUS, 'tools/smoke/eveos_profile_runner.mjs':'ecc05b74f90493172af7a22b0fd4e2338a7040bc',
                'tools/dex/qualification_log_evidence.py':'8485e78866fc2dfb0171e9e8d2a480440050477e'}
-    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _fixed(_MONITOR_GRAPH), _fixed(_URD_GRID_GRAPH), _fixed(_DISCOVERY_GRAPH), _fixed(_FAST_ASSET_GRAPH), _DERIVED_PRODUCERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
+    return any(all(objects.get(p)==oid for p,oid in pins.items()) for pins in (OWNERS, _fixed(_STATUS_GRAPH), _fixed(_MONITOR_GRAPH), _fixed(_URD_GRID_GRAPH), _fixed(_DISCOVERY_GRAPH), _fixed(_FAST_ASSET_GRAPH), _DERIVED_PRODUCERS, _PROPORTIONAL, _BEFORE_PROPORTIONAL, _EXTERNAL_ISSUANCE, _CELL_ADVISORY, _CONVERGED, _PREVIOUS, visible, prior))
 
 READER = 'tools/dex/current_asset_audit.py'
 NAME = 'asset-version-audit'

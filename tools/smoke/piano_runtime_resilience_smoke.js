@@ -48,8 +48,11 @@ async function main() {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><body></body></html>');
-    await page.addScriptTag({ content: resume });
+    await page.route('**/*', route => route.request().url() === 'http://127.0.0.1:8765/'
+      ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' })
+      : route.abort());
+    await page.goto('http://127.0.0.1:8765/');
+    await page.addScriptTag({ path: resumePath });
     const resumeSignals = await page.evaluate(async () => {
       const reasons = [];
       window.addEventListener('eve:app-resume', event => reasons.push(event.detail?.reason));
@@ -81,7 +84,7 @@ async function main() {
         throw new TypeError('synthetic unavailable endpoint');
       };
     });
-    await page.addScriptTag({ content: client });
+    await page.addScriptTag({ path: clientPath });
     const online = await page.evaluate(() => window.EveAudioflixPiano.refresh());
     assert(online.running === true && online.phase === 'running', 'online fixture must establish the running baseline');
     assert(await page.evaluate(() => !window.__pianoRequests.some(url => url.includes(':8765/api/piano-player/status'))),
@@ -98,10 +101,114 @@ async function main() {
       try { return await window.EveAudioflixPiano.refresh(); } finally { Date.now = realNow; }
     });
     assert(expired.running === false && expired.phase === 'unavailable', 'a sustained outage must still converge to stopped');
+    const result = await checkLifecycle(page);
+    assert(result.refreshSafe, 'a late refresh must not overwrite a newer stopped status');
+    assert(result.stopSafe, 'a pending launch poll must not revive Piano after Stop');
+    assert(result.writes.map(row => row[0]).join(',') === ['launch', 'stop', 'setup', 'setup']
+      .map(op => '/api/piano-player/' + op).join(','), 'busy starts must be coalesced');
+    assert(result.writes.every(([, method, body]) => method === 'POST' && body === '{}'), 'lifecycle writes must use JSON POST');
+    assert(result.setup && result.error === 'fixture setup failed' && !result.busy, 'setup failures must release busy state');
+    assert(result.local.running && result.local.directAvailable && !result.local.controllerAvailable &&
+      result.local.appVersion === 'standalone', 'standalone availability requires a branded Piano identity');
+    assert(result.publicState.phase === 'shared' && result.publicState.url === 'https://piano.fixture.invalid/' &&
+      !result.publicState.directAvailable, 'a shared-only workspace uses its advertised URL');
+    await page.addScriptTag({ path: uiPath });
+    const engine = await page.evaluate(async () => {
+      const ui = window.EveAudioflixPianoUi;
+      window.EveAudioflixState = { getSnapshot: () => ({ nativeBridgeEnabled: true, nativeOutputId: 'sd:fixture' }) };
+      window.EveAudioflixPianoNative = { ready: true, snapshot: () => ({ sessionId: 'active' }) };
+      const active = ui.engineChoice();
+      const blocked = await ui.chooseEngine(false);
+      window.EveAudioflixPianoNative.snapshot = () => ({});
+      const changed = await ui.chooseEngine(false);
+      const selected = ui.engineChoice().selected;
+      const toggled = await ui.handleAction({ dataset: { afAction: 'piano-native-mode-toggle' } });
+      return { active, blocked, changed, selected, toggled, after: ui.engineChoice().selected };
+    });
+    assert(engine.active.attached && engine.active.available && !engine.blocked.ok, 'attached native session must keep its engine');
+    assert(engine.changed.ok && engine.selected === 'browser', 'a stopped session permits browser playback');
+    assert(engine.toggled.handled && engine.after === 'server', 'native mode toggle must restore server preference');
   } finally {
     await browser.close();
   }
-  console.log('PIANO_RUNTIME_RESILIENCE_SMOKE_OK tests=23');
+  console.log('PIANO_RUNTIME_RESILIENCE_SMOKE_OK tests=35');
+}
+
+async function checkLifecycle(page) {
+  return page.evaluate(async () => {
+    const api = window.EveAudioflixPiano;
+    const changes = [], writes = [];
+    window.addEventListener('eve:audioflix-piano-status', e => changes.push(e.detail.phase));
+    const controller = 'http://127.0.0.1:9082';
+    const reply = (data, status = 200) => new Response(JSON.stringify(data), { status });
+    const running = { running: true, state: 'running', appVersion: 'first' };
+    const stopped = { running: false, state: 'stopped' };
+    let blockNext, pending, available = true, standalone = false, shared = false, setupFails = false;
+    function hold() {
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      const started = new Promise(resolve => { blockNext = () => { resolve(); return held; }; });
+      return { started, release: () => release({ ok: true, json: async () => running }) };
+    }
+    window.fetch = async (url, opts) => {
+      const { origin, pathname } = new URL(url);
+      if (origin === controller && available) {
+        if (pathname === '/api/status') return reply({ ok: true, service: 'eveos-control-plane' });
+        if (pathname === '/api/piano-player/status') {
+          if (blockNext) {
+            const start = blockNext;
+            blockNext = null;
+            return start();
+          }
+          return reply(stopped);
+        }
+        writes.push([pathname, opts.method, opts.body]);
+        if (pathname.endsWith('/stop')) return reply(stopped);
+        if (pathname.endsWith('/setup')) return setupFails
+          ? reply({ message: 'fixture setup failed' }, 503) : reply({ ...stopped, setupAvailable: true });
+        if (pathname.endsWith('/launch')) {
+          pending = hold();
+          return reply({ ...stopped, launchPrompt: true });
+        }
+      }
+      if (standalone && origin === 'http://127.0.0.1:8771')
+        return reply({ service: 'piano-auto-player', ok: true, appVersion: 'standalone' });
+      if (shared && origin === location.origin)
+        return reply({ service: 'eveos-local-server', exposures: { piano: {
+          active: true, mode: 'lan', publicUrl: 'https://piano.fixture.invalid/'
+        } } });
+      throw Error('offline');
+    };
+    const old = hold();
+    const first = api.refresh();
+    await old.started;
+    await api.refresh();
+    const beforeLate = changes.length;
+    old.release();
+    const late = await first;
+    const refreshSafe = !late.running && !api.state.running && changes.length === beforeLate;
+
+    const starting = api.start();
+    await api.start();
+    await starting;
+    await pending.started;
+    await api.stop();
+    const afterStop = changes.length;
+    pending.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const stopSafe = !api.state.running && api.state.phase === 'stopped' && changes.length === afterStop;
+    const setup = await api.setup();
+    setupFails = true;
+    const failure = await api.setup();
+    available = false;
+    standalone = true;
+    const local = await api.refresh();
+    standalone = false;
+    shared = true;
+    const publicState = await api.refresh();
+    return { refreshSafe, stopSafe, writes, setup: setup.setupAvailable,
+      error: failure.message, busy: api.state.busy, local, publicState };
+  });
 }
 
 function assert(condition, message) {

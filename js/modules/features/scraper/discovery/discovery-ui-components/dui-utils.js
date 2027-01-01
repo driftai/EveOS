@@ -11,7 +11,8 @@ const DUIUtils = {};
  * @returns {string} - Highlighted HTML
  */
 DUIUtils.highlightSearchTerms = function (text, searchTerm) {
-    if (!text || !searchTerm) return text || '';
+    const source = String(text ?? '');
+    const query = String(searchTerm ?? '').trim();
 
     // Escape HTML
     const escapeHtml = (unsafe) => {
@@ -23,37 +24,14 @@ DUIUtils.highlightSearchTerms = function (text, searchTerm) {
             .replace(/'/g, "&#039;");
     };
 
-    const escapedText = escapeHtml(text);
-    const terms = searchTerm.toLowerCase().split(' ');
+    if (!query) return escapeHtml(source);
 
-    let highlightedText = escapedText;
-
-    // Highlight exact matches first
-    const exactMatch = new RegExp(`(${escapeHtml(searchTerm)})`, 'gi');
-    highlightedText = highlightedText.replace(exactMatch, '<b>$1</b>');
-
-    // Then highlight individual terms
-    terms.forEach(term => {
-        if (term.length < 3) return; // Skip short terms
-
-        const termRegex = new RegExp(`(${escapeHtml(term)})`, 'gi');
-        // Only replace terms that aren't already highlighted
-        highlightedText = highlightedText.replace(termRegex, (match, p1, offset) => {
-            // Check if this match is already inside a <b> tag
-            const prevText = highlightedText.substring(0, offset);
-            const openTags = (prevText.match(/<b>/g) || []).length;
-            const closeTags = (prevText.match(/<\/b>/g) || []).length;
-
-            // If there are more opening tags than closing tags, we're inside a tag
-            if (openTags > closeTags) {
-                return match;
-            } else {
-                return `<b>${p1}</b>`;
-            }
-        });
-    });
-
-    return highlightedText;
+    // Match the raw text once so a term never matches markup or part of an HTML entity.
+    const terms = new Set([query, ...query.split(/\s+/).filter(word => word.length >= 3)]);
+    const escaped = [...terms].map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return source.split(new RegExp('(' + escaped.join('|') + ')', 'gi'))
+        .map((part, i) => i % 2 ? '<b>' + escapeHtml(part) + '</b>' : escapeHtml(part))
+        .join('');
 };
 
 // Ensure global availability
