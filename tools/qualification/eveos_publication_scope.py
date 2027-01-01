@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 from eveos_qualification_manifest import ROOT
 from eveos_timed_qualification import affected_plan
@@ -144,7 +145,11 @@ def _default_jobs():
 
 
 def _smoke_jobs(pending_count):
-    raw = os.environ.get('EVEOS_SMOKE_JOBS', os.environ.get('EVEOS_GUARDRAIL_JOBS', str(_default_jobs()))).strip()
+    return _guardrail_jobs(pending_count, 'EVEOS_SMOKE_JOBS')
+
+
+def _guardrail_jobs(pending_count, setting='EVEOS_GUARDRAIL_JOBS'):
+    raw = os.environ.get(setting, os.environ.get('EVEOS_GUARDRAIL_JOBS', str(_default_jobs()))).strip()
     try:
         limit = max(1, min(12, int(raw)))
     except ValueError:
@@ -157,15 +162,6 @@ def _can_reuse(fresh):
             and os.environ.get('EVEOS_PUSH_FULL_GUARDRAILS') != '1'
             and os.environ.get('DEX_OBSERVE') != '0'
             and (ROOT / 'tools/dex/check_reuse.py').is_file())
-
-
-def _guardrail_jobs(pending_count):
-    raw = os.environ.get('EVEOS_GUARDRAIL_JOBS', str(_default_jobs())).strip()
-    try:
-        limit = max(1, min(12, int(raw)))
-    except ValueError:
-        limit = _default_jobs()
-    return max(1, min(limit, pending_count))
 
 
 SLOW_HINTS = {
@@ -219,6 +215,8 @@ def run_publication(scripts, *, fresh=False):
     # Longest Processing Time first minimizes parallel makespan across workers.
     pending.sort(key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
     child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if dex_reuse is not None else {})}
+    if fresh:
+        child_env['EVEOS_REQUIRE_FRESH_SMOKES'] = '1'
     witness = dex_reuse.source_witness(ROOT) if (dex_reuse is not None and pending) else None
 
     def execute_one(item):
@@ -284,7 +282,7 @@ def run_publication(scripts, *, fresh=False):
     return 0
 
 
-def run_profile_leaves(scripts, *, fresh=False):
+def run_profile_leaves(scripts, *, fresh=False, affected=False):
     """Run any profile script list with deduplicated direct leaves, in-memory reuse, and safe parallel/serial phases."""
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     evidence = ROOT / 'data/runtime/smoke-results/profile-leaves' / stamp
@@ -292,6 +290,12 @@ def run_profile_leaves(scripts, *, fresh=False):
     observe = os.environ.get('DEX_OBSERVE') != '0' and (ROOT / 'tools/dex/check_reuse.py').is_file()
     use_reuse = observe and not fresh and os.environ.get('DEX_FULL') != '1' and os.environ.get('EVEOS_REQUIRE_FRESH_SMOKES') != '1'
     commands = expand_guardrail_commands(scripts)
+    rows = []
+    if affected:
+        from eveos_dex_gate_passes import DEEP_VM, start_deep, publish_deep_timing, record_deep_leaf
+        rc, commands = start_deep(ROOT, scripts, commands, rows, expand_guardrail_commands, run_publication)
+        if rc:
+            return rc
     dex_reuse, observe_batch, whole_checks = None, None, {}
     if observe:
         dex_dir = str(ROOT / 'tools/dex')
@@ -305,26 +309,32 @@ def run_profile_leaves(scripts, *, fresh=False):
             dex_reuse = observe_batch = None
     reused, pending, blob_cache = 0, [], {}
     for label, argv in commands:
-        if use_reuse and dex_reuse is not None:
+        if use_reuse and dex_reuse is not None and (not affected or tuple(argv) in DEEP_VM):
             key = ' '.join(argv)
             prior = whole_checks.get(key)
             if prior is not None and prior.get('caseImportPolicy') != dex_reuse.CASE_IMPORT_POLICY:
                 prior = dex_reuse.entry(ROOT, argv)
             carry, _, _ = dex_reuse.decide(ROOT, argv, prior=prior, cache=blob_cache)
             if carry:
+                if affected:
+                    rows.append(dict(id=label, seconds=0, exitCode=0, execution='reused'))
                 reused += 1
                 continue
         pending.append((label, argv))
-    parallel_items = sorted([it for it in pending if is_parallel_safe_leaf(it[1])],
-                            key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
-    serial_items = [it for it in pending if not is_parallel_safe_leaf(it[1])]
+    parallel_items, serial_items = [], []
+    for item in pending:
+        (parallel_items if is_parallel_safe_leaf(item[1]) else serial_items).append(item)
+    parallel_items.sort(key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
     child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if use_reuse else {})}
+    if affected:
+        child_env['EVEOS_REQUIRE_FRESH_SMOKES'] = '1'
     witness = dex_reuse.source_witness(ROOT) if (observe and dex_reuse is not None and pending) else None
 
     def execute_one(item):
         label, argv = item
         safe = re.sub(r'[^A-Za-z0-9._-]+', '-', label).strip('-') or 'check'
         log = evidence / f'{safe}.log'
+        started = time.monotonic()
         run_record = None
         if observe and observe_batch is not None and dex_reuse is not None:
             run_record = observe_batch.run_isolated(ROOT, argv, log_path=log, env_extra=child_env)
@@ -332,6 +342,8 @@ def run_profile_leaves(scripts, *, fresh=False):
         else:
             with log.open('wb') as stream:
                 rc = subprocess.run(argv, cwd=ROOT, env=child_env, check=False, stdout=stream, stderr=subprocess.STDOUT).returncode
+        if affected:
+            record_deep_leaf(ROOT, rows, label, argv, started, rc)
         tail = deque(maxlen=24)
         with log.open(encoding='utf-8', errors='replace') as stream:
             for line in stream:
@@ -341,6 +353,8 @@ def run_profile_leaves(scripts, *, fresh=False):
     failure, completed_runs = None, []
     if parallel_items:
         jobs = _smoke_jobs(len(parallel_items))
+        if affected:
+            jobs = min(4, jobs)  # Leave capacity for concurrent browser subprocesses.
         if jobs == 1:
             for item in parallel_items:
                 label, log, rc, tail, run_record = execute_one(item)
@@ -367,6 +381,8 @@ def run_profile_leaves(scripts, *, fresh=False):
             if rc:
                 failure = (label, log, rc, tail)
                 break
+    if affected:
+        publish_deep_timing(ROOT, rows)
     if failure is not None:
         label, log, rc, tail = failure
         print('EVEOS_PROFILE_LEAVES FAIL', label, log.relative_to(ROOT), file=sys.stderr)
@@ -386,6 +402,7 @@ def run_profile_leaves(scripts, *, fresh=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base')
+    parser.add_argument('--affected-deep', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--guardrails', action='store_true', help='Run test:guardrails with per-check DEX reuse')
     parser.add_argument('--scripts', nargs='+', help='Run arbitrary npm profile scripts as deduplicated direct leaves')
     parser.add_argument('--plan', action='store_true')
@@ -398,7 +415,7 @@ def main():
             par = sum(1 for _, a in expanded if is_parallel_safe_leaf(a))
             print(json.dumps({'scripts': args.scripts, 'total': len(expanded), 'parallelSafe': par, 'serial': len(expanded) - par}, indent=2))
             return 0
-        return run_profile_leaves(args.scripts, fresh=full)
+        return run_profile_leaves(args.scripts, fresh=full, affected=args.affected_deep)
     if args.guardrails:
         if args.plan:
             print(json.dumps({'scripts': ['test:guardrails'], 'commands': [c for c, _ in expand_guardrail_commands(['test:guardrails'])]}, indent=2))

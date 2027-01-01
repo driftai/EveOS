@@ -197,8 +197,15 @@ their key. A missing or corrupt receipt or log forces execution. Reuse
 requires the same key before and after receipt verification. Drift during a
 keyed execution holds the result. Local integrity hashes protect against
 accidental corruption and do not grant release or publication authority.
-Existing broader, browser, security and integration checks require fresh
-execution.
+The affected deep gate always starts with fresh guardrails. For ordinary CLI runs
+it expands the scoped profile through the publication runner, deduplicates exact
+commands, runs independent leaves with up to four workers, then runs shared-resource
+leaves serially. Only reviewed offline Node VM commands in `DEEP_VM` can carry a
+matching DEX pass. Browser, service, security, integration and unknown commands run
+fresh. The deep gate itself executes every time. Its owned child report records
+each command's disposition and timing. Use `npm run qualify:affected:timed -- --fresh`
+to request the original fresh profile. Capture runs, combined profiles, explicit
+serial mode, verify and release retain their own paths.
 
 The timed runner measures process launch and execution, qualification setup
 and report construction, queue waits, summed gate time and dependency critical

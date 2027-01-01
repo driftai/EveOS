@@ -11,6 +11,86 @@ def _git(root, *args):
 
 
 class DexGatePassesTests(unittest.TestCase):
+    def test_affected_deep_only_routes_the_exact_development_profile(self):
+        spec = dict(label='deep', argv=['node', 'tools/smoke/eveos_profile_runner.mjs',
+                                       '--profile', 'deep', '--scoped'], category='integration')
+        def dispatch(**change):
+            return passes.affected(lambda item, path, **options: dict(argv=item['argv']),
+                                   {**spec, **change}, self.root)['argv']
+        with patch.dict(os.environ, {k: '' for k in ('DEX_FULL', 'DEX_OBSERVE', 'NODE_OPTIONS',
+                'NODE_PATH', 'EVEOS_REQUIRE_FRESH_SMOKES', 'EVEOS_SERIAL_PROFILE', 'EVEOS_DEX_CAPTURE_DIR',
+                'DEX_OBSERVE_ROOT', 'EVEOS_PUSH_FULL_GUARDRAILS', 'NODE_V8_COVERAGE')}):
+            routed = dispatch()
+            self.assertIn('--affected-deep', routed)
+            self.assertEqual(routed[routed.index('--scripts') + 1:], json.loads(subprocess.check_output(
+                [*spec['argv'], '--list-scripts'], cwd=passes.ROOT)))
+            for key, value in [('EVEOS_REQUIRE_FRESH_SMOKES', '1'), ('DEX_FULL', '1'),
+                               ('DEX_OBSERVE', '0'), ('NODE_OPTIONS', 'custom'), ('EVEOS_SERIAL_PROFILE', '1'),
+                               ('EVEOS_DEX_CAPTURE_DIR', 'owned')]:
+                with patch.dict(os.environ, {key: value}):
+                    self.assertEqual(dispatch(), spec['argv'])
+            for argv in (spec['argv'] + ['--also-profile', 'ai-control'],
+                         ['node', 'tools/smoke/eveos_profile_runner.mjs', '--profile', 'fast', '--scoped']):
+                self.assertEqual(dispatch(argv=argv), argv)
+            self.assertEqual(dispatch(label='fast'), spec['argv'])
+
+    def test_deep_reuses_only_unchanged_vm_leaves_after_fresh_guardrails(self):
+        import contextlib, io, observe_batch
+        import eveos_publication_scope as pub
+        from unittest.mock import Mock
+        table = {'test:guardrails': 'node guard.js',
+                 'smoke:fixture': 'node guard.js && node tools/smoke/api_cache_ttl_smoke.js && '
+                                  'node tools/smoke/category_action_workspace_scope_smoke.js && node future.js'}
+        (self.root / 'package.json').write_text(json.dumps(dict(scripts=table)))
+        ordered = []
+        def guard(scripts, *, fresh):
+            self.assertTrue(fresh)
+            self.assertEqual(scripts, ['test:guardrails'])
+            ordered.append('guard')
+            return 0
+        def execute(root, argv, *, log_path, env_extra):
+            self.assertEqual(env_extra['EVEOS_REQUIRE_FRESH_SMOKES'], '1')
+            ordered.append(argv[-1])
+            log_path.write_text('fixture')
+            return {'code': fail if argv[-1].endswith('api_cache_ttl_smoke.js') else 0}
+        fail = 0
+        decide = Mock(return_value=(True, 1, []))
+        with patch.object(pub, 'ROOT', self.root), patch.object(pub, 'run_publication', side_effect=guard) as first, \
+             patch.object(passes.check_reuse, 'decide', decide), patch.object(observe_batch, 'run_isolated', execute), \
+             patch.object(observe_batch, 'persist_batch'), patch.object(passes.check_reuse, 'load', return_value={'checks': {}}), \
+             patch.dict(os.environ, DEX_FULL='', EVEOS_REQUIRE_FRESH_SMOKES='', DEX_OBSERVE='1', EVEOS_SMOKE_JOBS='1',
+                        EVEOS_TIMED_CHILD_REPORT_DIR=str(self.root/'nested')), contextlib.redirect_stdout(io.StringIO()) as out:
+            (self.root / 'tools/dex').mkdir(parents=True)
+            (self.root / 'tools/dex/check_reuse.py').touch()
+            self.assertEqual(pub.run_profile_leaves(list(table), affected=True), 0)
+            self.assertEqual(ordered[0], 'guard')
+            self.assertCountEqual(ordered[1:], ['tools/smoke/category_action_workspace_scope_smoke.js', 'future.js'])
+            self.assertEqual(decide.call_count, 1)
+            self.assertEqual(decide.call_args.args[1][-1], 'tools/smoke/api_cache_ttl_smoke.js')
+            self.assertIn('reused=1 ran=2', out.getvalue())
+            report = json.loads(next((self.root/'nested').glob('smoke-profile-deep-*.json')).read_text())
+            self.assertEqual([r['id'] for r in report['results'] if r['execution'] == 'reused'], ['smoke:fixture'])
+            self.assertEqual(len(report['results']), 4)
+            ordered.clear()
+            decide.return_value = (False, 0, ['changed'])
+            self.assertEqual(pub.run_profile_leaves(list(table), affected=True), 0)
+            self.assertIn('tools/smoke/api_cache_ttl_smoke.js', ordered)
+            ordered.clear()
+            decide.reset_mock()
+            self.assertEqual(pub.run_profile_leaves(list(table), affected=True, fresh=True), 0)
+            decide.assert_not_called()
+            self.assertEqual(len(ordered), 4)
+            ordered.clear()
+            fail = 4
+            with patch.object(passes.check_reuse, 'mark_unstable') as invalid, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(pub.run_profile_leaves(list(table), affected=True), 4)
+                invalid.assert_called_once_with(self.root, ['node', 'tools/smoke/api_cache_ttl_smoke.js'], 4)
+            ordered.clear()
+            first.side_effect = None
+            first.return_value = 9
+            self.assertEqual(pub.run_profile_leaves(list(table), affected=True), 9)
+            self.assertEqual(ordered, [])
+
     def test_named_discovery_preserves_native_empty_git_values_between_tests(self):
         # A child owns the destructive mock. Never clear the qualification process environment.
         fixture = """

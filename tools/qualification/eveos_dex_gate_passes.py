@@ -6,7 +6,7 @@ its argv. Next time, a gate whose last result was a pass and whose footprint is 
 a reused PASS without running. A carried verify is never release eligible: `npm run verify -- --fresh`
 or DEX_FULL=1 is the full recheck that runs every gate and refreshes every footprint.
 """
-import os, shutil, sys, time
+import json, os, shutil, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,8 +44,89 @@ def _acquire(result, root, argv, py, js):
         result['observationIssue'] = check_reuse.invalidation_diagnostic(error)
 
 
+# Only direct, reviewed Node VM contracts are eligible inside an affected deep gate.
+# Browser, service, integration, security and unknown commands always execute.
+DEEP_VM = frozenset(('node', f'tools/smoke/{name}_smoke.js') for name in """
+    api_cache_manager api_cache_ttl api_knowledge_grouping api_search_stale_results
+    audioflix_backup_guard audioflix_settings_backup audioflix_group_hierarchy audioflix_bulk_manager
+    audioflix_decode_cache audioflix_group_path_summary audioflix_scope_links audioflix_stream_scheduler audioflix_wpl
+    audioflix_hotkey_lifecycle audioflix_hotkey_durability audioflix_localize_scale
+    gemini_context_data_stream gemini_context_model_budget_matrix gemini_mode2_relay gemini_mode2_text_input
+    gemini_reconnect_memory_gate gemini_reconnect_persistence gemini_model_registry gemini_usage_telemetry
+    gemini_session_resumption gemini_instruction_state gemini_live_model_fallback
+    nebula_folder_backup_links nebula_folder_import_entity_links card_prefix_category_order
+    context_menu_nebula_links edit_history_scoped nebula_json_link nexus_cache_aggregator_pool
+    nexus_orphan_banner_report_shape quick_pins_live_first_context sidebar_deep_group_promotion
+    unidex_identifier_folder_reveal wiki_fandom_cache_richness
+""".split())
+
+
+def _deep_command(spec):
+    if (spec['label'] != 'deep' or spec.get('category') != 'integration'
+            or spec['argv'] != ['node', 'tools/smoke/eveos_profile_runner.mjs', '--profile', 'deep', '--scoped']
+            or spec.get('ownedBrowser') or spec.get('observeEnvironment')
+            or os.environ.get('DEX_OBSERVE') == '0'
+            or any(os.environ.get(k) == '1' for k in ('EVEOS_REQUIRE_FRESH_SMOKES', 'EVEOS_SERIAL_PROFILE',
+                                                      'EVEOS_PUSH_FULL_GUARDRAILS', 'DEX_FULL'))
+            or any(os.environ.get(k) for k in ('NODE_OPTIONS', 'NODE_PATH', 'NODE_V8_COVERAGE',
+                                               'DEX_OBSERVE_ROOT', 'EVEOS_DEX_CAPTURE_DIR'))):
+        return None
+    from eveos_affected_selection import _profile_scripts
+    scripts = _profile_scripts(spec['argv'])
+    scope = ROOT / 'tools/qualification/eveos_publication_scope.py'
+    if (scope.is_file() and isinstance(scripts, list) and scripts[:1] == ['test:guardrails']
+            and all(isinstance(name, str) and name.startswith('smoke:') for name in scripts[1:])):
+        return [sys.executable, '-B', str(scope), '--affected-deep', '--scripts', *scripts]
+
+
+def start_deep(root, scripts, commands, rows, expand, run_guards):
+    """Complete the mandatory guardrail barrier before scheduling independent leaves."""
+    guards = expand(['test:guardrails'])
+    if scripts[:1] != ['test:guardrails'] or not guards or commands[:len(guards)] != guards:
+        raise ValueError('Missing leading deep guardrails')
+    started = time.monotonic()
+    rc = run_guards(['test:guardrails'], fresh=True)
+    rows.append(dict(id='test:guardrails', seconds=round(time.monotonic()-started, 3), exitCode=rc, execution='executed'))
+    if rc:
+        publish_deep_timing(root, rows)
+    return rc, commands[len(guards):]
+
+
+def record_deep_leaf(root, rows, label, argv, started, code):
+    if code and tuple(argv) in DEEP_VM:
+        # A failed batch does not persist its observations. Invalidate any older success now.
+        try:
+            check_reuse.mark_unstable(root, argv, code)
+        except Exception as error:
+            print('DEX_INVALIDATION_WARNING', label, check_reuse.invalidation_diagnostic(error), file=sys.stderr)
+    rows.append(dict(id=label, seconds=round(time.monotonic()-started, 3), exitCode=code, execution='executed'))
+
+
+def publish_deep_timing(root, rows):
+    """Preserve per-command dispositions in the timed gate's owned child report."""
+    from uuid import uuid4
+    directory = os.environ.get('EVEOS_TIMED_CHILD_REPORT_DIR')
+    if not directory:
+        return
+    target = Path(directory).absolute()
+    if not target.is_relative_to(root) or target.resolve() != target:
+        raise ValueError('unowned deep timing directory')
+    target.mkdir(parents=True, exist_ok=True)
+    report = dict(schema='eveos.quiet-child-suite.v1', name='smoke-profile-deep',
+                  ok=all(item['exitCode'] == 0 for item in rows), results=sorted(rows, key=lambda r: r['id']),
+                  totalSeconds=round(sum(item['seconds'] for item in rows), 3))
+    with (target / f'smoke-profile-deep-{uuid4()}.json').open('x', encoding='utf-8') as out:
+        json.dump(report, out)
+
+
 def affected(runner, spec, evidence, **options):
-    """Observe only non-carrying, pure development checks. Never change affected reuse eligibility."""
+    """Only ordinary affected CLI runs reach this adapter. Never carry the deep gate itself."""
+    command = _deep_command(spec)
+    if command:
+        # The batch owns per-leaf freshness. Explicit fresh, capture and owned fast runs stay native.
+        result = runner({**spec, 'argv': command}, evidence, **{**options, 'fresh_nested': False})
+        result['cacheDecision'] = 'Fresh deep gate with per-command DEX decisions in nestedReports'
+        return result
     from eveos_qualification_manifest import DEVELOPMENT_ASSERTION_LEAVES
     commands = {row['label']: ['node', row['entry']] for row in DEVELOPMENT_ASSERTION_LEAVES}
     commands['agents-pointer-contract'] = ['node', '--test', 'tests/eveos_agents_pointer.test.mjs']
