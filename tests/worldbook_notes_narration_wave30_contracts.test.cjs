@@ -46,7 +46,7 @@ function makeEl(tag = 'div', dataset = {}) {
   return node;
 }
 
-test('world-book.notes.workspace: modes, track/untrack, create, open, conflict save, renameHold, links and backups', async () => {
+async function setupWorkspace() {
   const code = fs.readFileSync(path.join(ROOT, 'js/modules/features/world-book/world-book.notes.workspace.js'), 'utf8');
   const storage = new Map();
   const winListeners = new Map();
@@ -139,10 +139,89 @@ test('world-book.notes.workspace: modes, track/untrack, create, open, conflict s
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
     Array, Object, String, Number, Date, Error, Promise,
   };
-  vm.runInNewContext(code, ctx, { filename: 'world-book.notes.workspace.js' });
+  vm.runInNewContext(code, ctx, { filename: path.join(ROOT, 'js/modules/features/world-book/world-book.notes.workspace.js') });
 
   const ws = windowObj.EveWorldBook.notesWorkspace;
   await ws.activate(overlay);
+  return { ws, windowObj, overlay, notesClient, modeBtns, createBtns, copied, winListeners, clientCalls,
+    conflict(value) { writeConflict = value; } };
+}
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+async function openFiles() {
+  const app = await setupWorkspace();
+  await app.overlay.fire('click', { target: app.modeBtns[1] });
+  await turn();
+  await app.ws.openEntry('note.md', 'file');
+  return app;
+}
+
+test('a pending stop-tracking confirmation cannot remove a newly selected location', async () => {
+  const { ws, windowObj, overlay, clientCalls } = await openFiles();
+  let respond;
+  windowObj.showConfirm = () => new Promise(resolve => { respond = resolve; });
+  await overlay.fire('click', { target: makeEl('button', { eveNotesUntrack: '1' }) });
+  await turn();
+  await ws.openReference('spatial', 'second.md');
+  respond(true);
+  await turn();
+  assert.deepEqual(clientCalls.filter(c => c[0] === 'untrack'), []);
+  assert.equal(ws.context().opened.path, 'second.md');
+});
+
+test('a late name prompt cannot create a note in a different root', async () => {
+  const { ws, windowObj, createBtns, clientCalls } = await openFiles();
+  let respond;
+  windowObj.showPrompt = () => new Promise(resolve => { respond = resolve; });
+  await createBtns[0].fire('click');
+  await ws.openReference('spatial', 'new.md');
+  respond('old-folder.md');
+  await turn();
+  assert.deepEqual(clientCalls.filter(c => c[0] === 'create'), []);
+  assert.equal(ws.context().opened.path, 'new.md');
+  assert.equal(createBtns[0].disabled, false);
+});
+
+test('tracking respects discard cancellation and keeps edits made while the service responds', async () => {
+  const { ws, windowObj, overlay, notesClient, clientCalls } = await openFiles();
+  const editor = overlay._bySel.get('[data-eve-notes-editor]');
+  const track = overlay._bySel.get('[data-eve-notes-track]');
+  const input = overlay._bySel.get('[data-eve-notes-track-path]');
+  input.value = 'folder';
+  editor.value = 'draft before confirmation';
+  windowObj.showConfirm = async () => false;
+  await track.fire('click');
+  await turn();
+  assert.equal(clientCalls.filter(c => c[0] === 'track').length, 0);
+  assert.equal(editor.value, 'draft before confirmation');
+  windowObj.showConfirm = async () => true;
+  let finish;
+  notesClient.track = () => new Promise(resolve => { finish = resolve; });
+  await track.fire('click');
+  await turn();
+  editor.value = 'keep these edits';
+  finish({root: {id: 'r2'}});
+  await turn();
+  assert.equal(editor.value, 'keep these edits');
+  assert.equal(ws.context().rootId, 'r1');
+  assert.equal(ws.isDirty(), true);
+  assert.equal(track.disabled, false);
+});
+
+test('a failed workspace refresh leaves the current draft available for recovery', async () => {
+  const { ws, overlay, notesClient } = await openFiles();
+  const editor = overlay._bySel.get('[data-eve-notes-editor]');
+  editor.value = 'still editing';
+  notesClient.workspace = async () => { throw Error('service offline'); };
+  await overlay.fire('click', {target: makeEl('button', {eveNotesRefresh:'1'})});
+  await turn();
+  assert.equal(editor.value, 'still editing');
+  assert.equal(ws.isDirty(), true);
+  assert.match(overlay._bySel.get('[data-eve-notes-status]').textContent, /offline/);
+});
+
+test('world-book.notes.workspace: modes, track/untrack, create, open, conflict save, renameHold, links and backups', async () => {
+  const { ws, overlay, modeBtns, createBtns, copied, winListeners, clientCalls, conflict } = await setupWorkspace();
   ws.focusActive();
   assert.equal(overlay._bySel.get('[data-world-book-notes]')._focused, true);
 
@@ -186,10 +265,10 @@ test('world-book.notes.workspace: modes, track/untrack, create, open, conflict s
 
   // Save conflict prompts reload
   editor.value = 'conflicting edit';
-  writeConflict = true;
+  conflict(true);
   await overlay._bySel.get('[data-eve-notes-save]').fire('click');
   await new Promise((r) => setTimeout(r, 15));
-  writeConflict = false;
+  conflict(false);
 
   // Favorite, copy ref, link note, export/import backup, untrack
   for (const attr of ['eveNotesFavorite', 'eveNotesCopyRef', 'eveNotesLink', 'eveNotesExport', 'eveNotesImport']) {
@@ -210,7 +289,6 @@ test('world-book.notes.workspace: modes, track/untrack, create, open, conflict s
   assert.match(overlay._bySel.get('[data-eve-notes-status]').textContent, /renamed\.md/);
 
   // openReference, resume, untrack, showEntries
-  confirmAnswer = true;
   await ws.openReference('spatial', 'dir/a.md');
   assert.equal(ws.context().mode, 'spatial');
   ws.showEntries([], 'Empty view');
@@ -268,7 +346,7 @@ test('world-book.narration.bridge: settings, queueing, local & remote playback, 
     CustomEvent: FakeCustomEvent,
     WeakSet, Set, Object, String, Number, Math, JSON,
   };
-  vm.runInNewContext(code, ctx, { filename: 'world-book.narration.bridge.js' });
+  vm.runInNewContext(code, ctx, { filename: path.join(ROOT, 'js/modules/features/world-book/world-book.narration.bridge.js') });
 
   const bridge = windowObj.EveWorldBookNarrationBridge;
   const saved = bridge.saveSettings({ engine: 'gemini', browserVoice: 'VoiceA', rate: 5, cacheMb: 9999 });

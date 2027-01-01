@@ -166,20 +166,24 @@ window.EveWorldBook = window.EveWorldBook || {};
             if (one('[data-eve-notes-path]')) one('[data-eve-notes-path]').textContent = currentPath ? currentPath.split('/').join(' › ') : 'Workspace root';
             if (one('[data-eve-notes-up]')) one('[data-eve-notes-up]').disabled = !currentPath;
             renderEntries(); status(`${entries.length} item${entries.length === 1 ? '' : 's'} · changes save to the real file.`);
-        } catch (error) { entries = []; renderEntries(); status(error.message, 'error'); }
+        } catch (error) {
+            if (generation !== listGeneration || requestedRoot !== currentRoot) return;
+            entries = []; renderEntries(); status(error.message, 'error');
+        }
         finally { if (generation === listGeneration) loading = false; }
     }
 
     async function runWorkspaceRefresh(options = {}) {
-        const generation = ++workspaceGeneration, previousRoot = currentRoot;
+        const generation = ++workspaceGeneration, previousRoot = currentRoot, previousMode = modeGeneration;
+        const stale = () => generation !== workspaceGeneration || previousMode !== modeGeneration || previousRoot !== currentRoot;
         const preferredRoot = options.preferredRootId || (options.preserve ? currentRoot : '');
         status('Connecting to EveOS Notes…');
         try {
-            const payload = await ns.notesClient.workspace(); if (generation !== workspaceGeneration) return;
+            const payload = await ns.notesClient.workspace(); if (stale()) return;
             roots = payload.roots || []; lastWorkspaceAt = Date.now(); renderRoots(preferredRoot);
             if (!options.preserve || previousRoot !== currentRoot) currentPath = '';
             await loadList(currentPath);
-        } catch (error) { clearEditor(error.message); status(error.message, 'error'); }
+        } catch (error) { if (!stale()) status(error.message, 'error'); }
     }
 
     function refreshWorkspace(options = {}) {
@@ -278,15 +282,29 @@ window.EveWorldBook = window.EveWorldBook || {};
         return path;
     }
 
+    // A modal or service reply belongs to the location and draft that opened it.
+    function workspaceGuard() {
+        const root = currentRoot, folder = currentPath, view = modeGeneration, note = openGeneration;
+        const editor = one('[data-eve-notes-editor]'), draft = editor?.value;
+        return () => root === currentRoot && folder === currentPath && view === modeGeneration
+            && note === openGeneration && editor?.value === draft;
+    }
+
     async function trackPath() {
         if (trackBusy) return;
         const input = one('[data-eve-notes-track-path]'), button = one('[data-eve-notes-track]'), path = normalizeTrackedPath(input?.value);
         if (!path) { status('Enter a .txt, .md, or folder path first.', 'error'); input?.focus?.(); return; }
-        trackBusy = true; if (button) button.disabled = true; status('Tracking path…');
+        const current = workspaceGuard();
+        trackBusy = true; if (button) button.disabled = true;
         try {
+            if (!(await allowDiscard()) || !current()) return;
+            status('Tracking path…');
             await ensureWorkspaceService({ userInitiated: true });
+            if (!current() || normalizeTrackedPath(input?.value) !== path) return;
             const payload = await ns.notesClient.track(path), rootId = String(payload.root?.id || ''); if (!rootId) throw new Error('Notes did not return the tracked location.');
-            if (input) input.value = ''; modeGeneration += 1; mode = 'files'; write(MODE_KEY, mode); write(ROOT_KEYS.files, rootId); currentRoot = rootId; currentPath = ''; clearEditor(); lastWorkspaceAt = 0;
+            lastWorkspaceAt = 0;
+            if (!current() || normalizeTrackedPath(input?.value) !== path) return;
+            if (input) input.value = ''; modeGeneration += 1; mode = 'files'; write(MODE_KEY, mode); write(ROOT_KEYS.files, rootId); currentRoot = rootId; currentPath = ''; clearEditor();
             await refreshWorkspace({ force: true, preferredRootId: rootId, preserve: true }); status(payload.message || 'Path tracked.', 'success');
         } catch (error) { status(error.message, 'error'); }
         finally { trackBusy = false; if (button) button.disabled = false; }
@@ -294,19 +312,33 @@ window.EveWorldBook = window.EveWorldBook || {};
 
     async function removePath() {
         if (!currentRoot || mode === 'spatial') return;
+        const current = workspaceGuard(), root = currentRoot;
+        if (!(await allowDiscard()) || !current()) return;
         if (!(await confirmAction('Stop tracking this location? No files will be deleted.', { title: 'Stop tracking notes', confirmLabel: 'Stop tracking' }))) return;
-        try { await ns.notesClient.untrack(currentRoot); write(ROOT_KEYS.files, ''); currentRoot = ''; currentPath = ''; lastWorkspaceAt = 0; clearEditor('Tracked location removed. No files were deleted.'); await refreshWorkspace({ force: true }); }
+        if (!current()) return;
+        try {
+            await ns.notesClient.untrack(root);
+            lastWorkspaceAt = 0;
+            if (!current()) return;
+            write(ROOT_KEYS.files, ''); currentRoot = ''; currentPath = '';
+            clearEditor('Tracked location removed. No files were deleted.');
+            await refreshWorkspace({ force: true });
+        }
         catch (error) { status(error.message, 'error'); }
     }
 
     async function createItem(kind) {
         if (createBusy) return;
         if (!currentRoot) { status(mode === 'spatial' ? 'Spatial Notes root is unavailable. Refresh Notes.' : 'Choose a tracked notes location first.', 'error'); return; }
-        const requested = await promptValue(kind === 'folder' ? 'Folder name' : 'Note name (.txt or .md)'); const name = String(requested ?? '').trim(); if (!name) return;
+        const current = workspaceGuard();
         createBusy = true; const buttons = Array.from(overlay?.querySelectorAll('[data-eve-notes-create]') || []); buttons.forEach(button => { button.disabled = true; });
-        status(kind === 'folder' ? 'Creating folder…' : 'Creating note…');
         try {
+            const requested = await promptValue(kind === 'folder' ? 'Folder name' : 'Note name (.txt or .md)');
+            const name = String(requested ?? '').trim();
+            if (!name || !current()) return;
+            status(kind === 'folder' ? 'Creating folder…' : 'Creating note…');
             const payload = await ns.notesClient.create(currentRoot, currentPath, name, kind);
+            if (!current()) return;
             if (kind === 'file' && name.toLowerCase().endsWith('.md')) {
                 const markdown = one('[data-eve-notes-markdown]');
                 if (markdown && !markdown.checked) { markdown.checked = true; write(MARKDOWN_KEY, '1'); }

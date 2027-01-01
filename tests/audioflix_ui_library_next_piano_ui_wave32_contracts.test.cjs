@@ -134,12 +134,17 @@ test('audioflix.ui: overlay open/close, nexus toggle, queue playback/move/playNe
         querySelectorAll: (sel) => (sel === '.topbar-audioflix-btn' ? [topBtn] : []),
         addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); }
     };
+    const intervals = new Set();
+    let capturedCtx;
+    const origCreate = win.EveAudioflixUiActions.create;
+    assert.equal(typeof origCreate, 'function');
+    win.EveAudioflixUiActions.create = ctx => { capturedCtx = ctx; return origCreate(ctx); };
     const abs = path.join(ROOT, 'js/modules/features/audioflix/audioflix.ui.js');
     const ctx = vm.createContext({
         window: win, document: doc, CustomEvent: class { constructor(t, i) { this.type = t; this.detail = i?.detail; } },
         console: { warn: () => {}, error: () => {}, log: () => {} },
         setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
-        setInterval: () => 1, clearInterval: () => {}
+        setInterval: fn => { intervals.add(fn); return fn; }, clearInterval: fn => intervals.delete(fn)
     });
     ctx.globalThis = ctx;
     vm.runInContext(fs.readFileSync(abs, 'utf8'), ctx, { filename: abs });
@@ -154,9 +159,26 @@ test('audioflix.ui: overlay open/close, nexus toggle, queue playback/move/playNe
 
     // Seed queue & run playQueueIndex so queueRunId advances past 0, then exercise queueConnection
     assert.equal(af.queueConnection.action('shuffle-music-group'), true);
-    let capturedCtx = null;
-    const origCreate = win.EveAudioflixUiActions.create;
-    assert.equal(typeof origCreate, 'function');
+    const sound = capturedCtx.findItem('sound', 's1');
+    const starts = () => playedItems.filter(id => id === sound.id).length;
+    const prior = starts();
+    capturedCtx.startRepeater(sound, 10, 3);
+    const tick = capturedCtx.activeRepeaters.s1.id;
+    assert.ok(intervals.has(tick));
+    assert.equal(starts(), prior + 1);
+    tick(); tick(); tick();
+    assert.equal(starts(), prior + 3);
+    assert.equal(intervals.has(tick), false);
+    assert.equal(capturedCtx.activeRepeaters.s1, undefined);
+    capturedCtx.startRepeater(sound, 20, -1);
+    const previous = capturedCtx.activeRepeaters.s1.id;
+    capturedCtx.startRepeater(sound, 25, -1);
+    const current = capturedCtx.activeRepeaters.s1.id;
+    assert.equal(intervals.has(previous), false);
+    current();
+    assert.equal(starts(), prior + 6);
+    capturedCtx.stopRepeater('s1');
+    assert.equal(intervals.has(current), false);
     // Trigger DOMContentLoaded to probe missing durations
     docListeners.get('DOMContentLoaded')?.forEach((fn) => fn());
     await new Promise((r) => setImmediate(r));

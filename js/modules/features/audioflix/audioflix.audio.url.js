@@ -16,6 +16,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
     function createController(options = {}) {
         const independentLayer = options.independentLayer === true;
         let active = null;
+        let generation = 0;
         let timer = 0;
         let requestedInternalView = false;
         let externalTransport = false;
@@ -59,13 +60,14 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
             Object.assign(playback, { item, currentTime: 0, duration: Number(item.resolvedDuration || 0) || 0, paused: true, provider });
         }
         async function stop(options = {}) {
+            generation++;
             clearTimer();
             const session = active;
             active = null;
             if (!independentLayer) window.EveAudioflixAudio?.getMusicCapture?.()?.stop?.();
             try {
                 if (session?.kind === 'direct') { session.player.pause(); window.EveAudioflixLocalPlayback?.clearMediaSource?.(session.player); }
-                else if (session?.kind === 'youtube') session.player.destroy?.();
+                else if (session?.kind === 'youtube') { session.cancel?.(); session.player.destroy?.(); }
                 else if (session?.kind === 'soundcloud') session.player.pause?.();
                 else if (['vimeo', 'spotify', 'instagram'].includes(session?.kind)) await session.player.destroy?.();
             } catch { }
@@ -84,7 +86,8 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
             active: () => active, onPlayer: options.onPlayer
         });
 
-        async function playYouTube(item) {
+        async function playYouTube(item, request) {
+            const retired = () => generation !== request;
             const id = youtubeId(item.url);
             if (!id) throw new Error('This YouTube URL does not contain a playable video ID.');
             if (location.protocol === 'file:') {
@@ -94,16 +97,19 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                     expanded: requestedInternalView,
                     visible: requestedInternalView,
                     onReady(detail) {
+                        if (retired()) return;
                         playback.duration = Number(detail.duration) || 0;
                         setStageStatus('Playing with YouTube inside EveOS.' + routedOutputNote());
                         emitProgress();
                     },
                     onProgress(detail) {
+                        if (retired()) return;
                         playback.currentTime = Number(detail.currentTime) || 0;
                         playback.duration = Number(detail.duration || playback.duration) || 0;
                         emitProgress();
                     },
                     onState(state) {
+                        if (retired()) return;
                         playback.paused = state !== 'playing';
                         if (state === 'playing') emitPlayback(`Playing ${playback.item?.title || item.title || 'YouTube audio'} with YouTube`);
                         else if (state === 'paused') emitPlayback('Paused');
@@ -111,17 +117,20 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                         emitProgress();
                     },
                     onError(error) {
+                        if (retired()) return;
                         playback.paused = true;
                         setStageStatus(error.message, true);
                         emitPlayback(error.message, true);
                         emitProgress();
                     }
                 });
+                if (retired()) { bridge?.destroy?.(); return; }
                 if (!bridge) {
                     if (window.EveAudioflixNative?.resolveUrl) {
                         try {
                             setStageStatus('Resolving direct YouTube audio stream via EveOS bridge...');
                             const resolved = await window.EveAudioflixNative.resolveUrl(item.url, true);
+                            if (retired()) return;
                             if (resolved && resolved.ok && resolved.audioUrl) {
                                 const proxyUrl = /^https?:\/\//i.test(resolved.audioUrl) ? (window.EveAudioflixNative?.getProxyUrl?.(resolved.audioUrl) || resolved.audioUrl) : resolved.audioUrl;
                                 setStageStatus(`Playing stream — "${resolved.title || item.title}"`);
@@ -129,6 +138,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                             }
                         } catch {}
                     }
+                    if (retired()) return;
                     playback.paused = true;
                     setStageStatus(YOUTUBE_FILE_MESSAGE, true);
                     emitPlayback(YOUTUBE_FILE_MESSAGE, true);
@@ -142,6 +152,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
             }
             const host = ensureStage(item, 'YouTube');
             await loadYouTubeApi();
+            if (retired()) return;
             await new Promise((resolve, reject) => {
                 let settled = false;
                 const finish = (error) => {
@@ -158,6 +169,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                     playerVars,
                     events: {
                         onReady(event) {
+                            if (retired() || active?.player !== event.target) return;
                             active = { kind: 'youtube', player: event.target };
                             event.target.setVolume(Math.round(Math.max(0, Math.min(1, Number(item.volume ?? 1))) * 100));
                             event.target.playVideo();
@@ -166,6 +178,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                             finish();
                         },
                         onStateChange(event) {
+                            if (retired() || active?.player !== event.target) return;
                             const states = window.YT.PlayerState || {};
                             playback.paused = event.data !== states.PLAYING;
                             if (event.data === states.PLAYING) emitPlayback(`Playing ${playback.item?.title || item.title || 'YouTube audio'} with YouTube`);
@@ -191,8 +204,9 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                         }
                     }
                 });
-                active = { kind: 'youtube', player };
+                active = { kind: 'youtube', player, cancel: () => finish() };
             });
+            if (retired() || active?.kind !== 'youtube') return;
             clearTimer();
             timer = setInterval(() => {
                 if (active?.kind !== 'youtube') return;
@@ -249,18 +263,22 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                 setVolume(item.volume ?? 1);
                 return true;
             }
-            await stop();
+            const stopping = stop(), request = generation;
+            await stopping;
+            if (request !== generation) return false;
             resetPlayback(item, provider);
             try {
-                if (provider === 'youtube') await playYouTube(item);
+                if (provider === 'youtube') await playYouTube(item, request);
                 else if (provider === 'spotify') await playSpotify(item);
                 else if (provider === 'instagram') await playInstagram(item);
                 else if (provider === 'soundcloud') await playSoundCloud(item);
                 else if (provider === 'vimeo') await playVimeo(item);
                 else await playDirect(item);
+                if (request !== generation) return false;
                 setVolume(item.volume ?? 1);
                 return true;
             } catch (error) {
+                if (request !== generation) return false;
                 clearTimer();
                 const session = active;
                 active = null;

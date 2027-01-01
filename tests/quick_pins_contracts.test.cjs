@@ -190,3 +190,75 @@ test('revealing a bookmark clears the previous highlight and scrolls only the cu
     timers.shift()();
     assert.equal(highlighted.size, 0);
 });
+
+test('focus actions persist bookmark pin scope and refresh only the currently linked record', () => {
+    const modal = {style:{display:'flex'}};
+    const select = {value:'tab', options:[{text:'Tab'}], selectedIndex:0};
+    const elements = {focus:modal, bookmarkFocusPinScope:select, bookmarkFocusPinSummary:{}, bookmarkFocusPinHint:{}};
+    const document = {getElementById: key => elements[key] || null};
+    const {win, qp, lifecycle} = realm([], document);
+    const link = win.eveState.links[0], loaded = [], updates = [], messages = [], done = [];
+    const entry = {title:'Old'};
+    const focus = win.EveBookmarkFocus = {
+        helpersReady:true, MODAL_ID:'focus', toId:String, getCurrentLinkId:() => link.id,
+        findLinkById: id => win.eveState.links.find(item => item.id === id),
+        refreshHeader(){}, refreshActionButtons(){}, loadLinkedRecord:id => loaded.push(id),
+        buildLibraryPatch: current => ({title:current.title + ' edited'}),
+        buildMetadataPatch: (item, current) => ({title:current.title, source:item.sources[0].name})
+    };
+    const filename = path.join(ROOT, 'js/modules/modals/modal-bookmark-focus.js');
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+        window:win, document, showToast:(text, level) => messages.push(level), toggleDone:id => done.push(id)
+    }, {filename});
+
+    win.bookmarkFocusTogglePin();
+    assert.equal(qp.isBookmarkPinned(link.id), true);
+    win.bookmarkFocusSavePinScope(' card ');
+    assert.equal(qp.getBookmarkScopeType(link.id), 'card');
+    win.bookmarkFocusTogglePin();
+    win.bookmarkFocusSavePinScope('tab');
+    assert.equal(qp.isBookmarkPinned(link.id), false);
+    win.EveBookmarkFolders = {isTaskEnabledForLink: item => item.task};
+    win.bookmarkFocusToggleDone();
+    link.task = true;
+    win.bookmarkFocusToggleDone();
+    assert.deepEqual(done, [link.id]);
+
+    win.bookmarkFocusSaveLibrary();
+    assert.equal(messages.at(-1), 'error');
+    win.bookmarkFocusRecalibrateMetadata();
+    assert.equal(messages.at(-1), 'warning');
+    link.sources = [{name:'api'}];
+    win.bookmarkFocusRecalibrateMetadata();
+    assert.equal(messages.at(-1), 'error');
+    let linked = null, allow = false;
+    win.EveLibrary = {ConnectionsAPI:{
+        getLinkedEntry: id => id === link.id ? linked : null,
+        updateLinkedEntry(id, patch) { updates.push([id, patch]); return allow; }
+    }};
+    win.bookmarkFocusSaveLibrary();
+    win.bookmarkFocusRecalibrateMetadata();
+    assert.deepEqual(messages.slice(-2), ['warning', 'warning']);
+    assert.deepEqual(updates, []);
+    linked = {entry};
+    win.bookmarkFocusSaveLibrary();
+    win.bookmarkFocusRecalibrateMetadata();
+    assert.deepEqual(messages.slice(-2), ['error', 'error']);
+    assert.deepEqual(loaded, []);
+    allow = true;
+    win.bookmarkFocusSaveLibrary();
+    win.bookmarkFocusRecalibrateMetadata();
+    assert.deepEqual(updates.slice(-2), [[link.id, {title:'Old edited'}], [link.id, {title:'Old', source:'api'}]]);
+    assert.deepEqual(messages.slice(-2), ['success','success']);
+    const notify = id => lifecycle.dispatchEvent(new CustomEvent('eve:library-link-updated', {detail:{linkId:id}}));
+    notify('unrelated');
+    assert.deepEqual(loaded, [link.id, link.id]);
+    notify(link.id);
+    assert.equal(loaded.length, 3);
+    focus.currentTargetOverride = {linkId: link.id};
+    lifecycle.dispatchEvent(Object.assign(new Event('keydown'), {key:'Escape'}));
+    assert.equal(modal.style.display, 'none');
+    assert.equal(focus.currentTargetOverride, null);
+    notify(link.id);
+    assert.equal(loaded.length, 3);
+});
