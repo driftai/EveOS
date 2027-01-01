@@ -21,6 +21,7 @@ if str(QUAL_DIR) not in sys.path:
     sys.path.insert(0, str(QUAL_DIR))
 
 import agent_governor as gov
+from agent_governor_test import isolated_git_environment
 import eveos_publication_scope as pub_scope
 import tlo_rehearsal_support as tlo_sup
 
@@ -50,6 +51,11 @@ def _init_temp_git_repo(base: Path) -> tuple[Path, Path, str]:
 
 
 class AgentGovernorContracts(unittest.TestCase):
+    def setUp(self):
+        # Hooks can select the parent checkout. On Windows, restoring a patched
+        # environment can also drop empty Git config values but leave their count.
+        self.enterContext(isolated_git_environment())
+
     def test_baseline_shelf_restore_gates_assets_and_publish(self):
         with tempfile.TemporaryDirectory(prefix="gov-w29-") as tmp:
             base = Path(tmp)

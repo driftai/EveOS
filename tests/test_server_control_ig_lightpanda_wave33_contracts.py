@@ -120,17 +120,19 @@ class ServerControlLightpandaInstagramContracts(unittest.TestCase):
                     self.assertTrue(payload["ok"])
                 self.assertEqual(_http_json(port, "/api/unknown")[0], 404)
 
+                # Bodyless actions close the HTTP/1.0 connection without reading a payload.
+                # Extra bytes still in flight can reset the socket on Windows.
                 for route, body in (
                     ("/api/services/restart", {"service": "web"}),
-                    ("/api/services/updates/check", {}),
+                    ("/api/services/updates/check", None),
                     ("/api/services/updates/applied", {"components": ["web"]}),
-                    ("/api/eveos-server/start", {}),
-                    ("/api/eveos-server/stop-web", {}),
-                    ("/api/eveos-server/stop", {}),
-                    ("/api/gemini-server/start", {}),
-                    ("/api/gemini-server/stop", {}),
-                    ("/api/world-book/start", {}),
-                    ("/api/world-book/launch", {}),
+                    ("/api/eveos-server/start", None),
+                    ("/api/eveos-server/stop-web", None),
+                    ("/api/eveos-server/stop", None),
+                    ("/api/gemini-server/start", None),
+                    ("/api/gemini-server/stop", None),
+                    ("/api/world-book/start", None),
+                    ("/api/world-book/launch", None),
                     ("/api/watchfusion/setup", {"component": "core"}),
                     ("/api/watchfusion/mode", {"mode": "room"}),
                     ("/api/watchfusion/extension", {"package": "watchfusion"}),
@@ -145,11 +147,11 @@ class ServerControlLightpandaInstagramContracts(unittest.TestCase):
                 # Error & forbidden paths
                 with patch.object(mod.eveos_console_prefs, "set_console", side_effect=ValueError("bad service")):
                     self.assertEqual(_http_json(port, "/api/control-plane/consoles", "POST", {"service": "x"})[0], 400)
-                self.assertEqual(_http_json(port, "/api/nope", "POST", {})[0], 404)
+                self.assertEqual(_http_json(port, "/api/nope", "POST")[0], 404)
                 can_ctl.return_value = False
                 self.assertEqual(_http_json(port, "/api/gemini-credentials/status")[0], 403)
                 with patch.object(mod.eveos_control_requests, "can_start_bridge_service", return_value=False):
-                    self.assertEqual(_http_json(port, "/api/gemini-server/start", "POST", {})[0], 403)
+                    self.assertEqual(_http_json(port, "/api/gemini-server/start", "POST")[0], 403)
 
                 # _stop_tool error and non-dict response
                 self.assertFalse(mod._stop_tool(lambda: (_ for _ in ()).throw(RuntimeError("boom")))["ok"])
@@ -158,7 +160,9 @@ class ServerControlLightpandaInstagramContracts(unittest.TestCase):
                     self.assertEqual(mod.main(SimpleNamespace(probe=True, port=port, timeout=1, scoped_restart=False)), 0)
         finally:
             server.shutdown()
+            thread.join(timeout=5)
             server.server_close()
+            self.assertFalse(thread.is_alive())
 
     def test_lightpanda_runtime_and_instagram_browser_and_recording_and_launcher(self):
         from server_modules import lightpanda_runtime as lp
