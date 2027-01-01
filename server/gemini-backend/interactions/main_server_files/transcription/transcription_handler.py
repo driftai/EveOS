@@ -79,8 +79,8 @@ async def transcribe_audio(audio_data, client):
             text = text.replace("[GEMINI: ", "").replace("]", "")
             text = text.replace("P.P.P.P.P.", "").replace("P.P.P.", "").replace("P.P.", "").replace(" P.", "")
             text = text.replace(" P P P P P", "").replace(" P P P", "").replace(" P P", "").replace(" P", "")
-            text = text.rstrip(" P").rstrip(".")
             text = text.replace("I.O.D.E.", "Puck")
+            text = text.rstrip(" P").rstrip(".")
             text = normalize_transcript(text)
             
             # Final validation - ensure we have meaningful content

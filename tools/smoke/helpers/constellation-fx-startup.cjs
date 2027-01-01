@@ -65,9 +65,10 @@ async function assertFxStartupSwitching(browser) {
             const cancelledResults = await Promise.all(starts);
             const staleAllocations = window.allocations;
             choose('WavesEffect');
+            const failedInstance = manager.activeEngine?.instance;
             const failure = await starts.at(-1);
             await Promise.resolve();
-            const failedStopped = manager.activeEngine?.instance.running === false;
+            const failedStopped = manager.activeEngine === null && failedInstance?.running === false;
             choose('sync');
             manager.dispose();
             return { errors, cancelledResults, staleAllocations, failure, failedStopped, activeAllocations: window.allocations, sync };
