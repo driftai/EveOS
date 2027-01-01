@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLongQueueHarness, normalizeSpotify, spotifyTrackId } from '../smoke/audioflix_spotify_long_queue_live_support.mjs';
-import { installBackendWriteBarrier, readBackendAudioflixSnapshot, assertBackendAudioflixUnchanged } from '../smoke/audioflix_spotify_live_isolation.shared.js';
+import { installBackendWriteBarrier, readBackendAudioflixSnapshot, assertBackendAudioflixUnchanged, confirmedIdle as idle } from '../smoke/audioflix_spotify_live_isolation.shared.js';
 
 // Opt-in live acceptance. The native browser uses its own temporary profile;
 // the normal managed helper owns the existing signed-in Spotify session.
@@ -88,9 +88,6 @@ async function spotifySources() {
         .slice(0, 2);
 }
 const helper = () => jsonRead('/api/audioflix/spotify-browser/status');
-const idle = status => status.ok === true && Number(status.playingCount || 0) === 0
-    && (status.trackIds || []).length === 0
-    && !['playing', 'starting', 'controlling'].includes(String(status.state || '').toLowerCase());
 async function state() {
     return page.evaluate(() => {
         const q = window.EveAudioflix.queueConnection.snapshot();
@@ -301,7 +298,12 @@ async function cleanup() {
     if (page && commandIssued) {
         const s = await attempt(state);
         if (s?.managed.isOwner && s.itemId.startsWith(fixturePrefix)) {
-            await attempt(() => page.evaluate(() => window.EveAudioflixAudio.stopAll()));
+            await attempt(() => page.evaluate(prefix => {
+                const q = window.EveAudioflix.queueConnection.snapshot();
+                if (q.entries[q.currentIndex]?.id?.startsWith(prefix)
+                    && window.EveAudioflixSpotifyAnyBrowser.snapshot().relay.lastState?.isOwner)
+                    return window.EveAudioflixAudio.stopAll();
+            }, fixturePrefix));
         }
     }
     if (page) await attempt(() => H.disposeControllerProbe(page));

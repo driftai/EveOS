@@ -4,26 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { isolatedAcceptanceResults } from './helpers/isolated_acceptance_results.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RESULTS_DIR = path.join(ROOT, 'data/runtime/smoke-results');
-
-function snapshotResultEntries() {
-  return new Set(fs.existsSync(RESULTS_DIR) ? fs.readdirSync(RESULTS_DIR) : []);
-}
-
-function cleanupNewResultEntries(before) {
-  if (!fs.existsSync(RESULTS_DIR)) return;
-  for (const name of fs.readdirSync(RESULTS_DIR)) {
-    if (!before.has(name)) {
-      fs.rmSync(path.join(RESULTS_DIR, name), { recursive: true, force: true });
-    }
-  }
-}
-
-test('audioflix_typed_media_acceptance.mjs: full seek-assisted HTTP+file qualification flow via mocked Playwright', async () => {
-  const beforeFiles = snapshotResultEntries();
+test('audioflix_typed_media_acceptance.mjs: full seek-assisted HTTP+file qualification flow via mocked Playwright', async t => {
+  const output = isolatedAcceptanceResults(t);
   const prevArgv = process.argv;
   const prevExit = process.exitCode;
   const prevFetch = globalThis.fetch;
@@ -117,6 +101,7 @@ test('audioflix_typed_media_acceptance.mjs: full seek-assisted HTTP+file qualifi
   const hooks = registerHooks({
     resolve(specifier, ctx, next) {
       if (ctx.parentURL?.includes('/audioflix_typed_media_acceptance.mjs')) {
+        if (specifier === 'node:path') return output.pathModule;
         if (specifier === 'playwright') return { url: 'w34-tm:pw', shortCircuit: true };
         if (specifier === '../smoke/audioflix_spotify_long_queue_live_support.mjs') return { url: 'w34-tm:lq', shortCircuit: true };
         if (specifier === '../smoke/audioflix_spotify_live_isolation.shared.js') return { url: 'w34-tm:iso', shortCircuit: true };
@@ -148,6 +133,9 @@ test('audioflix_typed_media_acceptance.mjs: full seek-assisted HTTP+file qualifi
       await new Promise((r) => setTimeout(r, 20));
     }
     assert.ok(logs.some((l) => l.includes('AUDIOFLIX_TYPED_MEDIA_ACCEPTANCE_OK')), logs.join('\n'));
+    const reports = fs.readdirSync(output.dir).filter(name => name.endsWith('.json'));
+    assert.equal(reports.length, 1);
+    assert.ok(JSON.parse(fs.readFileSync(path.join(output.dir, reports[0]), 'utf8')).cases.every(c => c.ok));
   } finally {
     delete globalThis.__w34TypedBridge;
     hooks.deregister();
@@ -156,12 +144,11 @@ test('audioflix_typed_media_acceptance.mjs: full seek-assisted HTTP+file qualifi
     console.error = origErr;
     process.argv = prevArgv;
     process.exitCode = prevExit;
-    cleanupNewResultEntries(beforeFiles);
   }
 });
 
-test('audioflix_library_local_acceptance.mjs: real + soak qualification flow via mocked Playwright', async () => {
-  const beforeFiles = snapshotResultEntries();
+test('audioflix_library_local_acceptance.mjs: real + soak qualification flow via mocked Playwright', async t => {
+  const output = isolatedAcceptanceResults(t);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'w34-lib-'));
   const backupFile = path.join(tmpDir, 'music-backup.json');
   fs.writeFileSync(backupFile, JSON.stringify({
@@ -222,6 +209,7 @@ test('audioflix_library_local_acceptance.mjs: real + soak qualification flow via
   const hooks = registerHooks({
     resolve(specifier, ctx, next) {
       if (ctx.parentURL?.includes('/audioflix_library_local_acceptance.mjs')) {
+        if (specifier === 'node:path') return output.pathModule;
         if (specifier === 'playwright') return { url: 'w34-ll:pw', shortCircuit: true };
         if (specifier === '../smoke/audioflix_spotify_live_isolation.shared.js') return { url: 'w34-ll:iso', shortCircuit: true };
         if (specifier === './audioflix_library_soak.mjs') return { url: 'w34-ll:soak', shortCircuit: true };
@@ -250,6 +238,8 @@ test('audioflix_library_local_acceptance.mjs: real + soak qualification flow via
     process.exitCode = 0;
     await import('../tools/qualification/audioflix_library_local_acceptance.mjs?w34=run');
     assert.ok(logs.some((l) => l.includes('AUDIOFLIX_LIBRARY_LOCAL_ACCEPTANCE_OK')), logs.join('\n'));
+    const [run] = fs.readdirSync(output.dir);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(output.dir, run, 'result.json'), 'utf8')).ok, true);
   } finally {
     delete globalThis.__w34LibBridge;
     hooks.deregister();
@@ -258,7 +248,6 @@ test('audioflix_library_local_acceptance.mjs: real + soak qualification flow via
     console.error = origErr;
     process.argv = prevArgv;
     process.exitCode = prevExit;
-    cleanupNewResultEntries(beforeFiles);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

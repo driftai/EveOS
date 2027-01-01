@@ -86,4 +86,10 @@ async function readBackendAudioflixSnapshot(readResponse) {
 function assertBackendAudioflixUnchanged(before, after) {
     if (before.digest !== after.digest) throw new Error(`Canonical backend Audioflix changed during isolated live proof: ${before.digest} -> ${after.digest}. No user state was restored or cleaned.`);
 }
-module.exports = { validateBackendUrls, installBackendWriteBarrier, readBackendAudioflixSnapshot, assertBackendAudioflixUnchanged };
+function confirmedIdle(status) {
+    return status?.ok === true && status.playingCount === 0
+        && Array.isArray(status.trackIds) && status.trackIds.length === 0
+        && (status.mediaUris === undefined || (Array.isArray(status.mediaUris) && status.mediaUris.length === 0))
+        && !['playing', 'starting', 'controlling'].includes(String(status.state || '').toLowerCase());
+}
+module.exports = { validateBackendUrls, installBackendWriteBarrier, readBackendAudioflixSnapshot, assertBackendAudioflixUnchanged, confirmedIdle };

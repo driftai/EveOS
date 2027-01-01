@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createLongQueueHarness, normalizeSpotify, spotifyTrackId } from '../smoke/audioflix_spotify_long_queue_live_support.mjs';
-import { installBackendWriteBarrier, readBackendAudioflixSnapshot, assertBackendAudioflixUnchanged } from '../smoke/audioflix_spotify_live_isolation.shared.js';
+import { confirmedIdle, installBackendWriteBarrier, readBackendAudioflixSnapshot, assertBackendAudioflixUnchanged } from '../smoke/audioflix_spotify_live_isolation.shared.js';
 const require = createRequire(import.meta.url);
 const ROOT = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
 const OUT = path.join(ROOT, 'data/runtime/smoke-results');
@@ -250,15 +250,31 @@ async function attach(entry) {
     await H.waitForFixtureQueue(page, expectedIds); await ready(0);
 }
 async function detach() {
-    clearInterval(tick); if (!page) return;
-    E.entries.push({ entry: E.entry, observerSamples: qSamples, barrier: barrier.summary(), events,
-        final: await state().catch(() => null), pageErrors });
-    await page.evaluate(async () => { const q = window.EveAudioflix.queueConnection.snapshot();
-        if (q.repeatOne) window.EveAudioflix.queueConnection.action('repeat-one');
-        await window.EveAudioflixAudio.stopAll(); }).catch(() => {});
-    await H.disposeControllerProbe(page).catch(() => {}); await context.close(); page = null;
-    if (ownedEngine) await H.jsonRequest('/api/audioflix/spotify-browser/stop', 'POST', {});
-    ownedEngine = false; E.libraryAfter = await backend(); assertBackendAudioflixUnchanged(before, E.libraryAfter);
+    clearInterval(tick);
+    if (!page && !context && !ownedEngine) return;
+    let failure;
+    const attempt = async run => { try { return await run(); } catch (error) { failure ||= error; } };
+    if (page) {
+        const final = await state().catch(() => null);
+        E.entries.push({ entry: E.entry, observerSamples: qSamples, barrier: barrier.summary(), events, final, pageErrors });
+        if (final?.managed.isOwner && final.itemId?.startsWith(E.prefix)) await attempt(() => page.evaluate(async prefix => {
+            const q = window.EveAudioflix.queueConnection.snapshot();
+            if (!q.entries[q.currentIndex]?.id?.startsWith(prefix)
+                || !window.EveAudioflixSpotifyAnyBrowser.snapshot().relay.lastState?.isOwner) return;
+            if (q.repeatOne) window.EveAudioflix.queueConnection.action('repeat-one');
+            await window.EveAudioflixAudio.stopAll();
+        }, E.prefix));
+        await attempt(() => H.disposeControllerProbe(page));
+    }
+    await attempt(() => context?.close()); context = null; page = null;
+    if (ownedEngine) await attempt(async () => {
+        const status = await H.jsonRequest('/api/audioflix/spotify-browser/status');
+        assert.ok(confirmedIdle(status), 'Refusing helper cleanup without confirmed idle playback');
+        const stopped = await H.jsonRequest('/api/audioflix/spotify-browser/stop', 'POST', {});
+        assert.ok(stopped.ok); ownedEngine = false;
+    });
+    E.libraryAfter = await backend(); assertBackendAudioflixUnchanged(before, E.libraryAfter);
+    if (failure) throw failure;
 }
 (async () => {
     before = await backend(); E.libraryBefore = before; write();
