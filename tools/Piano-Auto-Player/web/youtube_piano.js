@@ -200,6 +200,7 @@ export function setupYoutubePiano({ form, input, message, button, searchInput, o
     clearRetryActions();
     running = true; button.disabled = true; button.textContent = "Resolving…";
     let fallbackQuery = "";
+    let spotifyLookup = null;
     let meta = { kind: hostKind(value), query: titleHint, title: titleHint, artist: "", direct_audio: true };
     const routeMode = route?.value || "live";
     try {
@@ -209,33 +210,31 @@ export function setupYoutubePiano({ form, input, message, button, searchInput, o
 
       if (meta.kind === "spotify") {
         message.textContent = `Spotify track resolved${resolvedTitle ? ` · ${resolvedTitle}` : ""} · finding a public recording to transcribe live…`;
-        const rows = await discover(resolvedTitle, { autoUse: true, spotify: true });
-        if (!rows.length) message.textContent = `Spotify track resolved${resolvedTitle ? ` · ${resolvedTitle}` : ""}, but no supported public audio/video copy was found. No sheet or MIDI was substituted.`;
-        return;
+        spotifyLookup = resolvedTitle;
+      } else {
+        button.textContent = "Starting…";
+        const accessMode = options.accessOverride || access?.value || "auto";
+        const job = await api.startYoutube(value, accessMode, resolvedTitle, quality?.value || "rhythm_accurate", layout?.value || "61", engine?.value || "auto_hifi");
+        let state = job;
+        while (!["complete", "error"].includes(state.status)) {
+          message.textContent = state.message || "Working…";
+          await wait(700);
+          state = await api.youtubeStatus(job.id);
+        }
+        if (state.status === "error") throw new Error(state.message || "Media transcription failed.");
+        message.textContent = "Live transcription ready · loading timed piano performance…";
+        await onSong(state.result, { provider_name: "Live audio/video transcription", url: value });
+        confidence.show(state.result);
+        const method = state.result?.youtube_access_method ? ` · ${state.result.youtube_access_method}` : "";
+        const cleanup = state.result?.transcription_quality_label ? ` · ${state.result.transcription_quality_label}` : "";
+        const fields = [["hifi_model_agreements", "raw cross-model matches"], ["hifi_pitch_corrections", "precision pitch corrections"], ["hifi_precision_pruned_notes", "precision extras removed"], ["hifi_sustain_stitches", "held-note stitches"], ["hifi_sustain_reattacks_protected", "confirmed reattacks protected"], ["hifi_sustain_context_reattacks_protected", "chord-context reattacks protected"], ["hifi_sustain_pedal_reattacks_protected", "pedal-held reattacks protected"], ["hifi_sustain_weak_context_stitches", "weak-context holds restored"], ["hifi_sustain_acoustic_reattacks_protected", "acoustic reattacks protected"], ["hifi_sustain_continuity_stitches", "continuity jumps suppressed"], ["hifi_sustain_microgap_stitches", "micro-gap jumps suppressed"], ["hifi_timing_clusters_adjusted", "timing clusters aligned"], ["hifi_timing_adjustments_capped", "timing shifts capped"], ["hifi_timing_early_shifts_guarded", "early timing pulls guarded"], ["hifi_timing_relative_slew_limited", "relative timing jumps softened"], ["hifi_timing_phrase_resets", "phrase timing resets"], ["hifi_timing_sparse_resets", "sparse timing resets"], ["hifi_timing_sparse_slew_limited", "sparse timing jumps softened"], ["hifi_timing_texture_flicker_suppressed", "texture flicker resets suppressed"], ["hifi_sparse_timing_clusters", "sparse timing anchors"], ["hifi_sparse_acoustic_bypassed", "sparse false delays bypassed"], ["hifi_sparse_attack_rescues", "sparse missing attacks rescued"], ["hifi_acoustic_clusters_delayed", "acoustic onset corrections"], ["hifi_acoustic_dense_delays", "dense early attacks delayed"], ["hifi_attack_release_overhang_guarded", "release overhangs guarded"], ["hifi_release_secondary_tails_ignored", "secondary pedal tails ignored"], ["hifi_release_secondary_shorter_ignored", "secondary early releases ignored"], ["hifi_basic_rescued_notes", "cross-model gap rescue"], ["hifi_range_compacted_notes", "61-key edge notes compacted"], ["hifi_range_collision_merges", "range collisions merged"], ["hifi_range_white_collision_merges", "white-key alias collisions resolved"], ["hifi_range_black_collision_merges", "black-key alias collisions resolved"], ["hifi_range_alias_tails_ignored", "folded alias tails ignored"], ["hifi_range_alias_retriggers_suppressed", "folded alias retriggers suppressed"], ["hifi_range_alias_holds_trimmed", "folded alias holds trimmed"], ["consensus_rejected_notes", "consensus rejected"], ["consensus_precision_rescued_notes", "precision rescue"], ["consensus_rescue_suppressed", "rescue candidates suppressed"], ["consensus_spectral_pruned_notes", "spectral guard removed"], ["cleanup_ghost_drops", "ghost guard removed"], ["cleanup_layout_drops", "target range removed"], ["cleanup_sustain_joins", "sustain repair joined"], ["cleanup_dense_reattacks_preserved", "dense reattacks preserved"], ["cleanup_stability_drops", "stability guard removed"]];
+        const details = fields.map(([key, label]) => Number(state.result?.[key] || 0) ? ` · ${label} ${Number(state.result[key])}` : "").join("");
+        const model = state.result?.transcription_engine ? ` · engine ${state.result.transcription_engine}` : "";
+        const sourceSpace = state.result?.hifi_source_space_layout ? ` · ${state.result.hifi_source_space_layout}-key source-space fusion` : "";
+        const agreement = Number(state.result?.hifi_agreement_f1 || 0) ? ` · model agreement ${(Number(state.result.hifi_agreement_f1) * 100).toFixed(1)}%` : "";
+        const fallback = state.result?.hifi_fallback ? ` · Hi-Fi fallback ${state.result.hifi_fallback}` : "";
+        message.textContent = `Loaded from the submitted source${method}${cleanup}${model}${sourceSpace}${agreement}${details}${fallback} · preview with Internal play before sending it to Roblox.`;
       }
-
-      button.textContent = "Starting…";
-      const accessMode = options.accessOverride || access?.value || "auto";
-      const job = await api.startYoutube(value, accessMode, resolvedTitle, quality?.value || "rhythm_accurate", layout?.value || "61", engine?.value || "auto_hifi");
-      let state = job;
-      while (!["complete", "error"].includes(state.status)) {
-        message.textContent = state.message || "Working…";
-        await wait(700);
-        state = await api.youtubeStatus(job.id);
-      }
-      if (state.status === "error") throw new Error(state.message || "Media transcription failed.");
-      message.textContent = "Live transcription ready · loading timed piano performance…";
-      await onSong(state.result, { provider_name: "Live audio/video transcription", url: value });
-      confidence.show(state.result);
-      const method = state.result?.youtube_access_method ? ` · ${state.result.youtube_access_method}` : "";
-      const cleanup = state.result?.transcription_quality_label ? ` · ${state.result.transcription_quality_label}` : "";
-      const fields = [["hifi_model_agreements", "raw cross-model matches"], ["hifi_pitch_corrections", "precision pitch corrections"], ["hifi_precision_pruned_notes", "precision extras removed"], ["hifi_sustain_stitches", "held-note stitches"], ["hifi_sustain_reattacks_protected", "confirmed reattacks protected"], ["hifi_sustain_context_reattacks_protected", "chord-context reattacks protected"], ["hifi_sustain_pedal_reattacks_protected", "pedal-held reattacks protected"], ["hifi_sustain_weak_context_stitches", "weak-context holds restored"], ["hifi_sustain_acoustic_reattacks_protected", "acoustic reattacks protected"], ["hifi_sustain_continuity_stitches", "continuity jumps suppressed"], ["hifi_sustain_microgap_stitches", "micro-gap jumps suppressed"], ["hifi_timing_clusters_adjusted", "timing clusters aligned"], ["hifi_timing_adjustments_capped", "timing shifts capped"], ["hifi_timing_early_shifts_guarded", "early timing pulls guarded"], ["hifi_timing_relative_slew_limited", "relative timing jumps softened"], ["hifi_timing_phrase_resets", "phrase timing resets"], ["hifi_timing_sparse_resets", "sparse timing resets"], ["hifi_timing_sparse_slew_limited", "sparse timing jumps softened"], ["hifi_timing_texture_flicker_suppressed", "texture flicker resets suppressed"], ["hifi_sparse_timing_clusters", "sparse timing anchors"], ["hifi_sparse_acoustic_bypassed", "sparse false delays bypassed"], ["hifi_sparse_attack_rescues", "sparse missing attacks rescued"], ["hifi_acoustic_clusters_delayed", "acoustic onset corrections"], ["hifi_acoustic_dense_delays", "dense early attacks delayed"], ["hifi_attack_release_overhang_guarded", "release overhangs guarded"], ["hifi_release_secondary_tails_ignored", "secondary pedal tails ignored"], ["hifi_release_secondary_shorter_ignored", "secondary early releases ignored"], ["hifi_basic_rescued_notes", "cross-model gap rescue"], ["hifi_range_compacted_notes", "61-key edge notes compacted"], ["hifi_range_collision_merges", "range collisions merged"], ["hifi_range_white_collision_merges", "white-key alias collisions resolved"], ["hifi_range_black_collision_merges", "black-key alias collisions resolved"], ["hifi_range_alias_tails_ignored", "folded alias tails ignored"], ["hifi_range_alias_retriggers_suppressed", "folded alias retriggers suppressed"], ["hifi_range_alias_holds_trimmed", "folded alias holds trimmed"], ["consensus_rejected_notes", "consensus rejected"], ["consensus_precision_rescued_notes", "precision rescue"], ["consensus_rescue_suppressed", "rescue candidates suppressed"], ["consensus_spectral_pruned_notes", "spectral guard removed"], ["cleanup_ghost_drops", "ghost guard removed"], ["cleanup_layout_drops", "target range removed"], ["cleanup_sustain_joins", "sustain repair joined"], ["cleanup_dense_reattacks_preserved", "dense reattacks preserved"], ["cleanup_stability_drops", "stability guard removed"]];
-      const details = fields.map(([key, label]) => Number(state.result?.[key] || 0) ? ` · ${label} ${Number(state.result[key])}` : "").join("");
-      const model = state.result?.transcription_engine ? ` · engine ${state.result.transcription_engine}` : "";
-      const sourceSpace = state.result?.hifi_source_space_layout ? ` · ${state.result.hifi_source_space_layout}-key source-space fusion` : "";
-      const agreement = Number(state.result?.hifi_agreement_f1 || 0) ? ` · model agreement ${(Number(state.result.hifi_agreement_f1) * 100).toFixed(1)}%` : "";
-      const fallback = state.result?.hifi_fallback ? ` · Hi-Fi fallback ${state.result.hifi_fallback}` : "";
-      message.textContent = `Loaded from the submitted source${method}${cleanup}${model}${sourceSpace}${agreement}${details}${fallback} · preview with Internal play before sending it to Roblox.`;
     } catch (error) {
       message.textContent = error.message;
       if (meta.kind === "youtube" && isBotChallenge(error)) showAuthRetries(value, String(meta.query || titleHint || ""));
@@ -244,6 +243,11 @@ export function setupYoutubePiano({ form, input, message, button, searchInput, o
       }
     } finally {
       running = false; button.disabled = false; button.textContent = "Convert to piano";
+    }
+    if (spotifyLookup !== null) {
+      const rows = await discover(spotifyLookup, { autoUse: true, spotify: true });
+      if (!rows.length) message.textContent = `Spotify track resolved${spotifyLookup ? ` · ${spotifyLookup}` : ""}, but no supported public audio/video copy was found. No sheet or MIDI was substituted.`;
+      return;
     }
     if (fallbackQuery) await discover(fallbackQuery, { autoUse: true, excludeUrl: value });
   }
