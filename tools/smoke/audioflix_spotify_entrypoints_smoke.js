@@ -6,10 +6,8 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const source = fs.readFileSync(
-    path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.remote.js'),
-    'utf8'
-);
+const filename = path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.remote.js');
+const source = fs.readFileSync(filename, 'utf8');
 
 function boot(href) {
     const parsed = new URL(href);
@@ -86,7 +84,7 @@ function boot(href) {
         }
     };
     vm.createContext(context);
-    vm.runInContext(source, context, { filename: 'audioflix.spotify.remote.js' });
+    vm.runInContext(source, context, { filename });
     const pending = window.EveAudioflixSpotifyRemote.connect();
     assert.ok(pending && typeof pending.then === 'function');
     assert.equal(appended.length, 1, 'connect creates one hidden relay iframe');

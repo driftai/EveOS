@@ -2,15 +2,11 @@
 // Checkpoint B contracts: typed Spotify media identity (track | episode | local | unknown),
 // lossless migration, metadata-only retention, mixed playlist extraction, and placement.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const require = createRequire(import.meta.url);
-const feature = (name) => fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix', name), 'utf8');
+const { loadIntoVm } = require('../../tests/helpers/browser_vm_harness.cjs');
 const core = require('../../server_modules/audioflix_spotify_scrape_core.js');
 
 const TRACK = '4uLU6hMCjMI75M1A2tKUQC';
@@ -19,7 +15,7 @@ const LOCAL_URI = 'spotify:local:Drift:Basement+Arc:My+Weird+Unreleased+Song:201
 
 // ---------- schema: identity, migration, retention ----------
 const ctx = vm.createContext({ window: {}, console });
-vm.runInContext(feature('audioflix.state.schema.js'), ctx);
+loadIntoVm(ctx, 'js/modules/features/audioflix/audioflix.state.schema.js');
 const schema = ctx.window.EveAudioflixStateSchema;
 const cleaner = schema.create({ text: schema.text, normalizeVolume: schema.normalizeVolume, id: schema.id });
 const clean = (item) => JSON.parse(JSON.stringify(cleaner.cleanItem(item, 'music')));
@@ -81,7 +77,7 @@ const bctx = vm.createContext({ console, window: {
     EveAudioflixStateSchema: schema,
     EveAudioflixState: { ensure: () => bulkStore, update: (patch) => Object.assign(bulkStore, patch) }
 } });
-vm.runInContext(feature('audioflix.bulk.js'), bctx);
+loadIntoVm(bctx, 'js/modules/features/audioflix/audioflix.bulk.js');
 const big = Array.from({ length: 10050 }, (_, i) => ({ id: `b${i}`, title: `T${i}`, url: `https://example.invalid/${i}.mp3` }));
 const bulkResult = bctx.window.EveAudioflixBulk.replaceMusic([...big, local, episode], {}, 'smoke');
 assert.equal(bulkResult.ok, true);
@@ -90,7 +86,7 @@ assert.equal(bulkStore.music[0].id, 'b0', 'oldest song survives a bulk replaceme
 
 // ---------- client adapter: one extracted row -> AudioFlix fields ----------
 const actx = vm.createContext({ console, window: { EveAudioflixStateSchema: schema } });
-vm.runInContext(feature('audioflix.playlists.spotify.js'), actx);
+loadIntoVm(actx, 'js/modules/features/audioflix/audioflix.playlists.spotify.js');
 const patch = (entry) => JSON.parse(JSON.stringify(actx.window.EveAudioflixSpotify.entryPatch(entry)));
 const pt = patch({ id: TRACK, url: `https://open.spotify.com/track/${TRACK}`, mediaType: 'track' });
 assert.equal(pt.sourceMediaType, 'track'); assert.equal(pt.spotifyTrackId, TRACK);
@@ -159,11 +155,11 @@ pw.EveAudioflixState = {
     renameGroup: (type, from, to) => renamed.push([from, to])
 };
 pw.EveAudioflixNative = { listSpotifyPlaylist: async () => JSON.parse(JSON.stringify(upstream)) };
-vm.runInContext(feature('audioflix.playlists.providers.js'), pctx);
-vm.runInContext(feature('audioflix.playlists.spotify.js'), pctx);
-vm.runInContext(feature('audioflix.bulk.js'), pctx);
-vm.runInContext(feature('audioflix.playlists.wpl.js'), pctx);
-vm.runInContext(feature('audioflix.playlists.js'), pctx);
+loadIntoVm(pctx, 'js/modules/features/audioflix/audioflix.playlists.providers.js');
+loadIntoVm(pctx, 'js/modules/features/audioflix/audioflix.playlists.spotify.js');
+loadIntoVm(pctx, 'js/modules/features/audioflix/audioflix.bulk.js');
+loadIntoVm(pctx, 'js/modules/features/audioflix/audioflix.playlists.wpl.js');
+loadIntoVm(pctx, 'js/modules/features/audioflix/audioflix.playlists.js');
 const PL = pw.EveAudioflixPlaylists;
 const url = 'https://open.spotify.com/playlist/PL1';
 const imported = await PL.importPlaylist(url, { folder: 'Spotify Imports', group: 'Night Music' });

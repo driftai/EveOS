@@ -2,7 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const source = fs.readFileSync(path.resolve(__dirname, '..', '..', 'js/modules/features/audioflix/audioflix.audio.bridge.js'), 'utf8');
+const filename = path.resolve(__dirname, '..', '..', 'js/modules/features/audioflix/audioflix.audio.bridge.js');
+const source = fs.readFileSync(filename, 'utf8');
 const windowObject = {
     performance,
     setTimeout,
@@ -12,7 +13,7 @@ const windowObject = {
     EveAudioflixAudioBridge: {}
 };
 const context = vm.createContext({ window: windowObject, btoa: (value) => Buffer.from(value, 'binary').toString('base64') });
-vm.runInContext(source, context, { filename: 'audioflix.audio.bridge.js' });
+vm.runInContext(source, context, { filename });
 
 (async () => {
     const SAMPLE_RATE = 100;

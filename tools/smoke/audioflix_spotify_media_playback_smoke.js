@@ -11,7 +11,8 @@ const uri = type => `spotify:${type}:${ID}`;
 const artifact = path.join(ROOT, 'data/runtime/smoke-results/audioflix-spotify-media-playback.json');
 let phase = 'engine-episode-load', checks = 0;
 function load(context, name) {
-    vm.runInContext(fs.readFileSync(path.join(DIR, name), 'utf8'), context, { filename: name });
+    const filename = path.join(DIR, name);
+    vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename });
 }
 function contextFor(window, document = {}) {
     const context = vm.createContext({ window, document, console, Promise, setTimeout, clearTimeout,

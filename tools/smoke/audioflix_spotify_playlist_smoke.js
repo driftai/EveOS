@@ -113,7 +113,7 @@ global.CustomEvent = class CustomEvent {};
     'audioflix.playlists.providers.js',
     'audioflix.playlists.spotify.js',
     'audioflix.playlists.js'
-].forEach((name) => vm.runInThisContext(fs.readFileSync(feature(name), 'utf8'), { filename: name }));
+].forEach((name) => vm.runInThisContext(fs.readFileSync(feature(name), 'utf8'), { filename: feature(name) }));
 
 (async () => {
     assert(typeof spotifyScraper.collectDomRows === 'function', 'Spotify scraper exposes its virtual-scroll collector for regression coverage');

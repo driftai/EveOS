@@ -47,7 +47,7 @@ function makeCtx(initialState = {}, nativeStub = {}) {
 
 function runScript(ctx, relPath) {
     const code = fs.readFileSync(relPath, 'utf8');
-    vm.runInContext(code, ctx);
+    vm.runInContext(code, ctx, { filename: relPath });
 }
 
 function loadAll(ctx) {

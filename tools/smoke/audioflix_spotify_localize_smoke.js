@@ -3,11 +3,10 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const run = (ctx, name) => vm.runInNewContext(
-    fs.readFileSync(path.join(ROOT, 'js', 'modules', 'features', 'audioflix', name), 'utf8'),
-    ctx,
-    { filename: name }
-);
+const run = (ctx, name) => {
+    const filename = path.join(ROOT, 'js/modules/features/audioflix', name);
+    return vm.runInNewContext(fs.readFileSync(filename, 'utf8'), ctx, { filename });
+};
 const assert = (condition, message) => {
     if (!condition) throw new Error(`ASSERT FAILED: ${message}`);
 };

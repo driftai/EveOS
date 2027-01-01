@@ -5,7 +5,8 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const source = fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.repeat-rearm.js'), 'utf8');
+const filename = path.join(ROOT, 'js/modules/features/audioflix/audioflix.spotify.repeat-rearm.js');
+const source = fs.readFileSync(filename, 'utf8');
 const assert = (condition, message) => { if (!condition) throw new Error(`ASSERT FAILED: ${message}`); };
 
 async function main() {
@@ -42,7 +43,7 @@ async function main() {
     };
     window.window = window;
 
-    vm.runInNewContext(source, window, { filename: 'audioflix.spotify.repeat-rearm.js' });
+    vm.runInNewContext(source, window, { filename });
     assert(window.EveAudioflixSpotifyRepeatRearm?.ready === true, 'repeat rearm module initializes');
     assert(window.EveAudioflixAudio.seek.__eveSpotifyRepeatRearm === true, 'managed seek wrapper installs');
 

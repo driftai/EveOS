@@ -10,7 +10,8 @@ const OUT = path.join(ROOT, 'data/runtime/smoke-results/audioflix-spotify-volume
 const phase = process.argv.includes('--baseline') ? 'baseline' : 'candidate';
 const sources = ['audioflix.spotify.media.js', 'audioflix.spotify.volume.js', 'audioflix.spotify.playback-lifecycle.js',
     'audioflix.spotify.native-capture.js', 'audioflix.spotify.any-browser.js']
-    .map(name => [name, fs.readFileSync(path.join(ROOT, 'js/modules/features/audioflix', name), 'utf8')]);
+    .map(name => path.join(ROOT, 'js/modules/features/audioflix', name))
+    .map(filename => [filename, fs.readFileSync(filename, 'utf8')]);
 const turn = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 const track = (id, uri = '1111111111111111111111') => ({
     id, title: id, sourceProvider: 'spotify', url: `https://open.spotify.com/track/${uri}`, volume: 0.5
@@ -67,7 +68,7 @@ function fixture({ delayMs = 0 } = {}) {
         document: { createElement: () => ({ style: {}, dataset: {}, append() {}, addEventListener() {} }),
             body: { appendChild() {} } } };
     vm.createContext(context);
-    sources.forEach(([name, source]) => vm.runInContext(source, context, { filename: name }));
+    sources.forEach(([filename, source]) => vm.runInContext(source, context, { filename }));
     return { window, audio, remote, calls, held, warnings,
         master() { (events.get('eve:audioflix-output-volume') || []).forEach(fn => fn()); },
         counts: () => ({ activeRequests, maximumRequests, helperOperations }),

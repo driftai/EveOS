@@ -1,12 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { loadIntoVm } = require('../../tests/helpers/browser_vm_harness.cjs');
 const vm = require('node:vm');
 
-const ROOT = path.resolve(__dirname, '../..');
-const source = fs.readFileSync(path.join(ROOT,
-  'js/modules/features/audioflix/audioflix.spotify.edge.js'), 'utf8');
 const uri = `spotify:track:${'A'.repeat(22)}`;
 const calls = [];
 let releaseFirstSeek;
@@ -46,7 +42,7 @@ const window = {
 const context = vm.createContext({ window, document: {}, CustomEvent: class {
   constructor(type, options) { this.type = type; this.detail = options.detail; }
 }, setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout, Promise, console });
-vm.runInContext(source, context, { filename: 'audioflix.spotify.edge.js' });
+loadIntoVm(context, 'js/modules/features/audioflix/audioflix.spotify.edge.js');
 
 (async () => {
   const item = { id: 'song-a', type: 'music', title: 'Song A', spotifyUri: uri, duration: 100, volume: 1 };
