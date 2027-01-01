@@ -337,4 +337,20 @@ async function syntheticTest(browser, width) {
  } finally { await page.close(); }
 }
 
-(async()=>{const browser=await chromium.launch({headless:true});try{await opaqueRealAppTest(browser,{repo,css,views,frontend,presentationPorts,mediaFrontend,taxonomyFrontend,organizeFrontend,settingsFrontend,ui,installHost});for(const width of [1440,760,480])await syntheticTest(browser,width);await testPianoRetention(browser,retentionSource,read('js/modules/features/audioflix/audioflix.ui.js'),`${read('js/modules/features/audioflix/audioflix.css')}\n${css}`);console.log('EVEOS_PIANO_FRONTEND_LIBRARY_BROWSER_PASS');}finally{await browser.close();}})().catch(error=>{console.error(error.stack||error);process.exitCode=1;});
+// The standalone frame checks can report browser coverage independently of the Python server.
+(async () => {
+  const frontendOnly = process.argv.includes('--frontend-only');
+  const browser = await chromium.launch({headless:true});
+  try {
+    if (!frontendOnly) {
+      await opaqueRealAppTest(browser, {repo, css, views, frontend, presentationPorts, mediaFrontend,
+        taxonomyFrontend, organizeFrontend, settingsFrontend, ui, installHost});
+    }
+    for (const width of [1440,760,480]) await syntheticTest(browser, width);
+    await testPianoRetention(browser, retentionSource, read('js/modules/features/audioflix/audioflix.ui.js'),
+      `${read('js/modules/features/audioflix/audioflix.css')}\n${css}`);
+    console.log(frontendOnly ? 'EVEOS_PIANO_FRONTEND_ONLY_PASS' : 'EVEOS_PIANO_FRONTEND_LIBRARY_BROWSER_PASS');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error.stack || error); process.exitCode = 1; });
