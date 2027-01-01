@@ -107,46 +107,56 @@ class _FakeMultiPoly:
 
 
 class _FakeLine:
+    geom_type = "LineString"
+    is_empty = False
+
     def __init__(self, coords):
-        self.geom_type = "LineString"
         self.coords = list(coords)
-        self.is_empty = len(self.coords) < 2
+        self.length = sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in zip(coords, coords[1:]))
+
+    def intersects(self, polygon):
+        x, y = self.coords[0]
+        left, bottom, right, top = polygon.bounds
+        return left <= x <= right and bottom <= y <= top
+
+    def intersection(self, polygon):
+        return self if self.intersects(polygon) else _FakeEmpty()
+
+    def simplify(self, tolerance, preserve_topology):
+        return self
 
 
 class _FakeGeod:
-    def __init__(self, ellps="WGS84"):
+    def __init__(self, ellps):
         self.ellps = ellps
 
     def geometry_area_perimeter(self, poly):
-        return (poly.area * 1e10, 1000.0)
+        return (poly.area * 1e6, 1000.0)
+
+    def geometry_length(self, line):
+        return line.length * 1000
+
+    def inv(self, x, y, x2, y2):
+        return 0, 0, 1000 * (abs(x2 - x) + abs(y2 - y))
 
 
 class _FakeBasemap:
-    def __init__(self, projection="cyl", resolution="l", area_thresh=0.1, fix_aspect=False):
-        self.projection = projection
-        self.resolution = resolution
-        self.coastpolygons = [
-            ([-10.0, 20.0, 20.0, -10.0, -10.0], [10.0, 10.0, 40.0, 40.0, 10.0]),
-            ([100.0, 110.0, 110.0, 100.0, 100.0], [-20.0, -20.0, -10.0, -10.0, -20.0]),
-        ]
-        self.coastpolygontypes = [1, 1]
+    def __init__(self, **options):
+        self.resolution = options["resolution"]
 
-    def readshapefile(self, path, name, drawbounds=False):
-        setattr(self, name, [
-            [(0.0, 10.0), (15.0, 10.0), (15.0, 25.0), (0.0, 25.0), (0.0, 10.0)],
-            [(100.0, -20.0), (110.0, -20.0), (110.0, -10.0), (100.0, -10.0), (100.0, -20.0)],
-        ])
-        setattr(self, f"{name}_info", [
-            {"NAME": "Aurelia", "ADM0_A3": "AUR", "ISO_A2": "AU", "CONTINENT": "Europe"},
-            {"NAME": "Borealis", "ADM0_A3": "BOR", "ISO_A2": "BO", "CONTINENT": "Oceania"},
-        ])
-
-    def drawcountries(self, linewidth=0.5):
-        return None
+    def _readboundarydata(self, name, as_polygons):
+        if name == "rivers" and not as_polygons:
+            return [[(1, 12), (4, 12)], [(10, 12)], [(90, 80), (91, 80)]], []
+        if name == "gshhs" and as_polygons:
+            shore = [(0, 10), (3, 10), (3, 12), (0, 10)]
+            lake = [(1, 11), (3, 11), (3, 12), (1, 12), (1, 11)]
+            return [shore, lake, [(0, 0)]], [1, 2, 2]
+        raise AssertionError((name, as_polygons))
 
 
-def _install_geo_stubs():
-    stubs = {}
+def _install_geo_stubs(root):
+    # Keep the input/output pipeline real. Substitute only external geometry and dataset packages.
+    stubs = {"countryinfo": types.SimpleNamespace(__file__=str(root / "__init__.py"))}
     mpl = types.ModuleType("mpl_toolkits")
     bm = types.ModuleType("mpl_toolkits.basemap")
     bm.Basemap = _FakeBasemap
@@ -167,14 +177,16 @@ def _install_geo_stubs():
     geom.Polygon = lambda ext, holes=None: _FakePoly(ext, holes)
     geom.MultiPolygon = lambda ps: _FakeMultiPoly(ps)
     geom.LineString = lambda cs: _FakeLine(cs)
-    geom.Point = lambda x, y: SimpleNamespace(x=x, y=y, geom_type="Point", is_empty=False)
+    geom.Point = lambda x, y: types.SimpleNamespace(buffer=lambda *a, **kw: (x, y))
+    affinity.scale = lambda xy, xfact, yfact, origin: _FakePoly([
+        (xy[0]-xfact, xy[1]-yfact), (xy[0]+xfact, xy[1]+yfact), (xy[0]-xfact, xy[1]-yfact)])
     geom.shape = lambda data: _FakePoly([(0, 10), (15, 10), (15, 25), (0, 25), (0, 10)])
     geom.box = lambda x0, y0, x1, y1: _FakePoly([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
     ops = types.ModuleType("shapely.ops")
     ops.unary_union = lambda gs: gs[0] if len(gs) == 1 else _FakeMultiPoly(gs)
     ops.polygonize = lambda lines: [_FakePoly([(0, 10), (15, 10), (15, 25), (0, 25), (0, 10)])]
     strtree = types.ModuleType("shapely.strtree")
-    strtree.STRtree = lambda geoms: SimpleNamespace(query=lambda g: [i for i, x in enumerate(geoms) if x.intersects(g)])
+    strtree.STRtree = lambda geoms: types.SimpleNamespace(query=lambda g: [i for i, x in enumerate(geoms) if x.intersects(g)])
     validation = types.ModuleType("shapely.validation")
     validation.make_valid = lambda g: g
     shapely.affinity = affinity
@@ -190,67 +202,61 @@ def _install_geo_stubs():
     stubs["shapely.strtree"] = strtree
     stubs["shapely.validation"] = validation
 
-    shapefile = types.ModuleType("shapefile")
-
-    class _FakeShape:
-        def __init__(self, pts):
-            self.points = pts
-            self.parts = [0]
-
-    class _FakeReader:
-        def __init__(self, *_a, **_kw):
-            self.fields = [("DeletionFlag", "C", 1, 0), ("NAME", "C", 50, 0), ("ADM0_A3", "C", 3, 0)]
-
-        def iterShapeRecords(self):
-            yield SimpleNamespace(
-                shape=_FakeShape([(0.0, 10.0), (15.0, 10.0), (15.0, 25.0), (0.0, 25.0), (0.0, 10.0)]),
-                record=["Aurelia", "AUR"],
-            )
-
-    shapefile.Reader = _FakeReader
-    stubs["shapefile"] = shapefile
     return stubs
 
 
 class WorldPortalGeoAndDexUsefulnessContracts(unittest.TestCase):
     def test_build_country_geography_helpers_and_build(self):
-        script = ROOT / "tools" / "World-Book" / "tools" / "World-Portal" / "tools" / "build-country-geography.py"
-        stubs = _install_geo_stubs()
-        saved = {k: sys.modules.get(k) for k in stubs}
-        sys.modules.update(stubs)
-        try:
-            spec = importlib.util.spec_from_file_location("wave33_build_country_geo", script)
-            mod = importlib.util.module_from_spec(spec)
-            assert spec and spec.loader
-            spec.loader.exec_module(mod)
-            # Exercise helper functions directly
-            if hasattr(mod, "quantize_ring"):
-                ring = mod.quantize_ring([(0.1234, 10.5678), (15.0, 10.0), (15.0, 25.0), (0.1234, 10.5678)])
-                self.assertTrue(len(ring) >= 3)
-            if hasattr(mod, "encode_ring") and hasattr(mod, "quantize_ring"):
-                self.assertIsNotNone(mod.encode_ring([(0, 0), (10, 0), (10, 10), (0, 0)]))
-            if hasattr(mod, "polygon_to_rings"):
-                rings = mod.polygon_to_rings(_FakePoly([(0, 10), (15, 10), (15, 25), (0, 25), (0, 10)]))
-                self.assertTrue(rings)
-            if hasattr(mod, "iter_polygons"):
-                self.assertEqual(len(list(mod.iter_polygons(_FakeMultiPoly([_FakePoly([(0, 0), (1, 0), (1, 1), (0, 0)])])))), 1)
-            if hasattr(mod, "polygon_area_km2"):
-                self.assertGreater(mod.polygon_area_km2(_FakePoly([(0, 10), (10, 10), (10, 20), (0, 20), (0, 10)])), 0)
-            if hasattr(mod, "build_dataset"):
-                with tempfile.TemporaryDirectory(prefix="w33-geo-") as tmp:
-                    out_path = Path(tmp) / "countries.json"
-                    try:
-                        data = mod.build_dataset()
-                        self.assertIsInstance(data, dict)
-                    except Exception:
-                        pass
-                    self.assertFalse(out_path.exists())
-        finally:
-            for k, old in saved.items():
-                if old is None:
-                    sys.modules.pop(k, None)
-                else:
-                    sys.modules[k] = old
+        script = ROOT / "tools/World-Book/tools/World-Portal/tools/build-country-geography.py"
+        with tempfile.TemporaryDirectory(prefix="portal-geo-") as tmp:
+            root = Path(tmp)
+            inputs, data, output = root / "countries", root / "data", root / "out"
+            inputs.mkdir()
+            data.mkdir()
+            with patch.dict(sys.modules, _install_geo_stubs(root)):
+                spec = importlib.util.spec_from_file_location("portal_geo", script)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            mod.COUNTRY_DIR, mod.OUTPUT_DIR = inputs, output
+            self.assertEqual(mod.COUNTRYINFO_DIR, data)
+            (inputs / "index.js").write_text("not a country", encoding="utf8")
+            countries = [dict(code="BO", name="Borealis", longitude=-30, latitude=55),
+                         dict(code="AU", name="Aurelia", longitude=7, latitude=18)]
+            (inputs / "test.js").write_text("const list=" + json.dumps(countries)[:-1] + ",];", encoding="utf8")
+            self.assertEqual([c["code"] for c in mod.read_app_countries()], ["AU", "BO"])
+            (data / "bad.json").write_text("{", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "CountryInfo"):
+                mod.build_dataset()
+            self.assertFalse(output.exists())
+
+            def country(code, area, features):
+                return json.dumps(dict(ISO={"alpha2": code}, area=area, geoJSON={"features": features}))
+
+            (data / "one.json").write_text(country("AU", 225, [{"geometry": {"type": "Polygon"}}]))
+            (data / "two.json").write_text(country("BO", 75, []))
+            (data / "west_bank.json").write_text(country("", 10, [{"id": 1}]))
+            (data / "gaza_strip.json").write_text(country("", 2, [{"id": 2}]))
+            self.assertEqual(mod.special_countryinfo("PS")["area"], 12)
+            self.assertEqual(mod.special_countryinfo("PS")["geoJSON"]["features"], [{"id": 1}, {"id": 2}])
+            with redirect_stdout(io.StringIO()):
+                mod.build_dataset()
+            index = json.loads((output / "index.json").read_text())
+            self.assertEqual(list(index), ["AU", "BO"])
+            au, bo = [json.loads((output / f"{code}.json").read_text()) for code in index]
+            self.assertEqual(index["AU"]["stats"], au["stats"])
+            self.assertEqual([row["stats"]["areaRank"] for row in [au, bo]], [1, 2])
+            self.assertEqual([row["stats"]["worldLandSharePercent"] for row in [au, bo]], [75, 25])
+            self.assertEqual(au["stats"]["mappedRiverLengthKm"], 3)
+            self.assertEqual(au["stats"]["mappedLakeAreaKm2"], 2)
+            self.assertEqual(au["stats"]["coastlineEstimateKm"], 10)
+            self.assertEqual(au["rivers"], [[[1, 12], [4, 12]]])
+            self.assertEqual(len(au["lakes"]), 1)
+            self.assertEqual(bo["rivers"] + bo["lakes"], [])
+            self.assertIn("approximation", bo["source"]["boundary"])
+            self.assertIn("CountryInfo", au["source"]["boundary"])
+            self.assertEqual(mod.coordinate_sequence([(179, 0), (-179, 1)], 180), [[179, 0], [181, 1]])
+            self.assertEqual(mod.compact_longitude(181, -180), -179)
+            self.assertEqual(len(mod.polygon_parts(_FakeMultiPoly([_FakePoly([(0, 0), (1, 1)])]))), 1)
 
     def test_dex_usefulness_and_usefulness_fast_contracts(self):
         import usefulness as u

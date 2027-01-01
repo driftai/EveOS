@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
+import countryinfo
 from mpl_toolkits.basemap import Basemap
 from pyproj import Geod
 from shapely import affinity
@@ -19,7 +20,7 @@ from shapely.validation import make_valid
 PROJECT = Path(__file__).resolve().parents[1]
 COUNTRY_DIR = PROJECT / "assets/js/geo/countries"
 OUTPUT_DIR = PROJECT / "assets/data/country-geography"
-COUNTRYINFO_DIR = Path("/opt/pyvenv/lib/python3.13/site-packages/countryinfo/data")
+COUNTRYINFO_DIR = Path(countryinfo.__file__).resolve().parent / "data"
 GEOD = Geod(ellps="WGS84")
 
 
@@ -45,6 +46,8 @@ def countryinfo_by_code() -> dict[str, dict[str, Any]]:
                 result[code] = data
         except (OSError, json.JSONDecodeError):
             continue
+    if not result:
+        raise ValueError(f"No usable CountryInfo records in {COUNTRYINFO_DIR}")
     return result
 
 
@@ -197,12 +200,14 @@ def build_dataset() -> None:
 
     geometries: dict[str, BaseGeometry] = {}
     source_areas: dict[str, float] = {}
+    approximations: set[str] = set()
     for country in countries:
         code = country["code"]
         data = info_by_code.get(code) or special_countryinfo(code)
         geometry = geometry_from_info(data)
         source_area = float((data or {}).get("area") or 0)
         if geometry is None:
+            approximations.add(code)
             geometry = fallback_geometry(country, source_area)
         geometries[code] = make_valid(geometry)
         source_areas[code] = source_area
@@ -285,8 +290,9 @@ def build_dataset() -> None:
                 "mappedLakeAreaKm2": round(lake_area_km2),
             },
             "source": {
-                "boundary": "Natural Earth-derived CountryInfo geometry",
-                "hydrology": "Basemap intermediate-resolution rivers and GSHHS lake polygons",
+                "boundary": ("Area-based approximation around the country center" if code in approximations
+                             else "Natural Earth-derived CountryInfo geometry"),
+                "hydrology": "Basemap low-resolution rivers and GSHHS lake polygons",
                 "measurement": "WGS84 geodesic estimates",
             },
         }
