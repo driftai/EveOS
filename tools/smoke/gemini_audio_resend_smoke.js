@@ -3,10 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.resolve(__dirname, '../../js/modules/gemini/agentic/' +
-    'audio_proc/playback_proc/audio_injest_core/workletIngestHandler.js'), 'utf8');
-const socketSource = fs.readFileSync(path.resolve(__dirname, '../../js/modules/gemini/client/' +
-    'connection_management/socket_core/socketAudioLogic.js'), 'utf8');
+const workletPath = path.resolve(__dirname, '../../js/modules/gemini/agentic/' +
+    'audio_proc/playback_proc/audio_injest_core/workletIngestHandler.js');
+const socketPath = path.resolve(__dirname, '../../js/modules/gemini/client/' +
+    'connection_management/socket_core/socketAudioLogic.js');
+const source = fs.readFileSync(workletPath, 'utf8');
+const socketSource = fs.readFileSync(socketPath, 'utf8');
 
 function rig(mode = 'transfer') {
     const deliveries = [];
@@ -19,7 +21,7 @@ function rig(mode = 'transfer') {
         if (mode === 'fail' || (mode === 'copy' && transfer)) throw new Error('send failed');
         deliveries.push(structuredClone(payload, transfer ? { transfer } : undefined));
     } } } };
-    vm.runInNewContext(source, sandbox);
+    vm.runInNewContext(source, sandbox, { filename: workletPath });
     return { sandbox, deliveries, fallbackCount: () => fallbacks,
         send: () => sandbox.window.AudioIngestCore.WorkletIngestHandler.playViaWorklet(
             new ArrayBuffer(6), { usingFallback: true }) };
@@ -77,7 +79,7 @@ async function assertBrowserLiveGate() {
         dispatchEvent() {}
     };
     socket.onmessage = sandbox.window.handleSocketMessage;
-    vm.runInNewContext(socketSource, sandbox, { filename: 'socketAudioLogic.js' });
+    vm.runInNewContext(socketSource, sandbox, { filename: socketPath });
 
     assert.equal(sandbox.window.handleSocketMessage.__eveLiveToolAware, true,
         'socket router is wrapped with Live tool/interruption handling');
@@ -152,6 +154,11 @@ async function main() {
     assert.equal(Object.keys(w._workletCache).length, 16);
     assert.equal(w._workletCache[5], undefined);
     assert.ok(w._workletCache[6]);
+    const start = r.deliveries.length;
+    w.workletNode.port.onmessage({ data: { type: 'requestMissing', seq: [5, 6, 21, 22] } });
+    assert.deepEqual(r.deliveries.slice(start).map(p => p.seq), [6, 21], 'only retained chunks are replayed');
+    assert.equal(w._workletSeq, 21);
+    assert.equal(w._workletCache[6].byteLength, 12, 'replay cannot detach the cached samples');
     const fallback = rig('copy');
     await fallback.send();
     assert.equal(fallback.deliveries.length, 1);

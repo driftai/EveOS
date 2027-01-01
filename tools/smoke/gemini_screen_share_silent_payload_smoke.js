@@ -108,4 +108,84 @@ assert(/reply only when the user asks about the screen/i.test(instruction.data),
 assert(/clearly important issue/i.test(instruction.data), 'non-silent instruction should permit important observations');
 assert(!/do not reply/i.test(instruction.data), 'non-silent instruction should not forbid all replies');
 
-console.log('GEMINI_SCREEN_SHARE_SILENT_PAYLOAD_SMOKE_OK');
+async function checkCaptureLifecycle() {
+  const panel = context.window.ScreenShareMMCommunicationPanel;
+  const requests = [], draws = [], encodings = [], timers = new Map();
+  const constraintError = Error('unsupported constraints');
+  context.console = {
+    ...console,
+    log() {},
+    warn(message, error) { if (error !== constraintError) console.warn(message, error); }
+  };
+  const input = { disabled: true };
+  const video = {
+    style: {}, videoWidth: 2160, videoHeight: 3840,
+    set onloadedmetadata(fn) { queueMicrotask(fn); }
+  };
+  const canvas = {
+    toDataURL(type, quality) {
+      encodings.push([type, quality]);
+      return 'data:' + type + ';base64,YWJj';
+    }
+  };
+  const drawing = { drawImage(...args) { draws.push(args); } };
+  let stopCount = 0, onEnd, applied;
+  const track = {
+    stop() { stopCount++; },
+    addEventListener(name, fn) { if (name === 'ended') onEnd = fn; },
+    getSettings: () => ({ width: 2160, height: 3840 }),
+    async applyConstraints(options) { applied = options; }
+  };
+  const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
+  context.navigator = { mediaDevices: {
+    async getDisplayMedia(options) {
+      requests.push(options);
+      if (requests.length === 1) throw constraintError;
+      return stream;
+    }
+  } };
+  context.document = { getElementById: id => id === 'screenCaptureIntervalInput' ? input : null };
+  context.setInterval = (fn, ms) => { timers.set(fn, ms); return fn; };
+  context.clearInterval = fn => timers.delete(fn);
+  panel.ScreenCaptureState = {
+    getVideoElement: () => video, getCanvasElement: () => canvas,
+    getContext: () => drawing, resetContext() {}
+  };
+  runScript('js/modules/gemini/comm/mm_panel/scr_share/screen_capture_functions/frameProcessor.js');
+  runScript('js/modules/gemini/comm/mm_panel/scr_share/screen_capture_functions/captureStreamController.js');
+  prefsApi.save({ maxDimension: 1920, intervalMs: 900, format: 'webp', quality: 0.85, silentObservation: true });
+  const start = sent.length;
+  await panel.CaptureStreamController.startScreenShare();
+  assert(requests.length === 2 && requests.every(r => r.audio === false), 'capture must exclude audio on both attempts');
+  assert(requests[0].video.width.ideal === 1920 && requests[1].video === true, 'retry should relax video constraints');
+  assert(applied.height.ideal === 1920 && applied.frameRate.max === 2, 'track should regain the requested limits');
+  assert(video.srcObject === stream && !input.disabled, 'capture should attach the stream and enable interval changes');
+  assert(sent.length === start + 1, 'capture should send the first frame immediately');
+  const { screen_share: meta, realtime_input: body } = sent[start];
+  assert(meta.active && meta.silent && meta.scale === 0.5, 'first frame must report active silent downscaling');
+  assert(meta.width === 1080 && meta.height === 1920 && meta.source_height === 3840, 'preserve portrait aspect ratio');
+  assert(draws[0][0] === video && draws[0][3] === 1080 && draws[0][4] === 1920, 'canvas draw should match metadata');
+  assert(encodings[0][0] === 'image/webp' && encodings[0][1] === 0.85, 'honor codec and quality');
+  assert(body.media_chunks[0].data === 'YWJj' && meta.encoded_bytes === 3, 'strip the data URL header');
+  const [tick] = timers.keys();
+  assert(timers.size === 1 && timers.get(tick) === 900, 'use one timer at the configured interval');
+  video.videoWidth = 0;
+  tick();
+  assert(sent.length === start + 1, 'ignore frames without metadata');
+  video.videoWidth = 640;
+  video.videoHeight = 360;
+  tick();
+  assert(sent.length === start + 2 && sent[start + 1].screen_share.scale === 1, 'never upscale smaller frames');
+  onEnd();
+  assert(!context.window.isScreenShared && video.srcObject === null && input.disabled, 'track end detaches capture');
+  assert(stopCount === 1 && timers.size === 0 && !context.window.stream, 'track end releases the stream and timer');
+  assert(panel.FrameProcessor.captureImage() === null, 'ended streams must not produce more frames');
+}
+
+const deadline = setTimeout(() => { throw Error('screen share lifecycle timed out'); }, 3000);
+checkCaptureLifecycle().then(() => {
+  console.log('GEMINI_SCREEN_SHARE_SILENT_PAYLOAD_SMOKE_OK');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(() => clearTimeout(deadline));
