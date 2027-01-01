@@ -29,7 +29,7 @@ TOOL_CACHES = {'.pytest_cache', '.mypy_cache', '.ruff_cache', '.git', 'node_modu
 CODE = ('.js', '.mjs', '.cjs', '.py')
 # package.json is replaced by the bodies of the scripts the check runs. The observer's own loaded parts
 # are instrumentation, an input only of checks that exercise DEX itself (see context).
-OBSERVER = ('tools/dex/page_coverage.cjs', 'tools/dex/case_reuse.py')
+OBSERVER = ('tools/dex/page_coverage.cjs', 'tools/dex/page_callbacks.cjs', 'tools/dex/case_reuse.py')
 SELF = {'package.json', *OBSERVER}
 
 

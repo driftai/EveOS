@@ -2,6 +2,7 @@
 const Module = require('module'); const fs = require('fs'); const path = require('path');
 const OUT = process.env.DEX_PAGE_COVERAGE; const ROOT = process.env.DEX_PAGE_ROOT || process.cwd();
 if (OUT) {
+  const {observeCallbacks, clipRanges} = require('./page_callbacks.cjs'), verified = new Map();
   const pages = new WeakMap(), extensionPackages = new WeakMap(), serviceContexts = new WeakSet(); let n = 0;
   const start = (page) => {
     if (pages.has(page) || !page.coverage) return pages.get(page)?.ready;
@@ -17,7 +18,7 @@ if (OUT) {
       if (!finish) page.on('framenavigated', observe);
       return finish;
     });
-    pages.set(page, { ready, frames, observe, saved });
+    pages.set(page, { ready, frames, observe, saved, callbacks: observeCallbacks(page, verified, matchesSource) });
     const close = page.close.bind(page);
     page.close = async (...args) => { await flush(page); return close(...args); };
     return ready;
@@ -199,7 +200,10 @@ if (OUT) {
           const file = url.startsWith('file:') ? require('node:url').fileURLToPath(url) : path.resolve(ROOT, url);
           if (!file.startsWith(path.resolve(ROOT) + path.sep) || /[\\/]node_modules[\\/]/.test(file) || !/\.[cm]?js$/i.test(file)) return;
           session.post('Debugger.getScriptSource', {scriptId}, (error, result) => {
-            if (!error && matchesSource(file, result?.scriptSource)) exact.add(String(scriptId));
+            if (!error && matchesSource(file, result?.scriptSource)) {
+              exact.add(String(scriptId));
+              if (/^tools[\\/]/.test(path.relative(ROOT, file))) verified.set(file, result.scriptSource);
+            }
           });
         } catch (_) {}
       });
@@ -249,8 +253,7 @@ if (OUT) {
   };
   const toFile = ({ url, source }, ctx) => {
     try {
-      // Playwright addScriptTag({path}) appends a source label, preserving every earlier offset.
-      // V8 leaves the URL empty for a label containing spaces.
+      // V8 can omit a Playwright path label containing spaces.
       if (!url || path.isAbsolute(url)) {
         const label = /\n\/\/# sourceURL=([^\r\n]+\.[cm]?js)$/i.exec(source);
         if (!label || (url && url !== label[1]) || !path.isAbsolute(label[1])) return null;
@@ -270,19 +273,6 @@ if (OUT) {
       if (!matchesSource(file, source)) return null;
       return file;
     } catch (_) { return null; }
-  };
-  // A bundle-level hit and a smaller uncalled function can clip to identical
-  // offsets. Keep the innermost range, as in execution_observations.executed.
-  const clipRanges = (functions, start, end) => {
-    const clipped = new Map();
-    for (const fn of functions) for (const r of fn.ranges) {
-      const a = Math.max(start, r.startOffset), b = Math.min(end, r.endOffset);
-      if (b <= a) continue;
-      const key = a + ':' + b, size = r.endOffset - r.startOffset, old = clipped.get(key);
-      if (!old || size < old.size || (size === old.size && r.count > old.count))
-        clipped.set(key, { startOffset: a - start, endOffset: b - start, count: r.count, size });
-    }
-    return [...clipped.values()].map(({ size, ...range }) => range);
   };
   const watchFusionEntries = ({ source, functions }) => {
     // Never execute the server to obtain a manifest. Accept only its literal
@@ -326,6 +316,7 @@ if (OUT) {
         const url = toFile(e, page.context());
         return url ? [{ url, functions: e.functions }] : [];
       }));
+      try { result.push(...state.callbacks(parts[0])); } catch (_) {}
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });
         fs.writeFileSync(path.join(OUT, `page-${process.pid}-${Date.now()}-${n++}.json`), JSON.stringify({ result })); }
     } catch (_) {} };

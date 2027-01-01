@@ -179,6 +179,53 @@ try{
             self.assertTrue(eo.executed(observed,js.index('return 5')))
             self.assertFalse(eo.executed(observed,js.index('return 9')))
 
+    def test_inline_browser_callbacks_require_verified_caller_and_executed_body(self):
+        repo = Path(__file__).resolve().parents[2]
+        modules = Path(__import__('os').environ.get('DEX_EXTENSION_TEST_REPO', str(repo))) / 'node_modules'
+        check = subprocess.run(['node', '-e', "console.log(require('playwright').chromium.executablePath())"],
+                               cwd=modules.parent, capture_output=True, text=True)
+        if check.returncode or not Path(check.stdout.strip()).is_file():
+            self.skipTest('Installed Playwright Chromium required')
+        with tempfile.TemporaryDirectory(prefix='callback test ') as tmp:
+            root = Path(tmp).resolve()
+            (root/'tools').mkdir()
+            src = r"""
+import {pathToFileURL} from 'node:url';
+import fs from 'node:fs';
+const {chromium} = await import(pathToFileURL(process.argv[2]).href);
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  await page.setContent('<main>Test</main>');
+  const n = await page.evaluate(async value => {
+    if (value === 8) return 'untaken';
+    window.marker = 'ready';
+    return value + 1;
+  }, 3);
+  if (n !== 4) throw Error('Argument or return changed');
+  await page.waitForFunction(() => window.marker === 'ready');
+  await page.evaluate(function named() { return 'wrapped'; });
+  await page.evaluate(() => { return 'ambiguous'; });
+  if (false) await page.evaluate(() => { return 'ambiguous'; });
+  await page.evaluate(eval("() => { return 'generated'; }"));
+  const other = await browser.newPage();
+  await import('./changed.mjs').then(m => m.run(other));
+  fs.appendFileSync(new URL('./changed.mjs', import.meta.url), '\n// changed');
+} finally { await browser.close(); }
+"""
+            (root/'tools/check.mjs').write_text(src, encoding='utf8')
+            changed = "export const run = p => p.evaluate(() => { return 'changed'; });"
+            (root/'tools/changed.mjs').write_text(changed)
+            code, _, ranges = eo.run(str(root), ['node', 'tools/check.mjs', str(modules/'playwright/index.mjs')])
+            self.assertEqual(code, 0)
+            observed = ranges.get('tools/check.mjs', [])
+            raw = (root/'tools/check.mjs').read_bytes().decode()
+            for token in ("return value", "window.marker ===", "return 'wrapped'"):
+                self.assertTrue(eo.executed(observed, raw.index(token)), token)
+            for token in ("return 'untaken'", "return 'ambiguous'"):
+                self.assertFalse(eo.executed(observed, raw.index(token)), token)
+            self.assertFalse(eo.executed(ranges.get('tools/changed.mjs', []), changed.index("return 'changed'")))
+
     def test_independent_v8_runs_union_opposite_branches(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
