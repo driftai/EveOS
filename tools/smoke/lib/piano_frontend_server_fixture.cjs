@@ -19,7 +19,21 @@ async function withPianoServer(repo, exercise) {
  const songFile=path.join(temp,'songs.json');
  const launcher=path.join(temp,'server.py');
  const tool=path.join(repo,'tools','Piano-Auto-Player');
- fs.writeFileSync(launcher, `import sys, pathlib, threading, _thread\nsys.path.insert(0, ${JSON.stringify(tool)})\nfrom app import server\nfrom app.library import SongLibrary\nserver.LIBRARY=SongLibrary(pathlib.Path(${JSON.stringify(songFile)}))\nserver.LIBRARY.save({'id':'opaque-one','title':'Opaque One','sheet':'a b c','identifiers':{'genre':['Classical'],'tags':['warm'],'author':'Piano Author','personal_rating':4.5}})\nserver.LIBRARY.save({'id':'opaque-two','title':'Opaque Two','sheet':'d e f'})
+ fs.writeFileSync(launcher, `import sys, pathlib, threading, _thread\nsys.path.insert(0, ${JSON.stringify(tool)})
+from unittest.mock import patch
+from app.library import SongLibrary
+from app.audio_transcriber import YouTubePianoTranscriber
+from app.source_discovery import AlternateSourceFinder
+# Keep the real HTTP routes and library, but never probe installed models or read saved sessions.
+root = pathlib.Path(__file__).parent
+with patch('app.audio_transcriber.YouTubePianoTranscriber', return_value=YouTubePianoTranscriber(root)), \\
+     patch('app.source_discovery.AlternateSourceFinder', return_value=AlternateSourceFinder(root)), \\
+     patch('app.window_focus.list_windows', return_value=[]), \\
+     patch('app.library.SongLibrary', return_value=SongLibrary(pathlib.Path(${JSON.stringify(songFile)}))):
+    from app import server
+server.YOUTUBE_PIANO._js_runtime = lambda: None
+server.YOUTUBE_PIANO._runtime_issue = lambda: 'No runtime in isolated fixture'
+server.LIBRARY.save({'id':'opaque-one','title':'Opaque One','sheet':'a b c','identifiers':{'genre':['Classical'],'tags':['warm'],'author':'Piano Author','personal_rating':4.5}})\nserver.LIBRARY.save({'id':'opaque-two','title':'Opaque Two','sheet':'d e f'})
 # Let server.run unwind its normal KeyboardInterrupt cleanup and flush pending reports.
 def stop_on_eof():
     sys.stdin.read()

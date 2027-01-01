@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 from .audio_note_cleanup import preset_for, preset_keys
+from .audio_dependencies import package_version, runtime_version
 from .audio_engine import transcribe_audio
 from .hifi_piano import probe_hifi
 from .piano_layout import normalize_layout
@@ -400,16 +401,7 @@ class YouTubePianoTranscriber:
             issues.append(f"{name} {shown} found; needs {'.'.join(map(str, minimum))}+")
         return "; ".join(issues) or "Deno 2.3+ or Node 22+ was not found."
 
-    @staticmethod
-    def _runtime_version(path: str) -> tuple[int, int, int] | None:
-        try:
-            completed = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5, check=False)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        match = re.search(r"(?:v|deno\s+)?(\d+)\.(\d+)(?:\.(\d+))?", (completed.stdout or completed.stderr or ""), re.I)
-        if not match:
-            return None
-        return tuple(int(value or 0) for value in match.groups())
+    _runtime_version = staticmethod(runtime_version)
 
     @staticmethod
     def _validated_url(url: str) -> str:
@@ -425,14 +417,7 @@ class YouTubePianoTranscriber:
         return (urlparse(str(url or "")).hostname or "").lower() in _ALLOWED_YOUTUBE_HOSTS
 
     def _package_version(self, package: str) -> str:
-        python = self._venv_python()
-        if not python:
-            return ""
-        completed = subprocess.run(
-            [python, "-c", f"import importlib.metadata as m; print(m.version({package!r}))"],
-            capture_output=True, text=True, timeout=8, check=False,
-        )
-        return (completed.stdout or "").strip() if completed.returncode == 0 else ""
+        return package_version(self._venv_python(), package)
 
     @staticmethod
     def _validated_access(access: str) -> str:

@@ -67,6 +67,24 @@ class V057YouTubeBrowserSessionTests(unittest.TestCase):
             deps = worker.dependencies()
         self.assertEqual(deps["yt_dlp_version"], "2026.08.17")
 
+    def test_dependency_status_survives_broken_optional_version_probes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = YouTubePianoTranscriber(Path(tmp))
+            with patch.object(worker, "_venv_python", return_value="python"), \
+                 patch.object(worker, "_basic_pitch_exe", return_value="basic-pitch"), \
+                 patch.object(worker, "_js_runtime", return_value=("node", "node.exe", "22.0.0")), \
+                 patch("app.audio_transcriber.shutil.which", return_value="ffmpeg.exe"), \
+                 patch("app.audio_transcriber.probe_hifi", return_value={}), \
+                 patch("subprocess.run") as run:
+                for fault in (subprocess.TimeoutExpired("python", 8), FileNotFoundError("venv removed")):
+                    with self.subTest(fault=type(fault).__name__):
+                        run.side_effect = [fault, subprocess.CompletedProcess([], 0, "2026.08.17\n")]
+                        deps = worker.dependencies()
+                        self.assertFalse(deps["po_provider"])
+                        self.assertEqual(deps["po_provider_version"], "")
+                        self.assertEqual(deps["yt_dlp_version"], "2026.08.17")
+                        self.assertEqual(deps["js_runtime_name"], "node")
+
     def test_version_and_modular_line_cap(self):
         html = Path("web/index.html").read_text(encoding="utf-8")
         server = Path("app/server.py").read_text(encoding="utf-8")
