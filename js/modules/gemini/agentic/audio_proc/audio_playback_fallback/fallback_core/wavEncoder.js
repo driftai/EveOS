@@ -11,12 +11,8 @@ window.FallbackAudioCore.createWAVFromPCM = function (pcmBuffer) {
     const numChannels = 1;
     const bitsPerSample = 16;
 
-    // Convert Float32Array to Int16Array
-    const pcmData = new Float32Array(pcmBuffer);
-    const int16Data = new Int16Array(pcmData.length);
-    for (let i = 0; i < pcmData.length; i++) {
-        int16Data[i] = Math.max(-32768, Math.min(32767, Math.floor(pcmData[i] * 32767)));
-    }
+    // Gemini passes the same signed PCM16 buffer as the Web Audio decoder.
+    const int16Data = new Int16Array(pcmBuffer);
 
     const byteLength = int16Data.length * 2;
     const buffer = new ArrayBuffer(44 + byteLength);

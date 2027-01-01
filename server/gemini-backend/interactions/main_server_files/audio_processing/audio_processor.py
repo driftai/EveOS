@@ -144,7 +144,9 @@ class AudioProcessor:
             if self.audio_data:
                 print(f"Processing audio data: {len(self.audio_data)} bytes")
 
-                if not self.audio_queue.empty():
+                # A worker removes the last chunk before sending it. join() also
+                # waits for that in-flight chunk's task_done(), unlike empty().
+                if self.is_playing_audio or not self.audio_queue.empty():
                     print(f"Waiting for audio queue to be processed, remaining items: {self.audio_queue.qsize()}")
                     try:
                         # Reduced timeout for faster queue processing

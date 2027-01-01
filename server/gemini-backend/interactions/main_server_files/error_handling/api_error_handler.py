@@ -187,7 +187,8 @@ class APIErrorHandler:
             "too many requests", "quota limit", "resource exhausted",
             "rate limited", "quota depleted", "exceeded your current quota"
         ]
-        return any(keyword in error_msg for keyword in quota_keywords)
+        normalized = error_msg.replace("_", " ")
+        return any(keyword in normalized for keyword in quota_keywords)
 
     def _is_connection_error(self, error_msg: str) -> bool:
         """Check if the error is related to connection issues."""
@@ -275,7 +276,7 @@ class APIErrorHandler:
         status = {}
         
         for model_name in self.circuit_breaker:
-            if self.circuit_breaker[model_name]:
+            if self._is_circuit_broken(model_name, current_time):
                 remaining_time = self._get_circuit_breaker_remaining_time(model_name, current_time)
                 status[model_name] = {
                     "active": True,

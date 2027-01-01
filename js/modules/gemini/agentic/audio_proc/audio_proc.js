@@ -13,11 +13,11 @@ const audioProcessingScripts = [
     `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_core/audioContextInitializer.js?v=5189000ac093`,
     `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_core/audioSourceConfigurator.js?v=bc982a726c32`,
     `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_core/base64_player_core/base64PlayerLoader.js?v=2d939014a8e8`,
-    `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/wavEncoder.js?v=7ff29831ee2e`,
-    `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/html5AudioFallback.js?v=3b18cabfb125`,
-    `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/webAudioFallback.js?v=33296fc94855`,
+    `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/wavEncoder.js?v=f2cb34643b00`,
+    `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/html5AudioFallback.js?v=3d17e2f41152`,
+    `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/webAudioFallback.js?v=67547f3b159d`,
     `${AUDIO_PROCESSING_BASE_PATH}/audio_playback_fallback/fallback_core/fallbackAudioCoordinator.js?v=d04d740221e9`,
-    `${AUDIO_PROCESSING_BASE_PATH}/playback_ctrl/audioPlaybackStopper.js?v=658584108df6`,
+    `${AUDIO_PROCESSING_BASE_PATH}/playback_ctrl/audioPlaybackStopper.js?v=204e91bd280b`,
 
     // Audio Context and Buffer Management
     `${AUDIO_PROCESSING_BASE_PATH}/context_mgmt/audioContextState.js?v=0ffdbc09300e`,

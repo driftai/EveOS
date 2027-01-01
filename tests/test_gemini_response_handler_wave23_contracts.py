@@ -1,7 +1,9 @@
 """Behavioral contracts for GeminiResponseHandler (screen suppression, audio ownership, turn completion)."""
 from __future__ import annotations
 
-import importlib
+import contextlib
+import importlib.util
+import io
 import json
 import sys
 import time
@@ -194,6 +196,100 @@ class GeminiResponseHandlerWave23Tests(unittest.IsolatedAsyncioTestCase):
         mon.open_flag = False
         await h.process_response_part(types.SimpleNamespace(text="ignored", inline_data=None))
         self.assertEqual(len(mon.sent), 3)
+
+
+class ClientRoutingContracts(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.log = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(contextlib.redirect_stderr(self.log))
+        self.monitor = FakeMonitor()
+        self.audio = FakeAudioProcessor()
+        self.audio.client = object()
+        self.session = object()
+        self.tool, self.command, self.realtime, self.brain = (AsyncMock() for _ in range(4))
+        prefix = 'gemini_route_fixture.main_server_files.'
+        self.enterContext(patch.dict(sys.modules, {
+            prefix + 'media_processing.realtime_input_processor': types.SimpleNamespace(process_realtime_input=self.realtime),
+            prefix + 'command_processing.command_handler': types.SimpleNamespace(process_command=self.command),
+            prefix + 'api_configuration.live_tools': types.SimpleNamespace(handle_browser_tool_response=self.tool),
+            prefix + 'text_brain.text_brain_handler': types.SimpleNamespace(handle_text_brain_request=self.brain),
+            'websockets': types.SimpleNamespace(exceptions=types.SimpleNamespace(ConnectionClosed=ConnectionError)),
+        }))
+        for name in ['message_router', 'client_listener']:
+            path = INTERACTIONS_DIR / 'main_server_files/websocket_server/message_processing' / (name + '.py')
+            key = prefix + 'websocket_server.message_processing.' + name
+            spec = importlib.util.spec_from_file_location(key, path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            spec.loader.exec_module(module)
+            setattr(self, name, module)
+        self.client_listener.asyncio = types.SimpleNamespace(sleep=AsyncMock())
+        self.message_router.time = types.SimpleNamespace(time=lambda: 123)
+
+    async def receive(self, *items, client=None):
+        async def socket():
+            for item in items:
+                yield item if isinstance(item, str) else json.dumps(item)
+        await self.client_listener.listen_for_messages(self.session, socket(), self.monitor, 82, self.audio, client)
+
+    async def test_malformed_payloads_do_not_echo_data_or_break_the_next_heartbeat(self):
+        self.command.side_effect = RuntimeError('fixture-private-detail')
+        await self.receive('{"draft":"fixture-private-text"', {'unknown': 'fixture-private-text'},
+                           ['fixture-private-text'], {'type': 'ping', 'timestamp': 11})
+        self.assertEqual(self.monitor.activity, 4)
+        self.assertNotIn('fixture-private', self.log.getvalue())
+        self.assertNotIn('fixture-private', json.dumps(self.monitor.sent))
+        self.assertEqual([msg['type'] for msg in self.monitor.sent],
+                         ['json_error', 'processing_error', 'processing_error', 'application_pong'])
+        self.assertEqual(self.monitor.sent[-1], dict(type='application_pong', message='pong', client_id=82,
+                                                     timestamp=11, server_timestamp=123))
+        self.client_listener.asyncio.sleep.assert_not_awaited()
+
+    async def test_control_envelopes_never_forward_to_the_model(self):
+        pings = [{'type': key} for key in ['application_ping', 'keepalive', 'heartbeat']]
+        statuses = ['status_update', 'client_status', 'connection_test']
+        await self.receive({'setup': {}, 'type': 'config'}, *pings, {'ping': True},
+                           *[{'type': k} for k in statuses], {'is_silent_update': True, 'is_time_update': True},
+                           {'silent': True, 'history': []})
+        sent = self.monitor.sent
+        self.assertEqual(sent[0]['type'], 'setup_acknowledgment')
+        self.assertEqual([v['type'] for v in sent[1:4]], ['application_pong'] * 3)
+        self.assertEqual(sent[4], dict(pong=True, timestamp=123, server_time=123))
+        self.assertEqual([v['received_type'] for v in sent[5:]], statuses)
+        self.assertTrue(all(v['type'] == 'status_acknowledgment' and v['server_status'] == 'active' for v in sent[5:]))
+        self.realtime.assert_not_awaited()
+        self.command.assert_not_awaited()
+
+    async def test_tool_response_and_text_brain_use_the_right_session_and_client(self):
+        tool, brain = {'type': 'gemini_tool_response'}, {'type': 'text_brain_request'}
+        client = object()
+        await self.receive(tool, brain, client=client)
+        self.tool.assert_awaited_once_with(tool, self.session, self.monitor)
+        self.brain.assert_awaited_once_with(brain, self.monitor, client)
+        await self.receive(brain)
+        self.assertEqual(self.brain.await_args.args, (brain, self.monitor, self.audio.client))
+        self.command.assert_not_awaited()
+
+    async def test_realtime_input_precedes_command_and_media_failure_uses_one_fallback(self):
+        live = {'realtime_input': {}, 'command': 'ignore'}
+        media = {'image': 'fixture'}
+        commands = [{'type': 'settings'}, {'type': 'request'}, {'new_model': 'a'}, {'chat_context': []}]
+        self.realtime.side_effect = [None, RuntimeError('fixture-private-detail')]
+        await self.receive(live, *commands, media)
+        self.assertEqual([c.args for c in self.realtime.await_args_list],
+                         [(value, self.session, self.monitor, self.audio) for value in (live, media)])
+        self.assertEqual([c.args for c in self.command.await_args_list],
+                         [(value, self.monitor, self.audio, 82) for value in commands + [media]])
+        self.assertNotIn('fixture-private-detail', self.log.getvalue())
+        self.assertEqual(self.monitor.sent, [])
+
+    async def test_failed_handler_has_a_stable_error_without_exception_contents(self):
+        self.command.side_effect = RuntimeError('fixture-private-detail')
+        await self.receive({'command': 'fixture-private-command'}, {'ping': True})
+        self.assertEqual(self.monitor.sent[0]['type'], 'processing_error')
+        self.assertTrue(self.monitor.sent[1]['pong'])
+        self.assertNotIn('fixture-private', self.log.getvalue())
+        self.assertNotIn('fixture-private', json.dumps(self.monitor.sent))
 
 
 if __name__ == "__main__":

@@ -60,37 +60,22 @@ class StreamSession:
                     # Start the response receiving task
                     receive_task = asyncio.create_task(_receive_responses(self.session, self.response_handler, self.connection_monitor, self.connection_id))
 
+                    # The watchdog observes completion only. Read the result below so a
+                    # provider TimeoutError or normal close keeps its own classification.
                     while not receive_task.done():
-                        try:
-                            # Wait for next packet OR timeout
-                            # Since _receive_responses is a continuous stream, we use wait_for on the task itself
-                            # BUT we want to reset the timeout if it's still running.
-                            # Actually, a better way is to have _receive_responses notify us of activity, 
-                            # or just recognize that it's a long-running task.
-                            # Let's use a simpler watchdog approach:
-                            await asyncio.wait_for(asyncio.shield(receive_task), timeout=current_timeout)
-                            # If we get here, receive_task completed successfully (turn finished)
-                            break 
-                        except asyncio.TimeoutError:
-                            # If we timed out, check if any audio was received recently
-                            import time
-                            last_activity = getattr(self.response_handler, 'last_audio_time', 0)
-                            silence_duration = time.time() - last_activity if last_activity else 999
-                            
-                            if silence_duration < (current_timeout * 0.8):
-                                # We are still getting audio, just not the end of the turn.
-                                # Continue waiting - reset the watchdog.
-                                print(f"Watchdog reset for connection {self.connection_id} (active audio streaming)")
-                                continue
-                            else:
-                                # True silence/timeout
-                                print(f"Watchdog timeout for connection {self.connection_id} (silence: {silence_duration:.1f}s)")
-                                receive_task.cancel()
-                                await asyncio.gather(receive_task, return_exceptions=True)
-                                await self._handle_idle_timeout(current_timeout)
-                                break
+                        await asyncio.wait({receive_task}, timeout=current_timeout)
+                        if receive_task.done():
+                            break
+                        import time
+                        last_activity = getattr(self.response_handler, 'last_audio_time', 0)
+                        if last_activity and time.time() - last_activity < current_timeout * 0.8:
+                            continue
+                        receive_task.cancel()
+                        await asyncio.gather(receive_task, return_exceptions=True)
+                        await self._handle_idle_timeout(current_timeout)
+                        break
 
-                    if receive_task.done() and not receive_task.cancelled():
+                    if not receive_task.cancelled():
                         # Check result of receive task
                         try:
                             result = await receive_task
@@ -195,7 +180,7 @@ class StreamSession:
             "quota", "resource exhausted", "invalid argument", "model not found",
             "not supported for bidigeneratecontent",
         )
-        if not (handle and is_1008) or any(marker in message.lower() for marker in blocked_markers):
+        if not (handle and is_1008) or any(marker in message.lower().replace("_", " ") for marker in blocked_markers):
             return False
         setattr(self.connection_monitor, "planned_session_rotation", True)
         if self.connection_monitor.is_websocket_open():

@@ -53,8 +53,8 @@ const masterScriptList = [
     `${BASE_PATHS.CLIENT_CORE}/connection_management/waitForConnection.js?v=78e959ad2d9b`,
 
     // 2. Agentic Functions
-    `${BASE_PATHS.AGENTIC}/audio_proc/audio_proc.js?v=93ecfc402e1d`,
-    `${BASE_PATHS.AGENTIC}/self_talk/self_talk.js?v=85125891eeec`,
+    `${BASE_PATHS.AGENTIC}/audio_proc/audio_proc.js?v=6c7fa8f9c79a`,
+    `${BASE_PATHS.AGENTIC}/self_talk/self_talk.js?v=8c8275d5e75a`,
     `${BASE_PATHS.AGENTIC}/scr_cap/scr_cap.js?v=cd2003932bc1`,
     `${BASE_PATHS.AGENTIC}/sess_ctrl/sess_ctrl.js?v=cc5ee042f918`,
     `${BASE_PATHS.AGENTIC}/conv_mem/conv_mem.js?v=6ec70bd59192`,

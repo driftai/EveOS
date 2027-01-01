@@ -1,7 +1,6 @@
 import asyncio
 import json
 import time
-import traceback
 
 import websockets
 
@@ -33,7 +32,7 @@ async def listen_for_messages(
             except json.JSONDecodeError as error:
                 print(
                     "ERROR: Failed to decode client message: "
-                    f"{error}. Raw message: {message[:500]}..."
+                    f"{error.msg} at offset {error.pos}"
                 )
                 try:
                     await connection_monitor.safe_send(json.dumps({
@@ -43,28 +42,26 @@ async def listen_for_messages(
                         "timestamp": time.time(),
                     }))
                 except Exception as send_error:
-                    print(f"Could not send JSON error response: {send_error}")
+                    print(f"Could not send JSON error response: {type(send_error).__name__}")
             except Exception as error:
-                print(f"ERROR: Unhandled exception in message processing loop: {error}")
-                traceback.print_exc()
+                print(f"ERROR: Unhandled exception in message processing loop: {type(error).__name__}")
                 try:
                     await connection_monitor.safe_send(json.dumps({
                         "type": "processing_error",
                         "message": "Internal processing error",
-                        "error": str(error),
+                        "error": "Message handler failed",
                         "timestamp": time.time(),
                     }))
                 except Exception as send_error:
-                    print(f"Could not send error response: {send_error}")
+                    print(f"Could not send error response: {type(send_error).__name__}")
                 await asyncio.sleep(1)
     except websockets.exceptions.ConnectionClosed as error:
         print(
             f"Client connection {connection_id} closed: "
-            f"{error.code} - {error.reason}"
+            f"{error.code}"
         )
     except Exception as error:
-        print(f"ERROR: Unhandled exception in send_to_gemini task: {error}")
-        traceback.print_exc()
+        print(f"ERROR: Unhandled exception in send_to_gemini task: {type(error).__name__}")
         raise
 
     print(f"listen_for_messages task ended for connection: {connection_id}")

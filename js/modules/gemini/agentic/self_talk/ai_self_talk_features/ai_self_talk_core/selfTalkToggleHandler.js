@@ -23,6 +23,8 @@ window.AiSelfTalkAgentic.UI.initializeToggleHandler = function () {
         return;
     }
 
+    if (aiSelftalkToggle._selfTalkBound) return;
+    aiSelftalkToggle._selfTalkBound = true;
     aiSelftalkToggle.addEventListener('change', function () {
         State.isEnabled = this.checked;
         if (typeof displayMessage === 'function') displayMessage(`System Message: AI self-talk ${State.isEnabled ? 'enabled' : 'disabled'}`, true);

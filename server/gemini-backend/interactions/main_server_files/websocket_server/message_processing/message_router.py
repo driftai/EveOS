@@ -8,6 +8,12 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
     """
     Routes a parsed message to the appropriate handler based on its content/type.
     """
+    if not isinstance(data, dict):
+        await connection_monitor.safe_send(json.dumps({
+            "type": "processing_error", "message": "Expected a JSON object", "timestamp": time.time()
+        }))
+        return True
+
     # *** SETUP & CONFIGURATION MESSAGES ***
     if "setup" in data:
         print("Received client setup configuration message")
@@ -19,7 +25,7 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
             }
             await connection_monitor.safe_send(json.dumps(setup_ack))
         except Exception as ack_error:
-            print(f"Warning: Could not send setup acknowledgment: {ack_error}")
+            print(f"Warning: Could not send setup acknowledgment: {type(ack_error).__name__}")
         return True
 
     # *** TYPED MESSAGE HANDLING ***
@@ -55,7 +61,7 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
 
         # *** COMMAND MESSAGE HANDLING ***
         elif message_type in ["command", "action", "request"]:
-            print(f"Processing typed command: {data.get('command', data.get('action', 'unknown'))}")
+            print("Processing typed command")
             await process_command(data, connection_monitor, audio_processor, connection_id)
             return True
 
@@ -78,11 +84,11 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
             return True
 
         else:
-            print(f"Received typed message with unrecognized type: {message_type}")
+            print("Received typed message with unrecognized type")
             try:
                 await process_command(data, connection_monitor, audio_processor, connection_id)
             except Exception as fallback_error:
-                print(f"Fallback processing failed for typed message: {fallback_error}")
+                print(f"Fallback processing failed for typed message: {type(fallback_error).__name__}")
             return True
 
     # *** REALTIME INPUT PROCESSING ***
@@ -92,7 +98,7 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
 
     # *** LEGACY COMMAND PROCESSING ***
     elif any(key in data for key in ["command", "clear_history", "voice_change", "get_history", "new_model", "action"]):
-        print(f"Processing legacy command: {data.get('command', data.get('action', 'legacy_command'))}")
+        print("Processing legacy command")
         await process_command(data, connection_monitor, audio_processor, connection_id)
         return True
 
@@ -124,7 +130,7 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
         try:
             await process_realtime_input(data, session, connection_monitor, audio_processor)
         except Exception as media_error:
-            print(f"Media processing failed, trying command processing: {media_error}")
+            print(f"Media processing failed, trying command processing: {type(media_error).__name__}")
             await process_command(data, connection_monitor, audio_processor, connection_id)
         return True
 
@@ -134,15 +140,13 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
         message_size = len(str(data))
 
         if len(message_keys) > 0 and message_size > 10:
-            print(f"INFO: Processing unrecognized message structure with keys: {message_keys}")
-            message_preview = str(data)[:100] + ("..." if len(str(data)) > 100 else "")
-            print(f"Message preview: {message_preview}")
+            print(f"Processing unrecognized message with {len(message_keys)} fields")
 
             try:
                 await process_command(data, connection_monitor, audio_processor, connection_id)
                 print("Successfully processed unrecognized message as command")
             except Exception as unknown_error:
-                print(f"Could not process unrecognized message: {unknown_error}")
+                print(f"Could not process unrecognized message: {type(unknown_error).__name__}")
                 error_response = {
                     "type": "processing_error",
                     "message": "Message format not recognized",
@@ -151,5 +155,5 @@ async def route_message(data, session, connection_monitor, audio_processor, conn
                 }
                 await connection_monitor.safe_send(json.dumps(error_response))
         else:
-            print(f"WARNING: Received malformed or empty message: {data}")
+            print("WARNING: Received malformed or empty message")
         return True

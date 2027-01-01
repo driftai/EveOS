@@ -73,7 +73,11 @@ window.FallbackAudioCore.playAudioWithWebAudio = function (arrayBuffer, containe
     // Connect source to gain node
     source.connect(gainNode);
 
-    // Start playback
+    if (container?.audioSource) {
+        const previous = container.audioSource;
+        container.audioSource = null;
+        try { previous.stop(); } catch { /* already stopped */ }
+    }
     source.start();
     console.log("Fallback audio playback started");
 
@@ -83,25 +87,27 @@ window.FallbackAudioCore.playAudioWithWebAudio = function (arrayBuffer, containe
     // If a container is provided, update its state
     if (container) {
         container.isPlaying = true;
+        container.isStartingPlayback = false;
         container.audioSource = source;
         container.audioBuffer = audioBuffer;
         container.audioContext = audioContext;
     }
 
-    // When playback ends
+    function releaseSource() {
+        const current = audioContext.currentSource === source;
+        if (current) audioContext.currentSource = null;
+        if (!container) return current;
+        if (container.audioSource !== source) return false;
+        container.audioSource = null;
+        container.isPlaying = false;
+        return true;
+    }
+
     source.onended = function () {
+        if (!releaseSource()) return;
         console.log("Fallback audio playback ended");
-        audioContext.currentSource = null;
 
         if (container) {
-            container.isPlaying = false;
-            container.audioSource = null;
-
-            // Call completion callback if defined
-            if (typeof container.onPlaybackComplete === 'function') {
-                container.onPlaybackComplete();
-            }
-
             // Update UI elements if they exist
             if (container.playButton) {
                 const icon = container.playButton.querySelector('i');
@@ -112,6 +118,7 @@ window.FallbackAudioCore.playAudioWithWebAudio = function (arrayBuffer, containe
             if (container.progressBar) {
                 container.progressBar.style.width = '0%';
             }
+            container.onPlaybackComplete?.();
         }
 
         // Check if sequential audio play is enabled and there are items in the queue
@@ -119,7 +126,8 @@ window.FallbackAudioCore.playAudioWithWebAudio = function (arrayBuffer, containe
             typeof window.audioQueue !== 'undefined' && window.audioQueue.length > 0) {
             // Play the next item in the queue after a short delay
             setTimeout(() => {
-                if (typeof window.playNextInQueue === 'function') {
+                if (window.sequentialAudioPlay && window.audioQueue?.length && !audioContext.currentSource &&
+                    !container?.audioSource && typeof window.playNextInQueue === 'function') {
                     window.playNextInQueue();
                 }
             }, 500);
@@ -128,13 +136,8 @@ window.FallbackAudioCore.playAudioWithWebAudio = function (arrayBuffer, containe
 
     // Handle errors
     source.onerror = function (e) {
+        if (!releaseSource()) return;
         console.error("Fallback audio playback error:", e);
-        audioContext.currentSource = null;
-
-        if (container) {
-            container.isPlaying = false;
-            container.audioSource = null;
-        }
 
         // Try HTML5 Audio as last resort
         console.log("Trying HTML5 Audio after Web Audio API error");

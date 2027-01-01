@@ -1,7 +1,7 @@
 /**
  * selfTalkUIInitialization.js
  * Orchestrates the initialization of AI Self-Talk UI components.
- * Delegates actual logic to `selfTalkToggleHandler.js?v=83d358572fc1` and `selfTalkSettingsHandler.js?v=ec5f0f9bbb77`.
+ * Delegates actual logic to `selfTalkToggleHandler.js?v=631fe37f6f3d` and `selfTalkSettingsHandler.js?v=ec5f0f9bbb77`.
  */
 
 window.AiSelfTalkAgentic = window.AiSelfTalkAgentic || {};

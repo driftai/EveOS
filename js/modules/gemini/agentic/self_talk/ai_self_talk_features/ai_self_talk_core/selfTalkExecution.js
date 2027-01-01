@@ -50,13 +50,16 @@ window.AiSelfTalkAgentic.Execution.initiateSelftalk = function () {
 
     console.log(`Setting self-talk timeout with delay: ${delay / 1000} seconds`);
 
-    State.timeout = setTimeout(() => {
+    const session = webSocket;
+    const timer = setTimeout(() => {
+        if (State.timeout !== timer) return;
+        State.timeout = null;
         console.log("Self-talk timeout triggered, current state:", {
             aiSelftalkEnabled: State.isEnabled,
             webSocketState: typeof webSocket !== 'undefined' && webSocket ? webSocket.readyState : "no websocket"
         });
 
-        if (State.isEnabled && typeof webSocket !== 'undefined' && webSocket && webSocket.readyState === WebSocket.OPEN) {
+        if (State.isEnabled && typeof webSocket !== 'undefined' && webSocket === session && session.readyState === WebSocket.OPEN) {
             console.log("Initiating AI self-talk");
 
             let promptText = State.prompt;
@@ -80,19 +83,17 @@ window.AiSelfTalkAgentic.Execution.initiateSelftalk = function () {
             };
 
             try {
-                webSocket.send(JSON.stringify(payload));
-                State.timeout = null;
+                session.send(JSON.stringify(payload));
                 if (typeof displayMessage === 'function') displayMessage("System Message: AI is continuing the conversation", true);
             } catch (error) {
                 console.error("Error sending self-talk message:", error);
                 State.resetConsecutiveCount();
-                State.timeout = null;
             }
         } else {
             console.log("Self-talk timeout fired but conditions no longer valid");
-            State.timeout = null;
         }
     }, delay);
+    State.timeout = timer;
 
     console.log(`Scheduled AI self-talk in ${delay / 1000} seconds`);
 };

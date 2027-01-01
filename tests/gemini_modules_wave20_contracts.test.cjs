@@ -336,3 +336,79 @@ test('ingestCoordinator schedules waveform RMS bars and routes interim, handoff,
     await ctx.injestAudioChuckToPlay('AAAA', true);
     assert.ok(calls.some((c) => Array.isArray(c) && c[0] === 'err'));
 });
+
+function selfTalkRig() {
+    const data = new Map([['aiSelftalkEnabled', 'true']]), sent = [], handlers = [], delays = [], cleared = [];
+    const toggle = {
+        parentElement: { classList: { contains: v => v === 'mdl-switch', add() {}, remove() {} } },
+        addEventListener(type, fn) { if (type === 'change') handlers.push(fn); },
+    };
+    const ctx = vm.createContext({
+        console: { log() {}, error() {}, warn() {} }, WebSocket: { OPEN: 1 },
+        webSocket: { readyState: 1, send: raw => sent.push(JSON.parse(raw)) },
+        document: { getElementById: id => id === 'aiSelftalkToggle' ? toggle : null },
+        localStorage: { getItem: k => data.get(k), setItem: (k, v) => data.set(k, v) },
+        setTimeout(fn, ms) { delays.push(ms); return fn; }, clearTimeout(fn) { cleared.push(fn); },
+        setInterval(fn, ms) { assert.equal(ms, 5000); return fn; }, clearInterval(fn) { cleared.push(fn); },
+    });
+    ctx.window = ctx;
+    const base = 'js/modules/gemini/agentic/self_talk/ai_self_talk_features/ai_self_talk_core/';
+    for (const name of ['selfTalkState', 'selfTalkExecution', 'selfTalkToggleHandler']) runScript(base + name + '.js', ctx);
+    const { State: state, Execution: exec, UI } = ctx.AiSelfTalkAgentic;
+    Object.assign(state, { prompt: 'prompt', systemMessage: 'instruction', baseDelay: 5000, maxDelayOffset: 0 });
+    UI.initializeToggleHandler();
+    function change(value) {
+        toggle.checked = value;
+        handlers.forEach(fn => fn.call(toggle));
+    }
+    return { ctx, state, exec, UI, sent, data, delays, cleared, change };
+}
+
+test('a self-talk timer belongs to its original session and cannot displace a newer timer', () => {
+    const { ctx, state, exec, sent, change, cleared } = selfTalkRig();
+    change(true);
+    const first = state.timeout;
+    ctx.webSocket = { ...ctx.webSocket };
+    first();
+    assert.deepEqual(sent, []);
+    assert.equal(state.timeout, null);
+    state.heartbeatInterval();
+    const second = state.timeout;
+    exec.initiateSelftalk();
+    const latest = state.timeout;
+    assert.ok(cleared.includes(second));
+    second();
+    assert.equal(state.timeout, latest);
+    latest();
+    assert.deepEqual(sent, [{ realtime_input: { media_chunks: [{ mime_type: 'text/plain', data: 'instruction\n\nprompt' }] },
+        is_selftalk: true }]);
+    assert.equal(state.timeout, null);
+});
+
+test('self-talk binds once, backs off long streaks and cancels both timers on disable', () => {
+    const { ctx, UI, state, data, delays, cleared, change, sent } = selfTalkRig();
+    UI.initializeToggleHandler();
+    assert.equal(state.isEnabled, false);
+    assert.equal(data.get('aiSelftalkEnabled'), 'false');
+    change(true);
+    assert.deepEqual(delays, [5000]);
+    const beat = state.heartbeatInterval;
+    beat();
+    assert.deepEqual(delays, [5000]);
+    state.timeout();
+    state.consecutiveCount = state.maxConsecutiveLimit;
+    beat();
+    assert.equal(delays.at(-1), 15000);
+    ctx.webSocket.send = () => { throw Error('closed'); };
+    state.timeout();
+    assert.equal(state.consecutiveCount, 0);
+    beat();
+    const pending = state.timeout;
+    change(false);
+    assert.ok(cleared.includes(beat) && cleared.includes(pending));
+    assert.equal(state.timeout, null);
+    assert.equal(state.heartbeatInterval, null);
+    pending();
+    assert.equal(sent.length, 1);
+    assert.equal(data.get('aiSelftalkEnabled'), 'false');
+});

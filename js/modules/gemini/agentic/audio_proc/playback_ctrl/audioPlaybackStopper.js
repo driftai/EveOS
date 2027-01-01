@@ -14,13 +14,15 @@ function stopAudioPlayback(container) {
 
     // Then stop the audio source
     if (container.audioSource) {
+        const source = container.audioSource;
+        container.audioSource = null;
+        if (container.audioContext?.currentSource === source) container.audioContext.currentSource = null;
         try {
             console.log('[stopAudioPlayback] Calling audioSource.stop()');
-            container.audioSource.stop();
+            source.stop();
         } catch (e) {
             console.error('Error stopping audio source:', e);
         }
-        container.audioSource = null;
     }
 
     // If the Native Bridge (CABLE bypass) is armed, the sound the user actually hears drains from
@@ -73,11 +75,13 @@ function stopAllAudioPlayback() {
     const containers = document.querySelectorAll('.audio-player-container');
     console.log(`[stopAllAudioPlayback] Found ${containers.length} containers`);
     containers.forEach(container => {
-        if (container.isPlaying) {
+        if (container.isPlaying || container.isStartingPlayback) {
             console.log('[stopAllAudioPlayback] Stopping playing container');
             stopAudioPlayback(container);
         }
     });
+
+    window.FallbackAudioCore?.stopHTML5Playback?.();
 
     // Stop the interim audio scheduler and active sources
     if (window.AudioIngestCore && window.AudioIngestCore.InterimIngestHandler) {

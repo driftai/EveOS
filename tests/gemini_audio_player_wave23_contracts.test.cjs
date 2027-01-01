@@ -268,3 +268,164 @@ test('Gemini base64PlayerCoordinator.js: full lifecycle, fallback, native bridge
     await ctx.playAudioFromBase64(cancelled, b64, 'audio/pcm', btn, pb, td);
     assert.equal(cleanups.length, 1);
 });
+
+const audioRoot = 'js/modules/gemini/agentic/audio_proc/';
+function fallbackRig() {
+    const calls = [], urls = [], timers = [], media = [], samples = [];
+    const context = {
+        state: 'running', destination: {},
+        createBuffer(channels, length, rate) {
+            assert.deepEqual([channels, rate], [1, 24000]);
+            const data = new Float32Array(length);
+            samples.push(data);
+            return { duration: length / rate, getChannelData: () => data };
+        },
+        createBufferSource() {
+            return { connect(node) { this.gain = node; }, start() { calls.push('start'); },
+                stop() { calls.push('stop'); } };
+        },
+        createGain() { return { gain: {}, connect(target) { assert.equal(target, context.destination); } }; },
+    };
+    const icon = {}, player = {
+        playButton: { querySelector: () => icon }, progressBar: { style: {} }, timeDisplay: {},
+        audioDuration: 5, animationFrame: 12, _stopWaveform: () => calls.push('wave'),
+        onPlaybackComplete: () => calls.push('done'),
+    };
+    const ctx = vm.createContext({
+        console: { log() {}, warn() {}, error() {} }, Blob,
+        URL: { createObjectURL(blob) { urls.push(blob); return 'blob:' + urls.length; },
+            revokeObjectURL(url) { calls.push('release ' + url); } },
+        Audio: class {
+            constructor(src) { this.src = src; media.push(this); }
+            play() { return new Promise((ok, fail) => Object.assign(this, { ok, fail })); }
+            pause() { calls.push('pause ' + this.src); }
+        },
+        audioInputContext: context, cancelAnimationFrame: id => calls.push('cancel ' + id),
+        document: { querySelectorAll: () => [player] }, formatTime: s => '00:0' + s,
+        sequentialAudioPlay: true, audioQueue: [1], isPlayingFromQueue: true,
+        setTimeout: fn => timers.push(fn), playNextInQueue: () => calls.push('next'),
+        AudioIngestCore: { InterimIngestHandler: { stopAll: () => calls.push('interim') } },
+        workletNode: { port: { postMessage: m => calls.push(m.command + ' worklet') } },
+        EveAudioflixNative: { stopStream: () => calls.push('flush') },
+    });
+    ctx.window = ctx;
+    for (const f of ['buffer_mgmt/audioBufferCreator', 'playback_ctrl/audioPlaybackStopper',
+        ...['wavEncoder', 'html5AudioFallback', 'webAudioFallback', 'fallbackAudioCoordinator']
+            .map(name => 'audio_playback_fallback/fallback_core/' + name)]) runRel(ctx, audioRoot + f + '.js');
+    const play = () => ctx.playAudioWithFallbackMethod(new Int16Array([-32768, 16384]).buffer, player);
+    return { ctx, player, context, media, calls, timers, urls, samples, play, icon };
+}
+
+test('Gemini HTML fallback preserves the same signed 24 kHz PCM samples as Web Audio', async () => {
+    const { ctx, samples, urls, play } = fallbackRig();
+    play();
+    assert.deepEqual([...samples[0]], [-1, 0.5]);
+    const pcm = new Int16Array([-32768, 1, 32767]);
+    const wav = Buffer.from(ctx.FallbackAudioCore.createWAVFromPCM(pcm.buffer));
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.toString('ascii', 8, 16), 'WAVEfmt ');
+    assert.equal(wav.readUInt32LE(4), 42);
+    assert.equal(wav.readUInt16LE(22), 1);
+    assert.equal(wav.readUInt32LE(24), 24000);
+    assert.equal(wav.readUInt32LE(28), 48000);
+    assert.equal(wav.readUInt16LE(34), 16);
+    assert.equal(wav.readUInt32LE(40), 6);
+    assert.deepEqual(wav.subarray(44), Buffer.from(pcm.buffer));
+    ctx.audioInputContext = null;
+    const audio = play();
+    assert.equal(urls[0].type, 'audio/wav');
+    assert.deepEqual(Buffer.from(await urls[0].arrayBuffer()).subarray(44), Buffer.from([0, 128, 0, 64]));
+    audio.onended();
+});
+
+test('late Web Audio events cannot clear another clip or schedule a second advance', () => {
+    const { context, player, calls, timers, play, media } = fallbackRig();
+    const old = play(), current = play();
+    assert.equal(old.gain, current.gain);
+    old.onended();
+    old.onerror(Error('late'));
+    assert.equal(context.currentSource, current);
+    assert.equal(player.audioSource, current);
+    assert.equal(player.isPlaying, true);
+    assert.deepEqual([timers.length, media.length], [0, 0]);
+    current.onended();
+    current.onended();
+    assert.deepEqual(calls.filter(x => x === 'done'), ['done']);
+    assert.equal(timers.length, 1);
+    timers.pop()();
+    assert.equal(calls.at(-1), 'next');
+});
+
+test('Stop All interrupts pending HTML playback and does not let a late play promise restore it', async () => {
+    const { ctx, context, player, calls, play, icon } = fallbackRig();
+    context.state = 'suspended';
+    context.resume = () => Promise.reject(Error('gesture required'));
+    const pending = play();
+    ctx.stopAllAudioPlayback();
+    pending.ok();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(player.audioSource, null);
+    assert.equal(player.isPlaying, false);
+    assert.equal(player.isStartingPlayback, false);
+    assert.equal(player.animationFrame, null);
+    assert.equal(player.playbackStartPosition, 0);
+    assert.equal(icon.textContent, 'play_arrow');
+    assert.equal(player.progressBar.style.width, '0%');
+    assert.equal(ctx.audioQueue.length, 0);
+    assert.equal(ctx.isPlayingFromQueue, false);
+    assert.deepEqual(calls.sort(), ['cancel 12', 'flush', 'interim', 'pause blob:1', 'release blob:1', 'stop worklet', 'wave']);
+});
+
+test('HTML playback failure and replacement release URLs once and cannot clear the current player', async () => {
+    const { ctx, player, calls, play, media } = fallbackRig();
+    play().onerror(Error('decode'));
+    const first = media[0];
+    first.ok();
+    await Promise.resolve();
+    assert.equal(player.audioSource, first);
+    ctx.audioInputContext = null;
+    const second = play();
+    second.ok();
+    await Promise.resolve();
+    first.onerror(Error('old'));
+    assert.equal(player.audioSource, second);
+    second.onended();
+    assert.equal(player.audioSource, null);
+    const last = play();
+    last.fail(Error('blocked'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(player.isPlaying, false);
+    assert.equal(player.isStartingPlayback, false);
+    assert.equal(player.audioSource, null);
+    assert.deepEqual(calls.filter(x => x.startsWith('release')), ['release blob:1', 'release blob:2', 'release blob:3']);
+    assert.equal(calls.filter(x => x === 'done').length, 1);
+});
+
+test('Stop All also stops ownerless HTML audio without advancing the queue', async () => {
+    const { ctx, calls } = fallbackRig();
+    ctx.audioInputContext = null;
+    const audio = ctx.playAudioWithHTML5Fallback(new Int16Array([0]).buffer);
+    audio.ok();
+    await Promise.resolve();
+    ctx.stopAllAudioPlayback();
+    audio.onended();
+    assert.deepEqual(calls, ['pause blob:1', 'release blob:1', 'interim']);
+});
+
+test('Web Audio can take over pending HTML playback without inheriting its startup flag', async () => {
+    const { ctx, play, player, context, calls, timers } = fallbackRig();
+    ctx.audioInputContext = null;
+    const pending = play();
+    ctx.audioInputContext = context;
+    const source = play();
+    pending.ok();
+    await Promise.resolve();
+    assert.equal(player.audioSource, source);
+    assert.equal(player.isStartingPlayback, false);
+    assert.equal(player.isPlaying, true);
+    assert.ok(calls.includes('pause blob:1'));
+    source.onended();
+    ctx.stopAllAudioPlayback();
+    timers.pop()();
+    assert.ok(!calls.includes('next'));
+});

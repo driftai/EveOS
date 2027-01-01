@@ -5,83 +5,57 @@
 
 window.FallbackAudioCore = window.FallbackAudioCore || {};
 
-window.FallbackAudioCore.playAudioWithHTML5Fallback = function (arrayBuffer, container = null) {
-    try {
-        console.log("Using HTML5 Audio element as fallback");
+(function (core) {
+    // Streaming fallback may have no player element. Stop All must still reach it.
+    const active = new Set();
+    core.stopHTML5Playback = () => active.forEach(audio => audio.stop());
 
-        // Convert PCM data to WAV format for HTML5 Audio
-        // Ensure createWAVFromPCM is available
-        if (typeof window.FallbackAudioCore.createWAVFromPCM !== 'function') {
-            throw new Error("createWAVFromPCM utility not found");
+    core.playAudioWithHTML5Fallback = function (arrayBuffer, container = null) {
+        const wav = core.createWAVFromPCM(arrayBuffer);
+        const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+        let audio;
+        function finish(completed) {
+            if (audio && !active.delete(audio)) return;
+            URL.revokeObjectURL(url);
+            if (!container || !audio || container.audioSource !== audio) return;
+            container.audioSource = null;
+            container.isPlaying = false;
+            container.isStartingPlayback = false;
+            const icon = container.playButton?.querySelector('i');
+            if (icon) icon.textContent = 'play_arrow';
+            if (container.progressBar) container.progressBar.style.width = '0%';
+            if (completed) container.onPlaybackComplete?.();
         }
 
-        const wavBuffer = window.FallbackAudioCore.createWAVFromPCM(arrayBuffer);
-
-        // Convert ArrayBuffer to Blob
-        const blob = new Blob([wavBuffer], { type: 'audio/wav' });
-        const audioUrl = URL.createObjectURL(blob);
-
-        // Create HTML5 Audio element
-        const audio = new Audio(audioUrl);
-        audio.volume = 1.0;
-
-        // Set up event handlers
-        audio.onended = function () {
-            console.log("HTML5 Audio fallback playback ended");
-            URL.revokeObjectURL(audioUrl);
-
+        try {
+            audio = new Audio(url);
+            active.add(audio);
+            audio.stop = () => {
+                if (!active.has(audio)) return;
+                try { audio.pause(); } finally { finish(false); }
+            };
+            audio.onended = () => finish(true);
+            audio.onerror = () => finish(false);
             if (container) {
-                container.isPlaying = false;
-                container.audioSource = null;
-
-                // Update UI elements if they exist
-                if (container.playButton) {
-                    const icon = container.playButton.querySelector('i');
-                    if (icon) icon.textContent = 'play_arrow';
-                }
-
-                // Reset progress bar
-                if (container.progressBar) {
-                    container.progressBar.style.width = '0%';
-                }
-
-                // Call completion callback if defined
-                if (typeof container.onPlaybackComplete === 'function') {
-                    container.onPlaybackComplete();
-                }
-            }
-        };
-
-        audio.onerror = function (e) {
-            console.error("HTML5 Audio fallback error:", e);
-            URL.revokeObjectURL(audioUrl);
-
-            if (container) {
-                container.isPlaying = false;
-                container.audioSource = null;
-            }
-        };
-
-        // Start playback
-        audio.play().then(() => {
-            console.log("HTML5 Audio fallback playback started");
-
-            if (container) {
-                container.isPlaying = true;
+                const previous = container.audioSource;
                 container.audioSource = audio;
+                container.isStartingPlayback = true;
+                container.isPlaying = false;
+                try { previous?.stop(); } catch { /* already stopped */ }
             }
-        }).catch(e => {
-            console.error("Failed to start HTML5 Audio fallback:", e);
-            URL.revokeObjectURL(audioUrl);
-            throw e;
-        });
-
-        return audio;
-
-    } catch (error) {
-        console.error("HTML5 Audio fallback failed:", error);
-        throw error;
-    }
-};
-
-console.log("html5AudioFallback.js loaded.");
+            audio.play().then(() => {
+                if (container && container.audioSource === audio) {
+                    container.isStartingPlayback = false;
+                    container.isPlaying = true;
+                }
+            }).catch(error => {
+                finish(false);
+                console.error('Failed to start HTML5 Audio fallback:', error);
+            });
+            return audio;
+        } catch (error) {
+            finish(false);
+            throw error;
+        }
+    };
+})(window.FallbackAudioCore);
