@@ -58,9 +58,9 @@
 
             const RESULTS_PER_PAGE = FandomCSCore.config.RESULTS_PER_PAGE;
             const start = (page - 1) * RESULTS_PER_PAGE + 1;
-            const maxApiStart = 101 - RESULTS_PER_PAGE;
+            const limit = FandomCSCore.config.MAX_API_RESULTS ?? 100;
 
-            if (start > maxApiStart) {
+            if (start > limit) {
                 console.warn(`Fandom Search: Requested start index ${start} exceeds Google API limits.`);
                 FandomCSUI.showInfoMessage('Cannot fetch beyond ~100 results due to API limitations.');
                 FandomCSUI.updatePagination(page, Math.ceil(FandomCSCore.state.totalResults / RESULTS_PER_PAGE));
@@ -72,9 +72,8 @@
                 ? `${userInput} site:fandom.com -site:www.fandom.com`
                 : 'site:fandom.com -site:www.fandom.com';
 
-            const firstNum = Math.min(10, RESULTS_PER_PAGE);
+            const firstNum = Math.min(10, RESULTS_PER_PAGE, limit - start + 1);
             const url1 = `https://www.googleapis.com/customsearch/v1?key=${this.getApiKey()}&cx=${this.CX}&q=${encodeURIComponent(currentQuery)}&start=${start}&num=${firstNum}`;
-            console.log(`Fandom Search: Fetching Google results: ${url1}`);
 
             fetch(url1)
                 .then(response => response.json())
@@ -86,15 +85,15 @@
                     }
 
                     let combinedResults = data1.items || [];
-                    const total = Math.min(parseInt(data1.searchInformation?.totalResults || 0), 100);
+                    const total = Math.min(parseInt(data1.searchInformation?.totalResults || 0, 10) || 0, limit);
                     FandomCSCore.state.totalResults = total;
 
                     const resultsFetchedPart1 = combinedResults.length;
                     const stillNeeded = RESULTS_PER_PAGE - resultsFetchedPart1;
                     const nextStart = start + resultsFetchedPart1;
 
-                    if (stillNeeded > 0 && resultsFetchedPart1 === 10 && nextStart <= maxApiStart) {
-                        const secondNum = Math.min(10, stillNeeded);
+                    if (stillNeeded > 0 && resultsFetchedPart1 === 10 && nextStart <= limit) {
+                        const secondNum = Math.min(10, stillNeeded, limit - nextStart + 1);
                         const url2 = `https://www.googleapis.com/customsearch/v1?key=${this.getApiKey()}&cx=${this.CX}&q=${encodeURIComponent(currentQuery)}&start=${nextStart}&num=${secondNum}`;
 
                         fetch(url2)

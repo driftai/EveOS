@@ -9,7 +9,7 @@ const FandomSearchWorkflow = {};
  * @param {string} searchTerm - The term to search for.
  * @returns {Promise<Array>} - A promise resolving to the search results.
  */
-FandomSearchWorkflow.search = async function (searchTerm) {
+FandomSearchWorkflow.search = async function (searchTerm, { render = true } = {}) {
     if (!searchTerm) {
         throw new Error('Please enter a search term');
     }
@@ -22,7 +22,7 @@ FandomSearchWorkflow.search = async function (searchTerm) {
     const normalizedSearchTerm = FandomSearch.normalizeSearchTerm ? FandomSearch.normalizeSearchTerm(searchTerm) : searchTerm.trim().toLowerCase();
 
     // Show loading indicator
-    if (window.UI && typeof UI.updateLoadingIndicator === 'function') {
+    if (render && typeof window.UI?.updateLoadingIndicator === 'function') {
         UI.updateLoadingIndicator(true, 'loading-indicator', 'Searching for Fandom community wikis...');
     }
 
@@ -46,7 +46,6 @@ FandomSearchWorkflow.search = async function (searchTerm) {
                     source: wiki.source || 'Fandom',
                     type: wiki.type || 'fandom'
                 }));
-                if (window.UI) UI.updateLoadingIndicator(false, 'loading-indicator');
                 return enhancedResults;
             }
         } catch (directError) {
@@ -59,7 +58,7 @@ FandomSearchWorkflow.search = async function (searchTerm) {
         // Check if Discovery module is available
         if (window.Discovery && typeof Discovery.searchForRealFandomWikis === 'function') {
             // Use Discovery module's searchForRealFandomWikis which now includes Google UI
-            const results = await Discovery.searchForRealFandomWikis(normalizedSearchTerm, window.popularWikis || []);
+            const results = await Discovery.searchForRealFandomWikis(normalizedSearchTerm, window.popularWikis || [], { render });
 
             // Add enhanced properties to the results
             // Use Score and Match modules
@@ -77,31 +76,15 @@ FandomSearchWorkflow.search = async function (searchTerm) {
             // Sort by relevance
             enhancedResults.sort((a, b) => b.relevance - a.relevance);
 
-            // Hide loading indicator
-            if (window.UI) UI.updateLoadingIndicator(false, 'loading-indicator');
             return enhancedResults;
-        } else {
-            // Fallback to direct search if Discovery module is not available
-            console.warn('Discovery module not available, falling back to direct search');
-            const directResults = FandomSearch.directSearchFandom ? await FandomSearch.directSearchFandom(normalizedSearchTerm) : [];
-            if (directResults && directResults.length > 0) {
-                const enhancedResults = directResults.map(wiki => ({
-                    ...wiki,
-                    source: wiki.source || 'Fandom',
-                    type: wiki.type || 'fandom'
-                }));
-                if (window.UI) UI.updateLoadingIndicator(false, 'loading-indicator');
-                return enhancedResults;
-            }
         }
 
-        // If we get here, no results were found
-        if (window.UI) UI.updateLoadingIndicator(false, 'loading-indicator');
         return [];
     } catch (error) {
-        if (window.UI) UI.updateLoadingIndicator(false, 'loading-indicator');
         console.error(`Error searching for Fandom wikis: ${error.message}`);
         throw new Error(`Error searching for Fandom community wikis: ${error.message}`);
+    } finally {
+        if (render) window.UI?.updateLoadingIndicator?.(false, 'loading-indicator');
     }
 };
 

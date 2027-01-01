@@ -21,6 +21,7 @@ const FandomDiscovery = {
      * Initialize the Fandom Discovery module
      */
     init: function () {
+        if (this._initialized) return true;
         console.log('Initializing FandomDiscovery module v1.0.1');
 
         // Check for dependencies
@@ -75,11 +76,6 @@ const FandomDiscovery = {
      */
     _createFandomSearchCompat: function () {
         window.FandomSearch = {
-            searchFandomWikis: async function (searchTerm) {
-                console.log('FandomSearch compatibility layer called for term:', searchTerm);
-                // Just pass through to FandomDiscovery
-                return FandomDiscovery.discoverFandomCommunities(searchTerm);
-            },
             init: function () {
                 console.log('FandomSearch compatibility layer initialized');
                 return true;
@@ -92,73 +88,34 @@ const FandomDiscovery = {
      * @private
      */
     _extendFandomSearch: function () {
-        // Check if FandomSearch.searchFandomWikis already exists
-        if (typeof FandomSearch.searchFandomWikis !== 'function') {
-            console.warn('FandomDiscovery: FandomSearch.searchFandomWikis does not exist, creating method');
-
-            // Create the method if it doesn't exist
-            FandomSearch.searchFandomWikis = async function (searchTerm, options) {
-                console.log('FandomSearch.searchFandomWikis created by FandomDiscovery called with:', searchTerm);
-                return FandomDiscovery.discoverFandomCommunities(searchTerm, options);
-            };
-
-            console.log('FandomDiscovery: Created searchFandomWikis method on FandomSearch');
-            return;
-        }
-
-        // Store the original method safely
-        const originalMethod = FandomSearch.searchFandomWikis;
-
-        // Extend search method with discovery capabilities
-        FandomSearch.searchFandomWikis = async function (searchTerm, options) {
-            console.log('Extended FandomSearch.searchFandomWikis called with:', searchTerm);
-
-            try {
-                // First try the original search method
-                let results = [];
-
-                // Only call the original if it exists and is a function
-                if (originalMethod && typeof originalMethod === 'function') {
-                    try {
-                        // Call the original method safely
-                        results = await originalMethod.apply(FandomSearch, [searchTerm, options]);
-                    } catch (error) {
-                        console.warn('FandomDiscovery: Error calling original searchFandomWikis, using fallback:', error);
-                        // Continue with empty results array
-                    }
+        const original = FandomSearch.searchFandomWikis;
+        FandomSearch.searchFandomWikis = async function (searchTerm, options = {}) {
+            let results = [];
+            if (typeof original === 'function') {
+                try {
+                    const response = await original.call(FandomSearch, searchTerm, options);
+                    results = FandomDiscovery._handleSearchResults(response);
+                } catch (error) {
+                    console.warn('FandomDiscovery: Basic search failed:', error);
                 }
-
-                // If no results or explicitly requested, enhance with discovery
-                if ((results.length === 0 || (options && options.useDiscovery)) && FandomDiscovery) {
-                    console.log('FandomSearch: No results from basic search, using FandomDiscovery');
-                    const discoveryResults = await FandomDiscovery.discoverFandomCommunities(searchTerm, options);
-
-                    // Merge results, avoiding duplicates
-                    if (discoveryResults && discoveryResults.length > 0) {
-                        discoveryResults.forEach(result => {
-                            // Check if this URL already exists in results
-                            if (!results.some(r => r.url === result.url)) {
-                                results.push(result);
-                            }
-                        });
-                    }
-                }
-
-                return results;
-            } catch (error) {
-                console.error('FandomDiscovery: Error in extended searchFandomWikis:', error);
-                // Return empty array as fallback
-                return [];
             }
+            if (!results.length || options.useDiscovery) {
+                try {
+                    const extra = await FandomDiscovery.searchFandom(searchTerm, options);
+                    const seen = new Set(results.map(row => row.url));
+                    for (const row of FandomDiscovery._handleSearchResults(extra)) {
+                        if (seen.has(row.url)) continue;
+                        seen.add(row.url);
+                        results.push(row);
+                    }
+                } catch (error) {
+                    console.warn('FandomDiscovery: Supplemental search failed:', error);
+                }
+            }
+            return results;
         };
-
-        console.log('FandomDiscovery: Successfully extended FandomSearch with discovery capabilities');
     },
 
-    /**
-     * Initialize event listeners
-     * @private
-     */
     _initEventListeners: function () {
         // Register for search events if EventBus is available
         if (window.EventBus) {

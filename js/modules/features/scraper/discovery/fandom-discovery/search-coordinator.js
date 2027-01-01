@@ -10,6 +10,7 @@
         return;
     }
 
+    let latestRequest = 0;
     Object.assign(window.FandomDiscovery, {
         /**
          * Search Fandom communities with automatic discovery capability
@@ -27,10 +28,25 @@
                 };
             }
 
+            const request = ++latestRequest;
+            this._searchInProgress = true;
+            try {
+                const response = await this._runDiscovery(query, options);
+                if (request === latestRequest) {
+                    this._searchResults = response.results;
+                    this._lastSearchTerm = query;
+                }
+                return response;
+            } finally {
+                if (request === latestRequest) this._searchInProgress = false;
+            }
+        },
+
+        _runDiscovery: async function (query, options) {
             console.log(`FandomDiscovery: Discovering Fandom communities for "${query}"`, options);
 
             // Clear previous results if prioritizing Google search
-            if (options.prioritizeGoogleSearch) {
+            if (options.render !== false && options.prioritizeGoogleSearch) {
                 // Clear result container if it exists
                 const container = document.getElementById('discovery-results-container');
                 if (container) {
@@ -98,11 +114,6 @@
                 this.checkGoogleCompatibility(options);
             }
 
-            // Cache results
-            this._searchResults = results;
-            this._lastSearchTerm = query;
-            this._searchInProgress = false;
-
             return {
                 results: results,
                 searchMethod: searchMethod,
@@ -138,7 +149,7 @@
 
             // Set up options for discoverFandomCommunities
             const discoveryOptions = {
-                useGoogleSearch: true, // Default to true if not specified
+                useGoogleSearch: window.GoogleSearchScraper?.searchOptions?.googleSearchEnabled !== false,
                 useFandomSearch: useDirectFandom,
                 prioritizeGoogleSearch: prioritizeGoogleSearch,
                 ...options

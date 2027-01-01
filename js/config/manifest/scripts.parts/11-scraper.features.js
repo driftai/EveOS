@@ -4,7 +4,7 @@ window.EveModuleManifestScriptChunks = window.EveModuleManifestScriptChunks || [
 
 window.EveModuleManifestScriptChunks.push([
     // Scraper Feature Modules (Part 3)
-    "js/modules/features/scraper/features/search-ui-renderer-components/sur-fandom.js?v=200db5716514",
+    "js/modules/features/scraper/features/search-ui-renderer-components/sur-fandom.js?v=9331ad317598",
     "js/modules/features/scraper/features/search-ui-renderer.js?v=87bf2012251e",
     "js/modules/features/scraper/features/result-processor/result-enricher-components/re-fandom.js?v=1656ca472174",
     "js/modules/features/scraper/features/result-processor/result-enricher.js?v=f3352c4d5d14",
@@ -102,7 +102,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/utils/page-freeze/components/pfr-ops.js?v=9e89ba0b44a5",
     "js/modules/features/scraper/utils/page-freeze/page-freeze-recovery.js?v=ac7e7c304d39",
     "js/modules/features/scraper/utils/event-manager/em-tabs.js?v=a7d2e2f1a5d8",
-    "js/modules/features/scraper/utils/event-manager/em-discovery.js?v=3bad705a6b75",
+    "js/modules/features/scraper/utils/event-manager/em-discovery.js?v=abfb2ea7d774",
     "js/modules/features/scraper/utils/event-manager/em-wiki.js?v=31101d090fbe",
     "js/modules/features/scraper/utils/event-manager/em-popups.js?v=d3430b6dd00d",
     "js/modules/features/scraper/utils/event-manager/em-input.js?v=a1a4b16156c3",

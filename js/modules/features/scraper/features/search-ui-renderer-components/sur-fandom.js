@@ -50,50 +50,44 @@ SearchUIRendererFandom.renderFandomResults = function (results, container, query
         const resultElement = document.createElement('div');
         resultElement.className = 'search-result-item';
 
-        // Create favicon if available
-        let faviconHtml = '';
-        if (result.favicon) {
-            faviconHtml = `<img src="${result.favicon}" alt="Wiki favicon" class="wiki-favicon">`;
-        }
-
-        // Get title and url
+        if (!result || (!result.url && !result.domain)) return;
         const title = result.name || result.title || '';
-        const url = result.url || `https://${result.domain}` || '#';
-        const description = result.description || '';
-        const domain = result.domain || new URL(url).hostname;
-
-        // Escape for attributes
-        const escapedTitle = title.replace(/'/g, "\\'");
-        const escapedUrl = url.replace(/'/g, "\\'");
-
-        // Check if added
-        // Use handler's isAdded check if provided, otherwise trust previous complex logic or default false
-        const isAdded = handlers.isAdded ? handlers.isAdded(url, domain) : false;
-
-        // Build result HTML
+        const url = result.url || `https://${result.domain}`;
+        let parsed;
+        try { parsed = new URL(url); } catch { return; }
+        if (!['http:', 'https:'].includes(parsed.protocol)) return;
+        const isAdded = handlers.isAdded?.(url, parsed.hostname) || false;
         resultElement.innerHTML = `
             <div class="wiki-content">
-                <a href="${url}" target="_blank" class="wiki-link">
-                    ${faviconHtml}
+                <a target="_blank" class="wiki-link">
                     <div class="wiki-info">
-                        <h3 class="wiki-title">${title}</h3>
-                        <p class="wiki-description">${description}</p>
-                        <span class="wiki-url">${url}</span>
+                        <h3 class="wiki-title"></h3>
+                        <p class="wiki-description"></p>
+                        <span class="wiki-url"></span>
                     </div>
                 </a>
                 <div class="wiki-actions">
-                    <button 
-                        class="action-btn add-btn add-wiki-btn" 
-                        data-url="${escapedUrl}" 
-                        data-title="${escapedTitle}"
-                        ${isAdded ? 'disabled' : ''}
-                    >
-                        ${isAdded ? 'Added' : 'Add'}
-                    </button>
+                    <button class="action-btn add-btn add-wiki-btn"></button>
                 </div>
             </div>
         `;
-
+        const link = resultElement.querySelector('.wiki-link');
+        link.href = url;
+        if (result.favicon) {
+            const icon = document.createElement('img');
+            icon.src = result.favicon;
+            icon.alt = 'Wiki favicon';
+            icon.className = 'wiki-favicon';
+            link.prepend(icon);
+        }
+        link.querySelector('.wiki-title').textContent = title;
+        link.querySelector('.wiki-description').textContent = result.description || '';
+        link.querySelector('.wiki-url').textContent = url;
+        const button = resultElement.querySelector('.add-wiki-btn');
+        button.dataset.url = url;
+        button.dataset.title = title;
+        button.disabled = isAdded;
+        button.textContent = isAdded ? 'Added' : 'Add';
         resultsGrid.appendChild(resultElement);
     });
 

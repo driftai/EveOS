@@ -33,9 +33,9 @@
      * Searches for Fandom wikis using the provided search term.
      * Delegates to FandomSearchWorkflow.
      */
-    FandomSearch.search = async function (searchTerm) {
+    FandomSearch.search = async function (searchTerm, options) {
         if (window.FandomSearchWorkflow) {
-            return FandomSearchWorkflow.search(searchTerm);
+            return FandomSearchWorkflow.search(searchTerm, options);
         } else {
             console.error('FandomSearch: FandomSearchWorkflow module not loaded');
             throw new Error('Search functionality unavailable (Module missing)');

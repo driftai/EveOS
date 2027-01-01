@@ -2,7 +2,6 @@
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 import re
-
 from cell_review import HEX, read_bounded, sha
 
 MARKER=re.compile(r'^(?:[A-Z][A-Z0-9_]{5,100})(?=\s|$)')
@@ -261,8 +260,7 @@ def read_affected_plan(installed, original, head, base, env, run, executable):
 EVENT_BUS_ENTRY = 'tools/smoke/scraper_event_bus_boot_browser_smoke.mjs'
 EVENT_BUS_ARGV = ['node','tools/smoke/eveos_profile_runner.mjs','--profile','fast','--scoped']
 EVENT_BUS_STAGES = ('test:guardrails','smoke:regressions','smoke:capability-surfaces:release',
-                    'smoke:capability-behavior','smoke:local-moe','smoke:agent-nexus',
-                    'smoke:nexus-browser','smoke:watchfusion')
+                    'smoke:capability-behavior','smoke:local-moe','smoke:agent-nexus','smoke:nexus-browser','smoke:watchfusion')
 EVENT_BUS_PINS = {
     EVENT_BUS_ENTRY:'0e835e8abd58f5a4192eb0102971ce83dd639f13',
     EVENT_BUS_ARGV[1]:'50e6a27cd523feeb75ad2cad93d5b8405e6ba0a4',
@@ -273,8 +271,7 @@ EVENT_BUS_PINS = {
     'js/modules/features/scraper/core/emergency-fallbacks/components/ef-core.js':'fd678abbd9675c3bcbbcd95c530e5a47a99d5fea',
     'js/modules/features/scraper/core/global-fix-components/core.js':'3d5444085cb4c5a6f1d38a8872bde8da0780fe30',
     'js/modules/features/scraper/discovery/wikipedia-internal/wd-core.js':'a70a0d56cd529387aaedeea1720835a3cad49e97',
-    'js/modules/features/scraper/utils/event-bus.js':'442e5ba7aeb0d413d243943f6a8a6a111cf4c017',
-}
+    'js/modules/features/scraper/utils/event-bus.js':'442e5ba7aeb0d413d243943f6a8a6a111cf4c017'}
 # Retain both earlier generations; the Windows console change is a separate exact successor.
 _EVENT_BUS_A13 = {**EVENT_BUS_PINS,
     'tools/qualification/eveos_timed_qualification_execution.py':'a8a84305aa9d54a096befc44098956930773773a'}
@@ -297,7 +294,10 @@ _DISCOVERY_EVENT_BUS = {**_MERGED_EVENT_BUS, EVENT_BUS_ARGV[1]:'d2b63e9805cb78ff
     'js/config/manifest/scripts.parts/11-scraper.search.js':'f115dcd685c1b0554a5e7b75df3cfca46397bdc0'}
 _GRID_EVENT_BUS = {**_DISCOVERY_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.search.js':'e14d18fc1e9e74c6189429d9bced9e638da5ccd7'}
 _MONITOR_EVENT_BUS = {**_GRID_EVENT_BUS, 'js/config/manifest/scripts.parts/11-scraper.core.js':'aacb4e66d6824720f07612acfa76e08c7f62dd9a'}
-EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, _GRID_EVENT_BUS, _MONITOR_EVENT_BUS)
+_STATUS_EVENT_BUS = {**_MONITOR_EVENT_BUS,
+    'js/config/manifest/scripts.parts/11-scraper.core.js':'712453c778bec0445e1b57f6860f660050f9a84a',
+    'js/config/manifest/scripts.parts/11-scraper.search.js':'9afbac6bbbd949efbb85ab23daa5bd2dc1a8bc21'}
+EVENT_BUS_GENERATIONS += (_DESKTOP_EVENT_BUS, _MERGED_EVENT_BUS, _DISCOVERY_EVENT_BUS, _GRID_EVENT_BUS, _MONITOR_EVENT_BUS, _STATUS_EVENT_BUS)
 EVENT_BUS_DERIVED = frozenset({EVENT_BUS_ARGV[1], _DESKTOP_EXECUTION, _DESKTOP_COLLECTOR})  # owner-retired pins (2026-12-24): checked against Git at head
 def event_bus_owner_generation(exact):
     return (any(all(exact.get(p,{}).get('oid')==pin for p,pin in pins.items()) for pins in EVENT_BUS_GENERATIONS)

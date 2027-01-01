@@ -84,11 +84,8 @@
 
                 // If still no results, create some basic ones
                 if (results.length === 0) {
-                    const domains = [
-                        `${sanitizedTerm}.fandom.com`,
-                        `${sanitizedTerm}-wiki.fandom.com`,
-                        `${sanitizedTerm.substring(0, Math.max(3, sanitizedTerm.length))}.fandom.com`
-                    ];
+                    if (!sanitizedTerm) return [];
+                    const domains = [`${sanitizedTerm}.fandom.com`, `${sanitizedTerm}-wiki.fandom.com`];
 
                     // Format the display name
                     const displayName = this._formatWikiName(query);

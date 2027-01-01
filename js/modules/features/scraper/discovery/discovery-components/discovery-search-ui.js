@@ -20,8 +20,9 @@ DiscoverySearchUI.showLoading = function (container, searchTerm) {
     loadingIndicator.className = 'discovery-loading';
     loadingIndicator.innerHTML = `
         <div class="discovery-spinner"></div>
-        <p>Searching for Fandom wikis matching "${searchTerm}"...</p>
+        <p></p>
     `;
+    loadingIndicator.querySelector('p').textContent = `Searching for Fandom wikis matching "${searchTerm}"...`;
     container.appendChild(loadingIndicator);
 };
 
@@ -54,9 +55,10 @@ DiscoverySearchUI.showNoResults = function (container, searchTerm) {
             <div class="discovery-error-icon">⚠️</div>
             <div class="discovery-error-content">
                 <h3>No Fandom community wikis found</h3>
-                <p>We couldn't find any Fandom wikis for "${searchTerm}".</p>
+                <p></p>
             </div>
         `;
+        noResultsEl.querySelector('p').textContent = `We couldn't find any Fandom wikis for "${searchTerm}".`;
         container.appendChild(noResultsEl);
     }
 };

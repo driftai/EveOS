@@ -124,7 +124,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/ui/module-status/status-data-components/sd-preferences.js?v=3f553c0726fc",
     "js/modules/features/scraper/ui/module-status/status-data.js?v=c71b0e88ebf7",
     "js/modules/features/scraper/ui/module-status/status-error-manager.js?v=d8a0dd431925",
-    "js/modules/features/scraper/ui/module-status/status-templates.js?v=111cea41dd10",
+    "js/modules/features/scraper/ui/module-status/status-templates.js?v=087190310dff",
     "js/modules/features/scraper/ui/module-status/status-html-generator.js?v=daa688d2dee8",
     "js/modules/features/scraper/ui/module-status/status-view.js?v=1aa56d61f29c",
     "js/modules/features/scraper/ui/module-status/status-ui.js?v=abd38fb2f774",

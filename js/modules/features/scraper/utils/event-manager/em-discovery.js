@@ -6,6 +6,16 @@
 window.EventManagerDiscovery = window.EventManagerDiscovery || {};
 
 (function (module) {
+    let wikipediaRequest = 0;
+    let fandomRequest = 0;
+
+    function showError(container, message) {
+        if (!container) return;
+        const error = document.createElement('div');
+        error.className = 'error';
+        error.textContent = message;
+        container.replaceChildren(error);
+    }
 
     /**
      * Set up discovery search event handlers
@@ -21,19 +31,19 @@ window.EventManagerDiscovery = window.EventManagerDiscovery || {};
                 window.WikipediaDiscovery &&
                 typeof WikipediaDiscovery.handleSearch === 'function';
 
+            const oldHandler = searchWikiArticlesBtn._eventManagerClickHandler;
+            if (oldHandler) {
+                searchWikiArticlesBtn.removeEventListener('click', oldHandler);
+                delete searchWikiArticlesBtn._eventManagerClickHandler;
+            }
             if (isWikipediaDiscoveryAvailable) {
-                console.log('Using WikipediaDiscovery module for Wikipedia search - skipping EventManager handler');
-                // The event handler is setup by the WikipediaDiscovery module itself
-            } else {
-                // Only add event listener if WikipediaDiscovery module is not available
-                // Using fallback handler
-
-                // First remove any existing click listeners to prevent duplicates
-                const oldClickHandler = searchWikiArticlesBtn._eventManagerClickHandler;
-                if (oldClickHandler) {
-                    searchWikiArticlesBtn.removeEventListener('click', oldClickHandler);
+                // The provider now owns the button and any subsequent rendering.
+                if (oldHandler) {
+                    wikipediaRequest++;
+                    const indicator = document.getElementById('loading-indicator-wiki');
+                    if (indicator) indicator.style.display = 'none';
                 }
-
+            } else {
                 // Create new handler and store reference for future removal
                 const clickHandler = () => {
                     const wikiDiscoveryInput = document.getElementById('wikiDiscoveryInput');
@@ -88,111 +98,66 @@ window.EventManagerDiscovery = window.EventManagerDiscovery || {};
         }
     };
 
-    /**
-     * Perform Wikipedia search
-     * @param {string} searchTerm - The term to search for
-     */
-    module.performWikipediaSearch = function (searchTerm) {
+    module.performWikipediaSearch = async function (searchTerm) {
         if (!searchTerm) return;
-
-        console.log(`EventManager performing Wikipedia search for: ${searchTerm}`);
-
-        const resultsContainer = document.getElementById('wikiDiscoveryResults');
-        const loadingIndicator = document.getElementById('loading-indicator-wiki');
-
-        if (loadingIndicator) {
-            loadingIndicator.style.display = 'flex';
-        }
-
-        // Try to use WikipediaDiscovery if available
-        if (window.WikipediaDiscovery && typeof WikipediaDiscovery.discover === 'function') {
-            try {
-                return new Promise((resolve, reject) => {
-                    WikipediaDiscovery.discover(searchTerm, (results) => {
-                        resolve(results || []);
-                    });
-                });
-            } catch (error) {
-                console.error('EventManager: Error during fallback Wikipedia discovery:', error);
-                if (loadingIndicator) {
-                    loadingIndicator.style.display = 'none';
+        const request = ++wikipediaRequest;
+        const container = document.getElementById('wikiDiscoveryResults');
+        const indicator = document.getElementById('loading-indicator-wiki');
+        if (indicator) indicator.style.display = 'flex';
+        try {
+            if (typeof window.WikipediaDiscovery?.discover === 'function') {
+                const results = await new Promise((resolve, reject) => {
+                    const pending = WikipediaDiscovery.discover(searchTerm, resolve);
+                    if (typeof pending?.then === 'function') pending.then(resolve, reject);
+                }) || [];
+                if (request === wikipediaRequest && container) {
+                    if (typeof window.SDBUI?.renderWikipediaResults === 'function') {
+                        SDBUI.renderWikipediaResults(results, container, indicator);
+                    } else {
+                        window.UI?.displayWikiDiscoveryResults?.(results, searchTerm, container);
+                    }
                 }
-                if (resultsContainer) {
-                    resultsContainer.innerHTML = `<div class="error">Error: ${error.message}</div>`;
-                }
+                return results;
             }
-        } else {
-            // Try to use WikiManager as backup
-            if (window.WikiManager && typeof WikiManager.searchWikiArticles === 'function') {
-                // Store the search term so WikiManager can use it
-                const inputField = document.getElementById('wikiDiscoveryInput');
-                if (inputField) {
-                    inputField.value = searchTerm;
-                }
-
-                WikiManager.searchWikiArticles();
-            } else {
-                console.error('No Wikipedia search functionality available');
-
-                if (loadingIndicator) {
-                    loadingIndicator.style.display = 'none';
-                }
-
-                if (resultsContainer) {
-                    resultsContainer.innerHTML = '<div class="error">Search function not available</div>';
-                }
+            if (typeof window.WikiManager?.searchWikiArticles === 'function') {
+                const input = document.getElementById('wikiDiscoveryInput');
+                if (input) input.value = searchTerm;
+                return await WikiManager.searchWikiArticles();
             }
+            showError(container, 'Search function not available');
+        } catch (error) {
+            if (request === wikipediaRequest) showError(container, 'Error: ' + (error?.message || error));
+            return [];
+        } finally {
+            if (request === wikipediaRequest && indicator) indicator.style.display = 'none';
         }
     };
 
-    /**
-     * Perform Fandom search
-     * @param {string} searchTerm - The term to search for
-     */
-    module.performFandomSearch = function (searchTerm) {
+    module.performFandomSearch = async function (searchTerm) {
         if (!searchTerm) return;
-
-        console.log(`EventManager performing Fandom search for: ${searchTerm}`);
-
-        const resultsContainer = document.getElementById('discoveryResults');
-        const loadingIndicator = document.getElementById('loading-indicator');
-
-        if (loadingIndicator) {
-            loadingIndicator.style.display = 'flex';
-        }
-
-        // Try to use FandomSearch if available
-        if (window.FandomSearch && typeof FandomSearch.search === 'function') {
-            FandomSearch.search(searchTerm)
-                .then(results => {
-                    if (loadingIndicator) {
-                        loadingIndicator.style.display = 'none';
-                    }
-
-                    if (window.UI && typeof UI.displayDiscoveryResults === 'function' && resultsContainer) {
-                        UI.displayDiscoveryResults(results, searchTerm, resultsContainer);
-                    }
-                })
-                .catch(error => {
-                    console.error('Fandom discovery search error:', error);
-                    if (loadingIndicator) {
-                        loadingIndicator.style.display = 'none';
-                    }
-                    if (resultsContainer) {
-                        resultsContainer.innerHTML = `<div class="error">Error: ${error.message}</div>`;
-                    }
-                });
-        } else {
-            console.error('Fandom search is not available');
-
-            if (loadingIndicator) {
-                loadingIndicator.style.display = 'none';
+        const request = ++fandomRequest;
+        const container = document.getElementById('discoveryResults');
+        const indicator = document.getElementById('loading-indicator');
+        if (indicator) indicator.style.display = 'flex';
+        try {
+            if (typeof window.FandomSearch?.search !== 'function') {
+                showError(container, 'Search function not available');
+                return [];
             }
-
-            if (resultsContainer) {
-                resultsContainer.innerHTML = '<div class="error">Search function not available</div>';
+            const results = await FandomSearch.search(searchTerm, { render: false });
+            if (request === fandomRequest && container) {
+                if (typeof FandomSearch.displayResults === 'function') {
+                    FandomSearch.displayResults(results, searchTerm, container);
+                } else {
+                    window.UI?.displayDiscoveryResults?.(results, searchTerm, container);
+                }
             }
+            return results;
+        } catch (error) {
+            if (request === fandomRequest) showError(container, 'Error: ' + (error?.message || error));
+            return [];
+        } finally {
+            if (request === fandomRequest && indicator) indicator.style.display = 'none';
         }
     };
-
 })(window.EventManagerDiscovery);

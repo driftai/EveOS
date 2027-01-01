@@ -206,3 +206,117 @@ test('direct-search repair fills missing methods without replacing healthy provi
         }
     }
 });
+
+function discoveryRig(overrides = {}) {
+    const calls = [], events = [];
+    const { ctx } = createBrowserVm({ globals: {
+        URL, fetch: async (url, { method }) => { calls.push([method, url]); return { ok: true }; },
+        EventBus: { subscribe: (...args) => events.push(args) },
+        BrowserEmulator: { renderUrl() {} },
+        ...overrides,
+    } });
+    ctx.window = ctx;
+    for (const file of ['core', 'google-integration', 'direct-search', 'discovery-strategy-google',
+        'discovery-strategy-fandom', 'search-coordinator']) {
+        loadIntoVm(ctx, base + 'discovery/fandom-discovery/' + file + '.js');
+    }
+    return { ctx, api: ctx.FandomDiscovery, calls, events };
+}
+
+const wiki = name => ({ url: 'https://' + name + '.fandom.com', name });
+const urls = rows => Array.from(rows, row => row.url);
+
+test('discovery honors provider settings without a Google probe and generates distinct guesses only', async () => {
+    const { api, calls, ctx } = discoveryRig({
+        GoogleSearchScraper: { searchOptions: { googleSearchEnabled: false, fandomSearchEnabled: true } },
+    });
+    const results = await api.searchFandom('blue Moon');
+    assert.deepEqual(calls, []);
+    assert.deepEqual(urls(results), [wiki('bluemoon').url, wiki('bluemoon-wiki').url]);
+    assert.ok(results.every(r => r.name === 'Blue Moon Wiki' && r.generated && !r.verified));
+    assert.deepEqual(urls(await api.searchFandom('!?')), []);
+    assert.deepEqual(urls(await ctx.FandomSearch.searchFandomWikis('star')), [wiki('star').url, wiki('star-wiki').url]);
+    assert.deepEqual(calls, []);
+});
+
+test('discovery merges direct and structured supplemental results once without editing the original list', async () => {
+    const original = Object.freeze([wiki('planet')]);
+    const { ctx, api, events } = discoveryRig({ FandomSearch: { searchFandomWikis: async () => original,
+        searchFandomWikisLocal: async () => [wiki('planet'), wiki('star')] } });
+    api.init();
+    assert.deepEqual(events.map(([key]) => key), ['fandom-search-initiated']);
+    assert.deepEqual(urls(await ctx.FandomSearch.searchFandomWikis('planet')), [wiki('planet').url]);
+    const rows = await ctx.FandomSearch.searchFandomWikis('planet', { useDiscovery: true, useGoogleSearch: false });
+    assert.deepEqual(urls(rows), [wiki('planet').url, wiki('star').url]);
+    assert.equal(original.length, 1);
+    ctx.FandomSearch.searchFandomWikisLocal = unavailable;
+    ctx.PopularWikis = { searchWikis: async () => [wiki('popular')] };
+    assert.deepEqual(urls(await api.searchFandom('p', { useGoogleSearch: false })), [wiki('popular').url]);
+    ctx.PopularWikis.searchWikis = unavailable;
+    ctx.DomainGenerator = { generateFandomDomains: () => [wiki('generated')] };
+    assert.deepEqual(urls(await api.searchFandom('p', { useGoogleSearch: false })), [wiki('generated').url]);
+});
+
+test('only the newest discovery can publish its results or end the active search', async () => {
+    const jobs = new Map();
+    const { api } = discoveryRig({ FandomSearch: {
+        searchFandomWikisLocal: term => new Promise(resolve => jobs.set(term, resolve)),
+    } });
+    const start = term => api.discoverFandomCommunities(term, { useFandomSearch: true });
+    const a = start('a'), b = start('b'), c = start('c');
+    jobs.get('b')([wiki('b')]);
+    assert.equal((await b).searchMethod, 'fandom');
+    assert.equal(api.isSearchInProgress(), true);
+    assert.equal(api.getLastSearchTerm(), '');
+    jobs.get('c')([wiki('c')]);
+    assert.equal((await c).success, true);
+    assert.equal(api.isSearchInProgress(), false);
+    jobs.get('a')([wiki('a')]);
+    assert.deepEqual(urls((await a).results), [wiki('a').url]);
+    assert.equal(api.getLastSearchTerm(), 'c');
+    assert.deepEqual(urls(api.getLastSearchResults()), [wiki('c').url]);
+});
+
+test('Google discovery accepts both result formats, skips direct on success and recovers after failure', async () => {
+    const warnings = [], local = [];
+    const { ctx, api, calls } = discoveryRig({
+        ErrorNotifier: { showGoogleSearchError: error => warnings.push(error.message) },
+        GoogleSearchScraper: { searchOptions: { prioritizeGoogleSearch: true, fandomSearchEnabled: true },
+            scrapeGoogleForFandomWikis: async () => [wiki('first')] },
+        FandomSearch: { searchFandomWikisLocal: async term => { local.push(term); return [wiki('local')]; } },
+    });
+    assert.deepEqual(urls(await api.searchFandom('test')), [wiki('first').url]);
+    assert.deepEqual(calls, [['HEAD', 'https://www.google.com/favicon.ico']]);
+    ctx.GoogleSearchScraper.scrapeGoogleForFandomWikis = async () => ({ success: true, results: [wiki('second')] });
+    assert.deepEqual(urls(await api.searchFandom('test', { useDirectFandom: false })), [wiki('second').url]);
+    assert.deepEqual(local, []);
+    ctx.GoogleSearchScraper.scrapeGoogleForFandomWikis = unavailable;
+    assert.deepEqual(urls(await api.searchFandom('back')), [wiki('local').url]);
+    assert.match(warnings[0], /offline/);
+    ctx.fetch = unavailable;
+    assert.deepEqual(urls(await api.searchFandom('network')), [wiki('local').url]);
+    delete ctx.BrowserEmulator;
+    assert.deepEqual(urls(await api.searchFandom('browser')), [wiki('local').url]);
+    assert.match(warnings.at(-1), /BrowserEmulator/);
+    assert.deepEqual(local, ['back', 'network', 'browser']);
+});
+
+test('installed Fandom strategy returns distinct guesses and merges local and remote formats by URL', async () => {
+    const { ctx } = createBrowserVm({ globals: { URL } });
+    ctx.window = ctx;
+    for (const file of ['logic/strategy', 'logic']) {
+        loadIntoVm(ctx, base + 'discovery/fandom-search-components/' + file + '.js');
+    }
+    const engine = ctx.FandomSearch;
+    assert.deepEqual(urls(await engine.searchFandomWikis('A B')), [wiki('ab').url, wiki('ab-wiki').url]);
+    assert.deepEqual(urls(await engine.searchFandomWikis('?!')), []);
+    engine.searchFandomWikisLocal = async () => ({ results: [wiki('a')] });
+    ctx.GoogleSearchScraper = { localFandomSearch: async () => ({ results: [wiki('a'), wiki('b')] }) };
+    assert.deepEqual(urls(await engine.searchFandomWikis('ab', { useGoogleSearch: true })), [wiki('a').url, wiki('b').url]);
+    ctx.GoogleSearchScraper.localFandomSearch = async () => [wiki('c'), wiki('a')];
+    assert.deepEqual(urls(await engine.searchFandomWikis('ac', { useGoogleSearch: true })), [wiki('a').url, wiki('c').url]);
+    engine.searchFandomWikisLocal = unavailable;
+    ctx.GoogleSearchScraper.localFandomSearch = unavailable;
+    ctx.DomainGenerator = { generateFandomDomains: () => ['star.fandom.com', { domain: 'moon.fandom.com' }] };
+    assert.deepEqual(urls(await engine.searchFandomWikis('ab')), [wiki('star').url, wiki('moon').url]);
+});

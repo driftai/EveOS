@@ -9,6 +9,10 @@
 (function () {
     'use strict';
 
+    function text(value) {
+        return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
     const StatusTemplates = {
         /**
          * Generate the summary section HTML
@@ -18,10 +22,10 @@
         getSummaryHTML: function (statusInfo) {
             return `
             <div style="padding: 15px 20px; background-color: white;">
-                <p style="margin-bottom: 10px; font-weight: bold;">Total Modules: ${statusInfo.moduleCount || 0}</p>
+                <p style="margin-bottom: 10px; font-weight: bold;">Total Modules: ${text(statusInfo.moduleCount || 0)}</p>
                 
                 <p style="margin-bottom: 5px; display: flex; align-items: center;">
-                    <span style="color: #2e7d32; margin-right: 5px;">✓</span> Properly Loaded: ${statusInfo.initializedCount || 0}
+                    <span style="color: #2e7d32; margin-right: 5px;">✓</span> Properly Loaded: ${text(statusInfo.initializedCount || 0)}
                 </p>
                 
                 <p style="margin-bottom: 5px; display: flex; align-items: center;">
@@ -29,12 +33,12 @@
                 </p>
                 
                 <p style="margin-bottom: 15px; display: flex; align-items: center;">
-                    <span style="color: #1565c0; margin-right: 5px;">ℹ</span> Initialized: ${statusInfo.initializedCount || 0} of ${statusInfo.moduleCount || 0}
+                    <span style="color: #1565c0; margin-right: 5px;">ℹ</span> Initialized: ${text(statusInfo.initializedCount || 0)} of ${text(statusInfo.moduleCount || 0)}
                 </p>
                 
-                <p style="margin-bottom: 5px; font-weight: bold;">Total Scripts: ${statusInfo.scriptLoadInfo.total || 0}</p>
-                <p style="margin-bottom: 5px;">Loaded: ${statusInfo.scriptLoadInfo.loaded || 0}</p>
-                <p style="margin-bottom: 15px;">Failed: ${statusInfo.scriptLoadInfo.failed || 0}</p>
+                <p style="margin-bottom: 5px; font-weight: bold;">Total Scripts: ${text(statusInfo.scriptLoadInfo.total || 0)}</p>
+                <p style="margin-bottom: 5px;">Loaded: ${text(statusInfo.scriptLoadInfo.loaded || 0)}</p>
+                <p style="margin-bottom: 15px;">Failed: ${text(statusInfo.scriptLoadInfo.failed || 0)}</p>
             </div>`;
         },
 
@@ -55,13 +59,13 @@
 
                 // Add module header
                 html += `<li style="color: #c62828; margin-bottom: 8px; font-weight: bold;">
-                           ${moduleName} module: ${errors.length} error${errors.length > 1 ? 's' : ''}
+                           ${text(moduleName)} module: ${errors.length} error${errors.length > 1 ? 's' : ''}
                          </li>`;
 
                 // Add each error under this module
                 errors.forEach(errorText => {
                     html += `<li style="color: #c62828; margin-bottom: 5px; margin-left: 20px;">
-                               ${errorText}
+                               ${text(errorText)}
                              </li>`;
                 });
             });
@@ -86,7 +90,7 @@
                             <p>These are just CORS restrictions from loading local files and don't affect functionality.</p>
                             <ul style="margin: 5px 0 0 20px; padding-left: 0;">
                             ${scriptErrors.slice(0, 3).map(err =>
-                `<li style="color: #777; margin-bottom: 3px;">${err.module || 'Script'}: CORS restriction</li>`
+                `<li style="color: #777; margin-bottom: 3px;">${text(err.module || 'Script')}: CORS restriction</li>`
             ).join('')}
                             ${scriptErrors.length > 3 ? `<li style="color: #777;">And ${scriptErrors.length - 3} more...</li>` : ''}
                             </ul>
@@ -143,7 +147,7 @@
 
                 html += `
                     <div style="display: flex; align-items: center; padding: 10px 0; border-bottom: 1px solid #eee;">
-                        <div style="width: 160px; font-weight: bold;">${module.name}</div>
+                        <div style="width: 160px; font-weight: bold;">${text(module.name)}</div>
                         <div style="width: 100px; margin-right: 10px;">
                             <span style="padding: 4px 8px; border-radius: 4px; font-size: 0.9em; background-color: ${isLoaded ? '#e6f7e6' : '#ffebee'}; color: ${isLoaded ? '#2e7d32' : '#c62828'};">
                                 ${isLoaded ? '✓ Loaded' : '✗ Not Loaded'}
@@ -155,7 +159,7 @@
                             </span>
                         </div>
                         <div style="width: 70px; margin-right: 10px; text-align: center;">
-                            ${versionText}
+                            ${text(versionText)}
                         </div>
                         <div style="flex-grow: 1; text-align: right;">
                             <span style="padding: 4px 8px; border-radius: 4px; font-size: 0.9em; background-color: ${isFunctional ? '#e6f7e6' : '#ffebee'}; color: ${isFunctional ? '#2e7d32' : '#c62828'};">

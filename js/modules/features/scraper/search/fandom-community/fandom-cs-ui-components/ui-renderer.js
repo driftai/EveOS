@@ -26,7 +26,8 @@
 
         showError: function (elements, message) {
             const { resultsDiv } = elements;
-            resultsDiv.innerHTML = `<p class="error">${message}</p>`;
+            resultsDiv.innerHTML = '<p class="error"></p>';
+            resultsDiv.querySelector('.error').textContent = message;
         },
 
         showManualSearchMessage: function (elements, query) {
@@ -57,7 +58,16 @@
             const { resultsDiv } = elements;
             resultsDiv.innerHTML = '';
 
-            if (!items || items.length === 0) {
+            const communities = (items || []).filter(item => {
+                try {
+                    const url = new URL(item.link);
+                    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&
+                        url.hostname.endsWith('.fandom.com') && url.hostname !== 'www.fandom.com';
+                } catch {
+                    return false;
+                }
+            });
+            if (communities.length === 0) {
                 if (page === 1) {
                     resultsDiv.innerHTML = '<p>No results found for your query targeting fandom.com.</p>';
                 } else {
@@ -67,7 +77,7 @@
             }
 
             const fragment = document.createDocumentFragment();
-            items.forEach(item => {
+            communities.forEach(item => {
                 const div = this._createResultCard(item);
                 fragment.appendChild(div);
             });
@@ -167,7 +177,7 @@
             titleLink.className = 'fandom-result-title';
             titleLink.href = item.link;
             titleLink.target = '_blank';
-            titleLink.innerHTML = item.htmlTitle || item.title || 'No Title';
+            titleLink.textContent = item.title || domain;
             titleContainer.appendChild(titleLink);
 
             const addBtn = document.createElement('button');
@@ -211,7 +221,7 @@
 
             const snippetSpan = document.createElement('span');
             snippetSpan.className = 'fandom-result-snippet';
-            snippetSpan.innerHTML = item.htmlSnippet || item.snippet || 'No description available.';
+            snippetSpan.textContent = item.snippet || 'No description available.';
             div.appendChild(snippetSpan);
 
             return div;

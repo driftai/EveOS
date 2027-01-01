@@ -129,11 +129,7 @@ FandomSearchStrategy.searchFandomWikis = async function (query, options = {}) {
             const sanitizedQuery = query.toLowerCase().replace(/[^a-z0-9]/g, '');
             const formattedName = formatName(query);
 
-            const domains = [
-                `${sanitizedQuery}.fandom.com`,
-                `${sanitizedQuery}-wiki.fandom.com`,
-                `${sanitizedQuery.substring(0, Math.max(3, sanitizedQuery.length))}.fandom.com`
-            ];
+            const domains = sanitizedQuery ? [`${sanitizedQuery}.fandom.com`, `${sanitizedQuery}-wiki.fandom.com`] : [];
 
             domains.forEach(domain => {
                 results.push({

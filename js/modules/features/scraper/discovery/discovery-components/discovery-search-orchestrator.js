@@ -10,11 +10,11 @@ const DiscoverySearchOrchestrator = {};
  * @param {Array} [popularWikis=[]] - Optional array of popular wikis to search first
  * @returns {Promise<Array>} - Promise resolving to array of wiki results
  */
-DiscoverySearchOrchestrator.searchForRealFandomWikis = async function (searchTerm, popularWikis = []) {
+DiscoverySearchOrchestrator.searchForRealFandomWikis = async function (searchTerm, popularWikis = [], { render = true } = {}) {
     console.log('Orchestrator: Searching for real Fandom wikis matching "' + searchTerm + '"');
 
     // Update loading UI
-    const discoveryResultsContainer = document.getElementById('discoveryResults');
+    const discoveryResultsContainer = render && document.getElementById('discoveryResults');
     if (discoveryResultsContainer && window.DiscoverySearchUI) {
         DiscoverySearchUI.showLoading(discoveryResultsContainer, searchTerm);
     }
@@ -38,9 +38,10 @@ DiscoverySearchOrchestrator.searchForRealFandomWikis = async function (searchTer
 
             // Configure options for broad discovery
             const options = {
-                useGoogleSearch: true,
+                useGoogleSearch: window.GoogleSearchScraper?.searchOptions?.googleSearchEnabled !== false,
                 useFandomSearch: true,
-                prioritizeGoogleSearch: true // Default preference
+                prioritizeGoogleSearch: true,
+                render
             };
 
             // Execute discovery

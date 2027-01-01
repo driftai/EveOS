@@ -39,9 +39,9 @@ Discovery.LOCAL_SEARCH_ENABLED = true;
  * @param {Array} [popularWikis=[]] - Optional array of popular wikis to search first
  * @returns {Promise<Array>} - Promise resolving to array of wiki results
  */
-Discovery.searchForRealFandomWikis = async function (searchTerm, popularWikis = []) {
+Discovery.searchForRealFandomWikis = async function (searchTerm, popularWikis = [], options) {
     if (window.DiscoverySearchOrchestrator && typeof DiscoverySearchOrchestrator.searchForRealFandomWikis === 'function') {
-        return DiscoverySearchOrchestrator.searchForRealFandomWikis(searchTerm, popularWikis);
+        return DiscoverySearchOrchestrator.searchForRealFandomWikis(searchTerm, popularWikis, options);
     }
     console.warn('DiscoverySearchOrchestrator not available');
     return [];

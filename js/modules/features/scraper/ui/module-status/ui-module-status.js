@@ -125,12 +125,8 @@ UIModuleStatus.showStatus = function (options = {}) {
         this.closeStatus();
         // If triggered again (toggle behavior), stop here unless it's a different source
         if (!options.forceShow && (options.fromHeaderButton || options.fromMenuItem)) return;
-
-        // Small delay if we are re-opening
-        setTimeout(() => this._showStatusImplementation(options), 100);
-    } else {
-        this._showStatusImplementation(options);
     }
+    this._showStatusImplementation(options);
 };
 
 /**
@@ -146,20 +142,21 @@ UIModuleStatus._showStatusImplementation = function (options) {
         StatusData.ensureErrorsFormatted();
     }
 
-    const statusInfo = StatusData.getModuleStatusInfo(options);
+    let statusInfo = StatusData.getModuleStatusInfo(options);
 
     // Define callbacks for the UI
     const callbacks = {
         onClose: () => this.closeStatus(),
-        onCopy: (info) => StatusUI.copyModuleStatus(info),
+        onCopy: () => StatusUI.copyModuleStatus(statusInfo),
         onCorsToggle: (checked) => {
             StatusData.setHideCorsErrors(checked);
-            this.showStatus(options); // Refresh
+            statusInfo = StatusData.getModuleStatusInfo({ ...options, hideCorsErrors: checked });
+            StatusUI.updateModuleStatusContent(popup.querySelector('.popup-body'), statusInfo);
         }
     };
 
     // Render
-    StatusUI.renderStatus(statusInfo, { ...options, ...callbacks });
+    const popup = StatusUI.renderStatus(statusInfo, { ...options, ...callbacks });
     this._isDisplaying = true;
 };
 
@@ -182,7 +179,7 @@ UIModuleStatus.closeStatus = function () {
 };
 
 // Aliases and Compatibility
-UIModuleStatus.showModuleStatus = function () { return this.showStatus(); };
+UIModuleStatus.showModuleStatus = function (options) { return this.showStatus(options); };
 UIModuleStatus.closeModuleStatusPopup = function () { return this.closeStatus(); };
 
 UIModuleStatus.getModuleStatusInfo = function (options) {
@@ -214,8 +211,8 @@ UIModuleStatus.copyModuleStatus = function (info) {
 };
 
 // Global Exposure
-UI.showModuleStatus = UIModuleStatus.showModuleStatus;
-UI.showStatus = UIModuleStatus.showStatus;
+UI.showModuleStatus = UIModuleStatus.showModuleStatus.bind(UIModuleStatus);
+UI.showStatus = UIModuleStatus.showStatus.bind(UIModuleStatus);
 window.UIModuleStatus = UIModuleStatus;
 window.ModuleStatus = UIModuleStatus;
 
