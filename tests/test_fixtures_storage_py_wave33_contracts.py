@@ -1,6 +1,7 @@
 """Behavioral contracts for disposable storage fixture runners (selection, profile, snapshot crash)."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -24,6 +25,38 @@ def _load_storage_module(name: str):
     return mod
 
 
+def _is_isolated_mod(name: str) -> bool:
+    return name == "server_modules" or name.startswith("server_modules.") or name in {
+        "modular_storage_facade_smoke",
+        "storage_support",
+    }
+
+
+@contextmanager
+def _isolated_storage_env(case: Path):
+    """Preserve exact sys.modules object identities, sys.path, env, and cwd across fixture runs."""
+    orig_cwd = os.getcwd()
+    orig_env = dict(os.environ)
+    orig_path = list(sys.path)
+    saved_mods = {k: v for k, v in sys.modules.items() if _is_isolated_mod(k)}
+    for k in list(saved_mods):
+        sys.modules.pop(k, None)
+    try:
+        os.chdir(case)
+        yield
+    finally:
+        os.chdir(orig_cwd)
+        for k in list(os.environ):
+            if k not in orig_env:
+                os.environ.pop(k, None)
+        os.environ.update(orig_env)
+        sys.path[:] = orig_path
+        for k in list(sys.modules):
+            if _is_isolated_mod(k):
+                sys.modules.pop(k, None)
+        sys.modules.update(saved_mods)
+
+
 class _CrashExit(BaseException):
     def __init__(self, code: int):
         super().__init__(f"exit:{code}")
@@ -38,26 +71,14 @@ class StorageFixturesPythonContracts(unittest.TestCase):
             "review": ("PASS", 0),
             "commit": ("PASS", 0),
         }
-        orig_cwd = os.getcwd()
-        orig_env = dict(os.environ)
         for policy, (want_status, want_findings) in expected_status.items():
             with tempfile.TemporaryDirectory(prefix=f"w33-sel-{policy}-") as tmp:
                 base = Path(tmp).resolve()
                 case = base / "case"
                 case.mkdir()
                 out = base / f"{policy}.json"
-                try:
-                    os.chdir(case)
+                with _isolated_storage_env(case):
                     mod.run(ROOT, case, out, policy)
-                finally:
-                    os.chdir(orig_cwd)
-                    for k in list(os.environ):
-                        if k not in orig_env:
-                            os.environ.pop(k, None)
-                    os.environ.update(orig_env)
-                    for mname in list(sys.modules):
-                        if mname.startswith("server_modules") or mname == "modular_storage_facade_smoke":
-                            sys.modules.pop(mname, None)
                 report = json.loads(out.read_text(encoding="utf-8"))
                 self.assertEqual(report["status"], want_status, f"{policy} report={report}")
                 self.assertEqual(report["policy"], policy)
@@ -66,26 +87,14 @@ class StorageFixturesPythonContracts(unittest.TestCase):
 
     def test_facade_profile_actual_synthetic_and_matrix(self):
         mod = _load_storage_module("facade_profile")
-        orig_cwd = os.getcwd()
-        orig_env = dict(os.environ)
         for synthetic, count, min_ops in ((False, 12, 15), (True, 12, 10)):
             with tempfile.TemporaryDirectory(prefix="w33-prof-") as tmp:
                 base = Path(tmp).resolve()
                 case = base / "case"
                 case.mkdir()
                 out = base / "profile.json"
-                try:
-                    os.chdir(case)
+                with _isolated_storage_env(case):
                     mod.child(ROOT, case, out, count, synthetic)
-                finally:
-                    os.chdir(orig_cwd)
-                    for k in list(os.environ):
-                        if k not in orig_env:
-                            os.environ.pop(k, None)
-                    os.environ.update(orig_env)
-                    for mname in list(sys.modules):
-                        if mname.startswith("server_modules"):
-                            sys.modules.pop(mname, None)
                 data = json.loads(out.read_text(encoding="utf-8"))
                 self.assertEqual(data["status"], "PASS")
                 self.assertEqual(data["bookmarks"], count)
@@ -110,8 +119,6 @@ class StorageFixturesPythonContracts(unittest.TestCase):
 
     def test_snapshot_crash_backup_restore_and_matrix(self):
         mod = _load_storage_module("snapshot_crash")
-        orig_cwd = os.getcwd()
-        orig_env = dict(os.environ)
         cases = (
             ("backup", "intent", "OLD_PRESERVED"),
             ("backup", "new-promoted", "NEW_COMMITTED"),
@@ -123,25 +130,13 @@ class StorageFixturesPythonContracts(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix=f"w33-crash-{operation}-{phase}-") as tmp:
                 case = Path(tmp).resolve() / "case"
                 case.mkdir()
-                try:
-                    os.chdir(case)
+                with _isolated_storage_env(case):
                     with patch.object(mod.os, "_exit", side_effect=lambda code: (_ for _ in ()).throw(_CrashExit(code))):
                         with self.assertRaises(_CrashExit) as ctx:
                             mod.child(ROOT, case, operation, phase, "crash", False)
                     self.assertEqual(ctx.exception.code, mod.EXIT)
-                    for mname in list(sys.modules):
-                        if mname.startswith("server_modules"):
-                            sys.modules.pop(mname, None)
+                with _isolated_storage_env(case):
                     mod.child(ROOT, case, operation, phase, "recover", False)
-                finally:
-                    os.chdir(orig_cwd)
-                    for k in list(os.environ):
-                        if k not in orig_env:
-                            os.environ.pop(k, None)
-                    os.environ.update(orig_env)
-                    for mname in list(sys.modules):
-                        if mname.startswith("server_modules"):
-                            sys.modules.pop(mname, None)
                 res = json.loads((case / "result.json").read_text(encoding="utf-8"))
                 self.assertEqual(res["verdict"], want_verdict)
                 self.assertTrue(res["settingsPreserved"] and res["preCrashTokenRejected"] and res["controlRetired"])

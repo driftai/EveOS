@@ -179,8 +179,10 @@ class WorldBookServerPianoWave34Contracts(unittest.TestCase):
                 self.assertEqual(_FakeYDL.calls, 2)
 
                 # Spotify track localization via mocked matcher
-                fake_matcher = SimpleNamespace(find_youtube_match=lambda u: {"ok": True, "url": "https://yt.test/s", "spotify": {"title": "SpSong"}})
-                with patch.dict(sys.modules, {"server_modules.audioflix_spotify_match": fake_matcher}):
+                with patch(
+                    "server_modules.audioflix_spotify_match.find_youtube_match",
+                    return_value={"ok": True, "url": "https://yt.test/s", "spotify": {"title": "SpSong"}},
+                ):
                     res_sp = loc.localize_one({"track": {"id": "t2", "title": "X", "url": "https://open.spotify.com/track/abc"}, "targetDir": str(out_dir)})
                     self.assertTrue(res_sp["ok"])
 
