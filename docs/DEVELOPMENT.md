@@ -834,5 +834,5 @@ That discipline keeps the repo fast to work in and prevents efficiency loss from
 ## Verified Entry Points
 
 - Core server & control plane: [server/python-server.py](../server/python-server.py), [server_modules/eveos_update_plan.py](../server_modules/eveos_update_plan.py)
-- Smoke profile runner & guardrails: [tools/smoke/eveos_profile_runner.mjs](../tools/smoke/eveos_profile_runner.mjs), [tools/qualification/eveos_publication_scope.py](../tools/qualification/eveos_publication_scope.py)
-- DEX-terous Test Time CLI & publisher: [tools/dex/dex.py](../tools/dex/dex.py), [tools/setup/eveos_publish.mjs](../tools/setup/eveos_publish.mjs)
+- Smoke profile runner & guardrails: [tools/smoke/eveos_profile_runner.mjs](../tools/smoke/eveos_profile_runner.mjs), [tools/qualification/eveos_publication_scope.py](../tools/qualification/eveos_publication_scope.py), [tools/qualification/eveos_scope_expand.py](../tools/qualification/eveos_scope_expand.py)
+- DEX-terous Test Time CLI, gap inspector & publisher: [tools/dex/dex.py](../tools/dex/dex.py), [tools/dex/gap_inspector.py](../tools/dex/gap_inspector.py), [tools/dex/capability_continuity.py](../tools/dex/capability_continuity.py), [tools/setup/eveos_publish.mjs](../tools/setup/eveos_publish.mjs)

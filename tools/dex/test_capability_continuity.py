@@ -101,6 +101,24 @@ class CapabilityContinuityTests(unittest.TestCase):
             self.assertTrue(all(row['kind'] == 'capability-loss' for row in leads))
             self.assertEqual(len(leads), len(summary['issues']))
 
+    def test_detects_dex_tooling_and_leaf_expansion_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = _healthy_files()
+            files.update({
+                'tools/dex/cli_extensions.py': "MODULES = ('brief',)\nFAST_MAP = {'brief': 'brief'}\n",
+                'tools/qualification/eveos_publication_scope.py': '# missing expand_test_leaf\n',
+                'tools/dex/usefulness_fast.py': 'def prune_footprints(root): pass\n',
+                'tools/dex/observe_batch.py': 'def parse_commands(): pass\n',
+            })
+            _build_fixture(root, files=files)
+            snap = Snapshot(str(root), 'HEAD')
+            summary = capability_continuity.summarize(root, snap)
+            ids = {item['id'] for item in summary['issues']}
+            self.assertIn('dex:cli-extensions-wiring', ids)
+            self.assertIn('qualification:per-file-leaf-expansion', ids)
+            self.assertIn('dex:footprint-hygiene-and-batch', ids)
+
     def test_minimal_non_eveos_fixture_produces_no_false_positives(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

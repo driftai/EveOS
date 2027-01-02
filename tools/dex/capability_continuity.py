@@ -213,7 +213,47 @@ def tracked_continuity(snap, area_stats=None):
             else f'Feature directories absent from manifest: {", ".join(unwired_feats)}.',
             'Wire missing feature scripts into js/config/manifest/scripts.parts/ or retire dead modules.', criticality='HIGH'))
 
-    # 9. Unobserved capability subsystems (0% executed coverage in DEX observations)
+    # 9. DEX CLI extension wiring, per-file leaf expansion, and footprint hygiene continuity
+    if 'tools/dex/cli_extensions.py' in paths:
+        ext_src = text.get('tools/dex/cli_extensions.py', '')
+        required_ext = ('gap_inspector', 'brief', 'cycle', 'cell_report', 'execution_observations',
+                        'usefulness', 'admission', 'genesis')
+        missing_ext = [m for m in required_ext if f"'{m}'" not in ext_src or f'tools/dex/{m}.py' not in paths]
+        checks.append(_check(
+            'dex:cli-extensions-wiring', 'dex-tooling', 'ACTIVE' if not missing_ext else 'DRIFTED',
+            'tools/dex/cli_extensions.py',
+            'All core DEX CLI extensions (including gap_inspector/brief/cycle) wired and present.'
+            if not missing_ext else f'DEX CLI extensions missing or unwired: {", ".join(missing_ext)}.',
+            'Restore missing extension modules and FAST_MAP/MODULES wiring in tools/dex/cli_extensions.py.',
+            criticality='HIGH'))
+
+    if 'tools/qualification/eveos_publication_scope.py' in paths:
+        pub_src = text.get('tools/qualification/eveos_publication_scope.py', '')
+        exp_present = 'tools/qualification/eveos_scope_expand.py' in paths
+        missing_pub = [m for m in ('expand_test_leaf', 'carried_cases_for') if m not in pub_src]
+        ok_exp = exp_present and not missing_pub
+        checks.append(_check(
+            'qualification:per-file-leaf-expansion', 'qualification', 'ACTIVE' if ok_exp else 'DRIFTED',
+            'tools/qualification/eveos_publication_scope.py',
+            'Publication scope expands unittest/node test globs per file with per-case carry.'
+            if ok_exp else f'Per-file leaf expansion drifted (helper={exp_present}, missing={", ".join(missing_pub) or "none"}).',
+            'Keep eveos_scope_expand.py wired into tools/qualification/eveos_publication_scope.py.',
+            criticality='HIGH'))
+
+    if 'tools/dex/usefulness_fast.py' in paths and 'tools/dex/observe_batch.py' in paths:
+        uf_src = text.get('tools/dex/usefulness_fast.py', '')
+        ob_src = text.get('tools/dex/observe_batch.py', '')
+        ok_fp = ('extra_dead_footprint_keys' in uf_src and 'extra_dead_footprint_keys' in ob_src
+                 and 'prune_footprints' in ob_src)
+        checks.append(_check(
+            'dex:footprint-hygiene-and-batch', 'dex-tooling', 'ACTIVE' if ok_fp else 'DRIFTED',
+            'tools/dex/observe_batch.py',
+            'Automatic dead-entry footprint pruning and batch observation hygiene active.'
+            if ok_fp else 'Footprint auto-pruning or extra_dead_footprint_keys hook drifted.',
+            'Restore extra_dead_footprint_keys and auto-pruning wiring across observe_batch.py and usefulness_fast.py.',
+            criticality='HIGH'))
+
+    # 10. Unobserved capability subsystems (0% executed coverage in DEX observations)
     unobserved = []
     if area_stats:
         for area_name, info in sorted(area_stats.items()):

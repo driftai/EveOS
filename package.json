@@ -275,6 +275,7 @@
     "dex:cycle:recheck": "python -B tools/dex/dex.py cycle --recheck",
     "dex:leads": "python -B tools/dex/dex.py leads",
     "dex:find": "python -B tools/dex/dex.py find",
+    "dex:gaps": "python -B tools/dex/dex.py gaps",
     "dex:useful": "python -B tools/dex/dex.py useful",
     "test:publication-hooks": "node --test --test-reporter=dot tests/publication_hooks.test.js",
     "smoke:audioflix-mode-requirements": "node --test --test-reporter=dot tests/audioflix_mode_requirements.test.cjs tests/audioflix_mode_sensors_v042.test.cjs tests/audioflix_managed_status_v050.test.cjs tests/audioflix_spotify_volume_capability_v050.test.cjs && python -B -m unittest discover -s tests -p test_audioflix_mode_prerequisites.py -q && python -B -m unittest discover -s tests -p test_audioflix_mode_capabilities_v042.py -q"
