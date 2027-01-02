@@ -53,11 +53,31 @@ class ScopeExpansionAndCarryTests(unittest.TestCase):
         self.assertIsNone(scope_exp.parse_unittest_discover(
             ['python', '-B', '-m', 'unittest', 'discover', '-s', '../escape', '-p', 'test_*.py']))
 
-        # Real EveOS test:domain-contracts expands into per-file direct Python leaves.
+        # Real EveOS test:domain-contracts expands both Python unittest-discover and Node --test globs into per-file leaves.
         expanded = pub_scope.expand_guardrail_commands(['test:domain-contracts'])
         py_leaves = [argv for _, argv in expanded if argv[:5] == ['python', '-B', '-m', 'unittest', '-q']]
+        node_leaves = [argv for _, argv in expanded if argv[:2] == ['node', '--test']]
         self.assertGreaterEqual(len(py_leaves), 40)
+        self.assertGreaterEqual(len(node_leaves), 40)
         self.assertFalse(any('discover' in argv for _, argv in expanded))
+        self.assertFalse(any('*' in tok for _, argv in expanded for tok in argv))
+
+    def test_expand_node_test_splits_globs_and_explicit_lists_preserving_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'tests').mkdir()
+            (root / 'tests' / 'a_contracts.test.cjs').write_text('// a\n', encoding='utf-8')
+            (root / 'tests' / 'b_contracts.test.cjs').write_text('// b\n', encoding='utf-8')
+            (root / 'tests' / 'extra.test.mjs').write_text('// c\n', encoding='utf-8')
+            argv = ['node', '--test', '--test-reporter=dot', 'tests/*_contracts.test.cjs', 'tests/extra.test.mjs']
+            leaves = scope_exp.expand_node_test(argv, root)
+            self.assertEqual(leaves, [
+                ('a_contracts.cjs', ['node', '--test', '--test-reporter=dot', 'tests/a_contracts.test.cjs']),
+                ('b_contracts.cjs', ['node', '--test', '--test-reporter=dot', 'tests/b_contracts.test.cjs']),
+                ('extra.mjs', ['node', '--test', '--test-reporter=dot', 'tests/extra.test.mjs']),
+            ])
+            self.assertIsNone(scope_exp.expand_node_test(['node', '--test', 'tests/a_contracts.test.cjs'], root))
+            self.assertIsNone(scope_exp.expand_node_test(['node', '--test', '../escape.test.cjs', 'tests/extra.test.mjs'], root))
 
     def test_carried_cases_for_handles_valid_and_failing_reuse_providers(self):
         good = mock.Mock()

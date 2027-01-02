@@ -139,6 +139,59 @@ def expand_unittest_discover(argv, root):
     return [(path.stem, [*prefix, path.relative_to(base).as_posix()]) for path in direct]
 
 
+def expand_node_test(argv, root):
+    """Expand a multi-file or globbed `node --test [...] <paths...>` leaf into per-file leaves.
+
+    Each test file gets its own independent DEX footprint so adding or editing one Node test
+    never re-runs dozens of unrelated contract or Playwright suites.
+    """
+    if not isinstance(argv, (list, tuple)) or len(argv) < 3 or argv[0] != 'node' or '--test' not in argv[1:3]:
+        return None
+    base = Path(root).resolve()
+    flags, targets = [], []
+    for tok in argv[1:]:
+        if tok.startswith('-'):
+            if targets:
+                return None  # Trailing flags after paths keep original command semantics.
+            flags.append(tok)
+        else:
+            targets.append(tok)
+    if not targets:
+        return None
+    resolved, seen = [], set()
+    for pat in targets:
+        if pat.startswith(('/', '.')) or '..' in Path(pat).parts:
+            return None
+        if '*' in pat or '?' in pat:
+            matches = sorted(p for p in base.glob(pat) if p.is_file())
+            if not matches:
+                return None
+            for p in matches:
+                rp = p.resolve()
+                if not rp.is_relative_to(base):
+                    return None
+                rel = rp.relative_to(base).as_posix()
+                if rel not in seen:
+                    seen.add(rel)
+                    resolved.append((p.name.replace('.test.', '.'), rel))
+        else:
+            p = (base / pat).resolve()
+            if not p.is_file() or not p.is_relative_to(base):
+                return None
+            rel = p.relative_to(base).as_posix()
+            if rel not in seen:
+                seen.add(rel)
+                resolved.append((p.name.replace('.test.', '.'), rel))
+    if len(resolved) < 2:
+        return None
+    return [(stem, ['node', *flags, rel]) for stem, rel in resolved]
+
+
+def expand_test_leaf(argv, root):
+    """Expand monolithic unittest-discover or multi-file node --test leaves into per-file leaves."""
+    return expand_unittest_discover(argv, root) or expand_node_test(argv, root)
+
+
 def carried_cases_for(root, argv, dex_reuse):
     """Return carried unittest/node case names for a pending command when reuse is active."""
     if dex_reuse is None or not hasattr(dex_reuse, 'case_carry'):

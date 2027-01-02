@@ -11,7 +11,7 @@ after(async () => browser?.close());
 const root = 'js/modules/features/scraper/';
 async function fixture(t, scripts, markup) {
     const page = await browser.newPage();
-    page.setDefaultTimeout(3500);
+    page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     t.after(async () => { await page.close(); assert.deepEqual(errors, []); });

@@ -13,7 +13,7 @@ import time
 
 from eveos_qualification_manifest import ROOT
 from eveos_scope_expand import (
-    _direct_parts, carried_cases_for, expand_unittest_discover, is_parallel_safe_leaf as _is_parallel_safe_leaf
+    _direct_parts, carried_cases_for, expand_test_leaf, is_parallel_safe_leaf as _is_parallel_safe_leaf
 )
 from eveos_timed_qualification import affected_plan
 
@@ -52,7 +52,7 @@ def expand_guardrail_commands(scripts):
                     if kind == 'npm-run':
                         visit(payload)
                     else:
-                        sub_leaves = expand_unittest_discover(payload, ROOT)
+                        sub_leaves = expand_test_leaf(payload, ROOT)
                         if sub_leaves:
                             for stem, leaf_argv in sub_leaves:
                                 key = tuple(leaf_argv)
