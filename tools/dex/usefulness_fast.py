@@ -157,14 +157,15 @@ def recheck_sample(pool, recheck_files, areas=None, probe_dir=None):
 
 
 def prune_footprints(root):
-    """Remove dead test commands, duplicate single-file reporter variants, and superseded giant node bundles."""
-    import check_reuse_store
+    """Remove dead test commands, duplicate single-file variants, and unusable stale entries."""
+    import check_reuse_store, observe_batch
     base = Path(root).resolve()
     with check_reuse_store.transaction(root) as (target, store):
         checks = store.get('checks') or {}
-        before, single_by_file, drop = len(checks), {}, set()
+        before, single_by_file = len(checks), {}
+        drop = observe_batch.extra_dead_footprint_keys(base, checks, root)
         for key, row in checks.items():
-            if ' :: ' in key: continue
+            if key in drop or ' :: ' in key: continue
             files = _node_test_files(key)
             if files and len(files) == 1:
                 f = files[0]
@@ -193,8 +194,7 @@ def adaptive_timeout(base_timeout, baseline_seconds):
 
 def stage_validated_probes(staged, neutral_fn, bytes_fn, fallback_valid):
     """Validate mutants and neutral controls together in a single Node batch pass."""
-    if not staged:
-        return []
+    if not staged: return []
     mutant_items = [(p['row']['path'], m) for p, m in staged]
     neutrals = [neutral_fn(p['source'], p['row']['unit']) for p, _ in staged]
     neutral_indices = [i for i, text in enumerate(neutrals) if text is not None]
@@ -204,8 +204,7 @@ def stage_validated_probes(staged, neutral_fn, bytes_fn, fallback_valid):
     neutral_ok = {idx: ok for idx, ok in zip(neutral_indices, all_ok[len(staged):])}
     out = []
     for idx, ((probe, mutant), ok) in enumerate(zip(staged, mutant_ok)):
-        if not ok:
-            continue
+        if not ok: continue
         probe['mutant'] = bytes_fn(probe, mutant)
         probe['neutral'] = bytes_fn(probe, neutrals[idx]) if neutral_ok.get(idx) else None
         out.append(probe)

@@ -7,13 +7,19 @@ from datetime import datetime, timezone
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
 
 from eveos_qualification_manifest import ROOT
+from eveos_scope_expand import (
+    _direct_parts, carried_cases_for, expand_unittest_discover, is_parallel_safe_leaf as _is_parallel_safe_leaf
+)
 from eveos_timed_qualification import affected_plan
+
+
+def is_parallel_safe_leaf(argv):
+    return _is_parallel_safe_leaf(argv, ROOT)
 
 
 def publication_scripts(gates, *, full=False):
@@ -22,49 +28,6 @@ def publication_scripts(gates, *, full=False):
     selected = {gate.get('script') for gate in gates}
     feature_checks = ('smoke:spotify-mode-handoff-regression', 'smoke:audioflix-mode-requirements')
     return ['test:guardrails:shared', *(name for name in feature_checks if name in selected)]
-
-
-SHELL_META = re.compile(r'[|;><$`()~%]|(?<!&)&(?!&)')
-UNSAFE_GLOB = re.compile(r'[*?]')
-DIRECT_RUNNERS = frozenset(('node', 'python', 'python3'))
-
-
-def _direct_parts(command):
-    """Split a simple && chain of direct node/python/npm-run commands; return None on shell syntax."""
-    if not isinstance(command, str) or not command.strip() or SHELL_META.search(command):
-        return None
-    parts = []
-    for chunk in command.split('&&'):
-        chunk = chunk.strip()
-        if not chunk:
-            return None
-        try:
-            tokens = shlex.split(chunk, posix=True)
-        except ValueError:
-            return None
-        if not tokens:
-            return None
-        head = tokens[0]
-        if head in ('npm', 'npm.cmd') and len(tokens) >= 3 and tokens[1] == 'run':
-            if UNSAFE_GLOB.search(chunk):
-                return None
-            sub = next((t for t in tokens[2:] if not t.startswith('-')), None)
-            if not sub:
-                return None
-            parts.append(('npm-run', sub))
-            continue
-        if head not in DIRECT_RUNNERS:
-            return None
-        if head == 'python3':
-            tokens[0] = 'python'
-        # Only allow glob patterns when handled natively in-process by `node --test` or `unittest discover`.
-        if UNSAFE_GLOB.search(chunk):
-            is_node_test = tokens[0] == 'node' and '--test' in tokens[1:3]
-            is_py_discover = tokens[0] == 'python' and 'unittest' in tokens and 'discover' in tokens
-            if not (is_node_test or is_py_discover):
-                return None
-        parts.append(('argv', tokens))
-    return parts or None
 
 
 def expand_guardrail_commands(scripts):
@@ -89,6 +52,16 @@ def expand_guardrail_commands(scripts):
                     if kind == 'npm-run':
                         visit(payload)
                     else:
+                        sub_leaves = expand_unittest_discover(payload, ROOT)
+                        if sub_leaves:
+                            for stem, leaf_argv in sub_leaves:
+                                key = tuple(leaf_argv)
+                                if key in seen_argv:
+                                    continue
+                                seen_argv.add(key)
+                                expanded.append((f'{name}:{stem}', leaf_argv))
+                            leaf_idx += 1
+                            continue
                         key = tuple(payload)
                         if key in seen_argv:
                             continue
@@ -107,37 +80,6 @@ def expand_guardrail_commands(scripts):
     for script in scripts:
         visit(script)
     return expanded
-
-
-SERIAL_RISK_RE = re.compile(
-    r'\b(?:8765|8766|8775|8776|8787|8788|8790|8791|8795|8799|11434|'
-    r'require-eveos-control-plane|start-server|eveos_service_reload|eveos_control_plane|'
-    r'eveos_stop_and_console|eveos_console_panel|gemini_server_control|'
-    r'nexus_browser_integration|watchfusion_integration|local_moe_integration|'
-    r'agent_nexus_integration|search_monitor_runtime|audioflix_piano_integration|'
-    r'audioflix_native|audioflix_spotify_live|qualification_capture\.py)\b'
-)
-
-
-def is_parallel_safe_leaf(argv):
-    """Conservative isolation check: only direct leaves free of fixed-port/control-plane markers run in parallel."""
-    if not argv or argv[0] not in ('node', 'python'):
-        return False
-    joined = ' '.join(argv)
-    if SERIAL_RISK_RE.search(joined):
-        return False
-    for token in argv[1:]:
-        if token.startswith('-'):
-            continue
-        candidate = ROOT / token
-        if candidate.is_file():
-            try:
-                text = candidate.read_text(encoding='utf-8', errors='ignore')
-            except OSError:
-                return False
-            if SERIAL_RISK_RE.search(text):
-                return False
-    return True
 
 
 def _default_jobs():
@@ -166,6 +108,7 @@ def _can_reuse(fresh):
 
 SLOW_HINTS = {
     'smoke:timed-qualification-contract#2': 30.0,
+    'test:domain-contracts:test_fixtures_storage_py_wave33_contracts': 22.0,
     'test:publication-hooks': 15.0,
     'smoke:timed-qualification-contract': 12.0,
     'smoke:qualification-guardrails-contract': 4.0,
@@ -225,7 +168,9 @@ def run_publication(scripts, *, fresh=False):
         log = evidence / f'{safe}.log'
         run_record = None
         if observe_batch is not None and dex_reuse is not None:
-            run_record = observe_batch.run_isolated(ROOT, argv, log_path=log, env_extra=child_env)
+            carry_cases = carried_cases_for(ROOT, argv, dex_reuse) if use_reuse else ()
+            kw = dict(log_path=log, env_extra=child_env, **({'carry_cases': carry_cases} if carry_cases else {}))
+            run_record = observe_batch.run_isolated(ROOT, argv, **kw)
             rc = run_record['code']
         else:
             with log.open('wb') as stream:
@@ -337,7 +282,10 @@ def run_profile_leaves(scripts, *, fresh=False, affected=False):
         started = time.monotonic()
         run_record = None
         if observe and observe_batch is not None and dex_reuse is not None:
-            run_record = observe_batch.run_isolated(ROOT, argv, log_path=log, env_extra=child_env)
+            allow_cases = use_reuse and (not affected or tuple(argv) in DEEP_VM)
+            carry_cases = carried_cases_for(ROOT, argv, dex_reuse) if allow_cases else ()
+            kw = dict(log_path=log, env_extra=child_env, **({'carry_cases': carry_cases} if carry_cases else {}))
+            run_record = observe_batch.run_isolated(ROOT, argv, **kw)
             rc = run_record['code']
         else:
             with log.open('wb') as stream:

@@ -22,14 +22,27 @@ from execution_observations import (
 
 
 def parse_commands(cmds=(), batch_file=''):
-    """Parse repeatable --cmd strings and/or --batch-file lines into argv lists."""
+    """Parse repeatable --cmd strings and/or --batch-file (line-delimited or JSON array) into argv lists."""
     out = []
     for raw in cmds or ():
         parts = shlex.split(raw, posix=(os.name != 'nt'))
         if parts:
             out.append(parts)
     if batch_file:
-        for line in Path(batch_file).read_text(encoding='utf-8-sig').splitlines():
+        text = Path(batch_file).read_text(encoding='utf-8-sig')
+        stripped = text.lstrip()
+        if stripped.startswith('['):
+            parsed = json.loads(stripped)
+            if isinstance(parsed, list):
+                for item in parsed:
+                    if isinstance(item, list) and all(isinstance(x, str) for x in item) and item:
+                        out.append(list(item))
+                    elif isinstance(item, str) and item.strip():
+                        parts = shlex.split(item.strip(), posix=(os.name != 'nt'))
+                        if parts:
+                            out.append(parts)
+                return out
+        for line in text.splitlines():
             line = line.strip()
             if not line or line.startswith('#'):
                 continue
@@ -37,6 +50,35 @@ def parse_commands(cmds=(), batch_file=''):
             if parts:
                 out.append(parts)
     return out
+
+
+def extra_dead_footprint_keys(base, checks, root):
+    """Identify dead/unusable footprint rows safe to prune without weakening reuse or observed_reads."""
+    import check_reuse_store
+    drop = set()
+    for key, row in checks.items():
+        if ' :: ' in key or not isinstance(row, dict):
+            continue
+        if check_reuse_store.poisoned(root, key):
+            continue
+        if row.get('exit') != 0 or row.get('sourceStable') is False:
+            drop.add(key)
+            continue
+        toks = key.split()
+        if not toks:
+            drop.add(key)
+            continue
+        head = toks[0]
+        if ':\\' in head or head.startswith('/') or head.lower() in ('python.exe', 'node.exe'):
+            drop.add(key)
+            continue
+        if head in ('node', 'python', 'python3'):
+            # Drop direct invocations whose explicit script file no longer exists on disk.
+            target = next((t for t in toks[1:] if not t.startswith('-') and '*' not in t and '?' not in t
+                           and t.endswith(('.py', '.js', '.cjs', '.mjs'))), None)
+            if target and not (base / target).is_file():
+                drop.add(key)
+    return drop
 
 
 def run_isolated(root, argv, *, log_path=None, env_extra=None, carry_cases=()):
