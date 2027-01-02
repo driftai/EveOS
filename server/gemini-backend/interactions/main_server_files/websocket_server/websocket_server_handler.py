@@ -74,7 +74,8 @@ async def initialize_websocket_server(port, gemini_session_handler, cleanup_inte
                     return server, cleanup_task
                     
                 else:
-                    print(f"Failed to create server instance on attempt {retry_count + 1}")
+                    retry_count += 1
+                    print(f"Failed to create server instance on attempt {retry_count}")
                     
             except OSError as e:
                 if "address already in use" in str(e).lower() and retry_count < max_retries - 1:

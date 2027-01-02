@@ -54,19 +54,20 @@ window.PageFreezeCSE.Monitoring = {
         document.addEventListener('click', (event) => {
             // Find if click was on or within an anchor
             let target = event.target;
-            let isAnchor = false;
+            let anchorEl = null;
             let anchorHref = null;
 
-            while (target && !isAnchor && target !== document.body) {
+            while (target && !anchorEl && target !== document.body) {
                 if (target.tagName === 'A' && target.href) {
-                    isAnchor = true;
+                    anchorEl = target;
                     anchorHref = target.href;
+                    break;
                 }
                 target = target.parentNode;
             }
 
             // If click was on an anchor, monitor for navigation
-            if (isAnchor && anchorHref) {
+            if (anchorEl && anchorHref) {
                 // Wait to see if navigation occurs
                 const currentLocation = window.location.href;
 
@@ -74,9 +75,9 @@ window.PageFreezeCSE.Monitoring = {
                     // Check if we're still on the same page
                     if (window.location.href === currentLocation) {
                         // Navigation may have been blocked - check if it was Google CSE related
-                        if (target.closest('#google-results-container') ||
-                            target.classList.contains('gs-title') ||
-                            target.parentNode && target.parentNode.classList && target.parentNode.classList.contains('gs-title')) {
+                        if (anchorEl.closest?.('#google-results-container') ||
+                            anchorEl.classList?.contains('gs-title') ||
+                            anchorEl.parentNode?.classList?.contains('gs-title')) {
 
                             console.warn('PageFreezeDetector: Possible blocked navigation from Google CSE result');
 

@@ -195,7 +195,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/core/actions.js?v=c5b2b4cae972",
     "js/modules/ui/tab-nav-history.shared.core.js?v=24518da755fe",
     "js/modules/ui/tab-nav-history.shared.actions.js?v=7ba3cedb4f32",
-    "js/modules/ui/tab-nav-history.shared.search.js?v=f7b8146edec4",
+    "js/modules/ui/tab-nav-history.shared.search.js?v=1ce9f9932cc7",
     "js/modules/ui/tab-nav-history.shared.js?v=0b048f87c9f6",
     "js/modules/ui/tab-nav-history.popover.js?v=a8e5ab04a61f",
     "js/modules/ui/tab-nav-history.routepeek.js?v=57530b643e5b",

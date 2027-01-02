@@ -95,7 +95,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-core.js?v=81e069de96e9",
     "js/modules/features/scraper/utils/page-freeze/page-freeze-detector.js?v=f6b75f6ac4c3",
     "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-cse-detection.js?v=9cf8f439bacb",
-    "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-cse-monitoring.js?v=40e27102053d",
+    "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-cse-monitoring.js?v=9ceb6864c573",
     "js/modules/features/scraper/utils/page-freeze/detector-components/pfd-cse-handlers.js?v=d505c056d804",
     "js/modules/features/scraper/utils/page-freeze/pfd-google-cse.js?v=055ffc57bac3",
     "js/modules/features/scraper/utils/page-freeze/components/pfr-cse.js?v=cbf0ad1b97e1",

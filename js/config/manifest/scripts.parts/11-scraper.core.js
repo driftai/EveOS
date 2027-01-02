@@ -128,7 +128,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/ui/module-status/status-html-generator.js?v=daa688d2dee8",
     "js/modules/features/scraper/ui/module-status/status-view.js?v=1aa56d61f29c",
     "js/modules/features/scraper/ui/module-status/status-ui.js?v=abd38fb2f774",
-    "js/modules/features/scraper/ui/direct-renderer/components/dr-events.js?v=c703ec7f31fc",
+    "js/modules/features/scraper/ui/direct-renderer/components/dr-events.js?v=45c97aefb78d",
     "js/modules/features/scraper/ui/direct-renderer/components/dr-tabs.js?v=203c6813ec64",
     "js/modules/features/scraper/ui/direct-renderer/direct-renderer.js?v=3e1abc205d27",
     "js/modules/features/scraper/ui/core/ui-core.display.js?v=463cdf17bc37",

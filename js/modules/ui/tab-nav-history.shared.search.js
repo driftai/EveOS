@@ -4,6 +4,7 @@
     const rt = window.EveTabNavRuntime;
     const {
         DEFAULT_ICON,
+        getWorkspaceHelpers,
         getConfigRef,
         getSidebarGroupsApi,
         getWorkspaceDepthLabelText,

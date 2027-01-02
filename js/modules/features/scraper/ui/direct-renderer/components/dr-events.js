@@ -8,6 +8,12 @@
 (function () {
     'use strict';
 
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, ch => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+    }
+
     const DREvents = {
         version: '1.0.0',
 
@@ -81,7 +87,7 @@
                         .catch(error => {
                             console.error('Error in Fandom search:', error);
                             if (resultsContainer) {
-                                resultsContainer.innerHTML = `<div class="error-message">Search failed: ${error.message}</div>`;
+                                resultsContainer.innerHTML = `<div class="error-message">Search failed: ${escapeHtml(error?.message || error)}</div>`;
                             }
                         })
                         .finally(() => {
@@ -101,7 +107,7 @@
                         .catch(error => {
                             console.error('Error in Fandom search:', error);
                             if (resultsContainer) {
-                                resultsContainer.innerHTML = `<div class="error-message">Search failed: ${error.message}</div>`;
+                                resultsContainer.innerHTML = `<div class="error-message">Search failed: ${escapeHtml(error?.message || error)}</div>`;
                             }
                         })
                         .finally(() => {
