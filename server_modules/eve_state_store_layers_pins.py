@@ -90,6 +90,8 @@ def _pin_target_context(pin, links=None):
         }
     if target_type == "folder":
         parts = target_id.split("::")
+        if len(parts) < 3:
+            return None
         return {
             "workspace_id": str(parts[0] or "main").strip() or "main",
             "category_name": str(parts[1] or "Unsorted").strip() or "Unsorted",

@@ -98,12 +98,14 @@ def _netstat_text(fresh: bool = False) -> str:
 def _listener_pids(port: int, fresh: bool = False) -> list[int]:
     if os.name == "nt":
         pids = []
-        marker = f":{port}"
+        suffix = f":{port}"
         for line in _netstat_text(fresh).splitlines():
-            if marker not in line or "LISTENING" not in line.upper():
-                continue
             parts = line.split()
-            if parts and parts[-1].isdigit():
+            if len(parts) < 5 or parts[3].upper() != "LISTENING":
+                continue
+            if not parts[1].endswith(suffix):
+                continue
+            if parts[-1].isdigit():
                 pids.append(int(parts[-1]))
         return sorted(set(pids))
 
