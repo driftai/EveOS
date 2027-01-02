@@ -44,15 +44,26 @@ def source_matches_observation(root, snap, path, js):
     return True
 
 
-def verified_node_sources(filename):
-    """Return exact Inspector-bound IDs for a Node V8 coverage file."""
+def verified_node_scripts(filename):
+    """Return (verified_ids, bom_ids) for a Node V8 coverage file, or (None, ()) for non-Node."""
     path = Path(filename)
     match = re.fullmatch(r'coverage-(\d+)-\d+-(\d+)\.json', path.name)
     if not match:
-        return None
+        return None, frozenset()
     try:
         source = path.with_name('sources-node-%s-%s.json' % match.groups())
         rows = json.loads(source.read_text(encoding='utf8'))
-        return set(rows) if isinstance(rows, list) and all(isinstance(row,str) for row in rows) else set()
+        if isinstance(rows, dict):
+            ids, bom = rows.get('ids'), rows.get('bom', [])
+            if (isinstance(ids, list) and all(isinstance(row, str) for row in ids)
+                    and isinstance(bom, list) and all(isinstance(row, str) for row in bom)):
+                return set(ids), frozenset(bom)
+            return set(), frozenset()
+        return (set(rows) if isinstance(rows, list) and all(isinstance(row, str) for row in rows) else set()), frozenset()
     except (OSError, ValueError):
-        return set()
+        return set(), frozenset()
+
+
+def verified_node_sources(filename):
+    """Return exact Inspector-bound IDs for a Node V8 coverage file."""
+    return verified_node_scripts(filename)[0]

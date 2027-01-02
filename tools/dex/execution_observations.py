@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
-from observation_ranges import positive_ranges, source_matches_observation, verified_node_sources
+from observation_ranges import positive_ranges, source_matches_observation, verified_node_scripts
 
 COMMAND = 'observe'
 SCHEMA = 'eveos.dex.execution-observations.v1'
@@ -165,9 +165,10 @@ def js_ranges(root, folders):
     for folder in folders:
         for name in [folder] if str(folder).endswith('.json') else glob.glob(os.path.join(folder, '*.json')):
             if Path(name).name.startswith('sources-node-'): continue
-            verified = verified_node_sources(name)
+            verified, bom_ids = verified_node_scripts(name)
             for script in json.loads(Path(name).read_text()).get('result', []):
-                if verified is not None and str(script.get('scriptId')) not in verified: continue
+                sid = str(script.get('scriptId'))
+                if verified is not None and sid not in verified: continue
                 url = script.get('url') or ''
                 if url.startswith('file://'):
                     parts = urlsplit(url)
@@ -177,8 +178,9 @@ def js_ranges(root, folders):
                 try: path = (Path(url) if Path(url).is_absolute() else root / url).resolve().relative_to(root).as_posix()
                 except (OSError, ValueError): continue
                 if path == '.': continue
-                spans = [(r['startOffset'], r['endOffset'], r['count'])
-                         for fn in script['functions'] for r in fn['ranges']]
+                shift = 1 if sid in bom_ids else 0
+                spans = [(max(0, r['startOffset'] - shift), r['endOffset'] - shift, r['count'])
+                         for fn in script['functions'] for r in fn['ranges'] if r['endOffset'] > shift]
                 ranges.setdefault(path, []).extend(positive_ranges(spans))
     return ranges
 

@@ -181,49 +181,52 @@ if (OUT) {
       }
     };
   };
-  const matchesSource = (file, source) => {
+  const sourceMode = (file, source) => {
     const prefix = path.resolve(ROOT) + path.sep;
     try {
-      return !!source && path.resolve(file).startsWith(prefix) && fs.realpathSync(file).startsWith(prefix)
-        && fs.readFileSync(file, 'utf8') === source;
-    } catch (_) { return false; }
+      if (!source || !path.resolve(file).startsWith(prefix) || !fs.realpathSync(file).startsWith(prefix)) return null;
+      const disk = fs.readFileSync(file, 'utf8');
+      if (disk === source) return disk.startsWith('\ufeff') ? 'bom' : 'exact';
+      return disk.startsWith('\ufeff') && disk.slice(1) === source ? 'stripped' : null;
+    } catch (_) { return null; }
   };
-  // V8's Node report names scripts but omits text. Bind script IDs to actual
-  // source once, using the same native Debugger source check as browser targets.
+  const matchesSource = (file, source) => sourceMode(file, source) !== null;
   const nodeOut = process.env.NODE_V8_COVERAGE; if (nodeOut) {
-    const session = new (require('node:inspector').Session)(), exact = new Set();
+    const session = new (require('node:inspector').Session)(), exact = new Set(), bom = new Set();
     try {
       session.connect();
       session.on('Debugger.scriptParsed', ({params: {url, scriptId}}) => {
         try {
-          exact.delete(String(scriptId)); if (!url || url.startsWith('node:')) return;
+          exact.delete(String(scriptId)); bom.delete(String(scriptId)); if (!url || url.startsWith('node:')) return;
           const file = url.startsWith('file:') ? require('node:url').fileURLToPath(url) : path.resolve(ROOT, url);
           if (!file.startsWith(path.resolve(ROOT) + path.sep) || /[\\/]node_modules[\\/]/.test(file) || !/\.[cm]?js$/i.test(file)) return;
           session.post('Debugger.getScriptSource', {scriptId}, (error, result) => {
-            if (!error && matchesSource(file, result?.scriptSource)) {
-              exact.add(String(scriptId));
-              if (/^tools[\\/]/.test(path.relative(ROOT, file))) verified.set(file, result.scriptSource);
-            }
+            const mode = !error && sourceMode(file, result?.scriptSource);
+            if (!mode) return;
+            exact.add(String(scriptId)); if (mode === 'bom') bom.add(String(scriptId));
+            if (/^tools[\\/]/.test(path.relative(ROOT, file))) verified.set(file, result.scriptSource);
           });
         } catch (_) {}
       });
       session.post('Debugger.enable');
       process.on('exit', () => {
         try {
-          const id = require('node:worker_threads').threadId;
-          fs.writeFileSync(path.join(nodeOut, 'sources-node-' + process.pid + '-' + id + '.json'), JSON.stringify([...exact]));
+          const id = require('node:worker_threads').threadId, payload = bom.size ? { ids: [...exact], bom: [...bom] } : [...exact];
+          fs.writeFileSync(path.join(nodeOut, 'sources-node-' + process.pid + '-' + id + '.json'), JSON.stringify(payload));
         } catch (_) {} finally { try { session.disconnect(); } catch (_) {} }
       });
     } catch (_) { try { session.disconnect(); } catch (_) {} }
   }
   // Loopback services share URL paths and use variable ports. Require one exact source.
-  const assetFile = (name, source) => {
-    const dirs = name.startsWith('js/')
-      ? ['assets', 'tools/World-Book/app/assets', 'tools/World-Book/tools/World-Portal/assets']
-      : ['assets', 'tools/Piano-Auto-Player/web'];
+  const uniqueMatch = (dirs, name, source) => {
     const matches = dirs.map(dir => path.join(ROOT, dir, name)).filter(file => matchesSource(file, source));
     return matches.length === 1 ? matches[0] : null;
   };
+  const assetFile = (name, source) => uniqueMatch(name.startsWith('js/')
+    ? ['assets', 'tools/World-Book/app/assets', 'tools/World-Book/tools/World-Portal/assets']
+    : ['assets', 'tools/Piano-Auto-Player/web'], name, source);
+  const publicFile = (name, source) => uniqueMatch(
+    ['', 'tools/Nexus-Browser/public', 'tools/WatchFusion/public', 'tools/NovaWatch'], name, source);
   // Only the explicitly loaded disposable test package may bind an extension URL.
   const extensionPackage = options => {
     const args = options?.args || [];
@@ -268,6 +271,8 @@ if (OUT) {
         const pathname = decodeURIComponent(u.pathname);
         const asset = /^\/assets\/((?:js\/(?:[\w-]+\/)*)?[\w.-]+\.[cm]?js)$/i.exec(pathname);
         if (asset) return assetFile(asset[1], source);
+        const pub = /^\/((?:[\w-]+\/)*[\w.-]+\.[cm]?js)$/i.exec(pathname);
+        if (pub) return publicFile(pub[1], source);
         file = path.join(ROOT, pathname);
       }
       if (!matchesSource(file, source)) return null;
@@ -310,11 +315,13 @@ if (OUT) {
       if (finish) await finish();
       const parts = await Promise.all([page.coverage.stopJSCoverage().catch(() => []),
         state.saved, ...Array.from(state.frames.values(), frameEntries)]);
+      const dropBom = fns => fns.map(fn => ({ ...fn, ranges: fn.ranges.filter(r => r.endOffset > 1)
+        .map(r => ({ ...r, startOffset: Math.max(0, r.startOffset - 1), endOffset: r.endOffset - 1 })) }));
       const result = parts.flatMap(entries => entries.flatMap(e => {
         if (e.source?.startsWith('window.WatchFusionRoomBuild=') && localURL(e.url)
             && new URL(e.url).pathname === '/app.js') return watchFusionEntries(e);
         const url = toFile(e, page.context());
-        return url ? [{ url, functions: e.functions }] : [];
+        return url ? [{ url, functions: e.source?.startsWith('\ufeff') ? dropBom(e.functions) : e.functions }] : [];
       }));
       try { result.push(...state.callbacks(parts[0])); } catch (_) {}
       if (result.length) { fs.mkdirSync(OUT, { recursive: true });

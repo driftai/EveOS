@@ -377,3 +377,60 @@ class ObservationStoreConcurrency(unittest.TestCase):
             result = eo.import_store(root, incoming, snap)
             self.assertEqual((result['files'],result['newlyObserved'],result['skipped']), (1,1,2))
             self.assertEqual(eo.hits_for(root,snap), {'c.js': {2}})
+
+    def test_utf8_bom_vm_and_crlf_source_align_with_statement_offsets(self):
+        from observation_ranges import source_matches_observation
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for cmd in (('init', '-q'), ('config', 'user.name', 'F'), ('config', 'user.email', 'f@e.inv'),
+                        ('config', 'core.autocrlf', 'false')):
+                subprocess.run(['git', *cmd], cwd=root, check=True, capture_output=True)
+            lf = 'const top = 1;\nfunction used() {\n  return 41;\n}\nfunction unused() {\n  return 99;\n}\nused();\n'
+            (root/'bom.js').write_bytes(b'\xef\xbb\xbf' + lf.encode('utf-8'))
+            subprocess.run(['git', 'add', 'bom.js'], cwd=root, check=True, capture_output=True)
+            subprocess.run(['git', 'commit', '-qm', 'bom'], cwd=root, check=True, capture_output=True)
+            (root/'bom.js').write_bytes(b'\xef\xbb\xbf' + lf.replace('\n', '\r\n').encode('utf-8'))
+            (root/'probe.cjs').write_text(
+                "const fs=require('fs'),vm=require('vm'),path=require('path');\n"
+                "vm.runInNewContext(fs.readFileSync('bom.js','utf8'),{},{filename:path.resolve('bom.js')});\n")
+            code, _, js = eo.run(str(root), ['node', 'probe.cjs'])
+            self.assertEqual(code, 0)
+            snap = eo._light_snapshot(str(root), 'HEAD')
+            self.assertTrue(source_matches_observation(str(root), snap, 'bom.js', js))
+            spans = js['bom.js']
+            self.assertTrue(eo.executed(spans, 0))
+            self.assertTrue(eo.executed(spans, lf.index('return 41')))
+            self.assertFalse(eo.executed(spans, lf.index('return 99')))
+
+    def test_browser_bom_removal_and_loopback_public_scripts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root/'js').mkdir()
+            (root/'js/bom.js').write_bytes(b'\xef\xbb\xbfconst a = 1;\n')
+            for rel, body in (('tools/Nexus-Browser/public/detached-state.js', 'nexus();'),
+                              ('tools/NovaWatch/panel.js', 'panel();'),
+                              ('tools/WatchFusion/public/live-peer.js', 'peer();'),
+                              ('tools/Nexus-Browser/public/dup.js', 'same();'),
+                              ('tools/WatchFusion/public/dup.js', 'same();')):
+                p = root/rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(body)
+            mod = root/'node_modules/playwright'; mod.mkdir(parents=True)
+            (mod/'index.js').write_text(r"""
+const entry=(url,source,end,count)=>({url,source,functions:[{ranges:[{startOffset:0,endOffset:end,count}]}]});
+const page={context:()=>ctx,on(){},off(){},close:async()=>{},coverage:{startJSCoverage:async()=>{},stopJSCoverage:async()=>[
+  entry('http://127.0.0.1:8000/js/bom.js','const a = 1;\n',13,1),
+  entry('http://127.0.0.1:9001/detached-state.js','nexus();',8,2),
+  entry('http://127.0.0.1:9091/panel.js','panel();',8,3),
+  entry('http://127.0.0.1:9002/live-peer.js','peer();',7,4),
+  entry('http://127.0.0.1:9001/dup.js','same();',7,5),
+]}};
+const ctx={pages:()=>[page],on(){},close:async()=>page.close()};
+exports.chromium={launch:async()=>({contexts:()=>[ctx],newPage:async()=>page,newContext:async()=>ctx,close:async()=>ctx.close()}),launchPersistentContext:async()=>ctx};
+""")
+            (root/'probe.cjs').write_text('(async()=>{const b=await require("playwright").chromium.launch();await b.close();})();\n')
+            code, _, js = eo.run(str(root), ['node', 'probe.cjs'])
+            self.assertEqual(code, 0)
+            self.assertEqual(js.get('js/bom.js'), [(0, 13, 1)])
+            self.assertEqual(js.get('tools/Nexus-Browser/public/detached-state.js'), [(0, 8, 2)])
+            self.assertEqual(js.get('tools/NovaWatch/panel.js'), [(0, 8, 3)])
+            self.assertEqual(js.get('tools/WatchFusion/public/live-peer.js'), [(0, 7, 4)])
+            self.assertFalse(any(k.endswith('dup.js') for k in js))

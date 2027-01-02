@@ -66,9 +66,10 @@ function observeCallbacks(page, sources, matchesSource) {
         const bodies = functions.slice(1);
         if (!bodies.some(({ranges: [r]}) => r && r.startOffset === base &&
             r.endOffset === end && r.count > 0)) continue;
+        const shift = text.startsWith('\ufeff') ? 1 : 0;
         const mapped = bodies.map(({ranges}) => ({ ranges: ranges
           .filter(r => r.startOffset >= base && r.endOffset <= end && r.endOffset > r.startOffset)
-          .map(r => ({startOffset: start + r.startOffset - base, endOffset: start + r.endOffset - base, count: r.count})) }));
+          .map(r => ({startOffset: start - shift + r.startOffset - base, endOffset: start - shift + r.endOffset - base, count: r.count})) }));
         result.push({url: file, functions: mapped});
       }
     }
