@@ -197,7 +197,8 @@ def play_voice(payload: dict) -> dict:
     channels = max(1, int(payload.get("channels") or 1))
     if channels > 1:
         samples = samples.reshape((-1, channels))[:, 0]
-    volume = max(0.0, min(4.0, float(payload.get("volume", 1.0) or 1.0)))
+    raw_vol = payload.get("volume", 1.0)
+    volume = max(0.0, min(4.0, float(1.0 if raw_vol is None or raw_vol == "" else raw_vol)))
     player = _player_for(device_id, int(payload.get("sampleRate") or 24000), 1)
     # replace=True atomically swaps the prior voice with this id (single-lane "normal"
     # play) so a separate clear+add can't race and drop the new sound.
@@ -228,7 +229,8 @@ def set_voice_volume(payload: dict) -> dict:
         return {"ok": False, "message": "Native playback unavailable."}
     device_id = str(payload.get("deviceId") or "")
     vid = payload.get("voiceId")
-    vol = max(0.0, min(4.0, float(payload.get("volume", 1.0) or 1.0)))
+    raw_vol = payload.get("volume", 1.0)
+    vol = max(0.0, min(4.0, float(1.0 if raw_vol is None or raw_vol == "" else raw_vol)))
     if not device_id or not vid:
         return {"ok": False, "message": "Missing deviceId or voiceId."}
     with _LOCK:

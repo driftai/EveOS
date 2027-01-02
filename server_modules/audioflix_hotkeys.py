@@ -318,8 +318,10 @@ def _set_bindings(payload):
         with _lock:
             hk_id = _next_id[0]
             _next_id[0] += 1
+            raw_vol = it.get('volume', 1.0)
+            vol = max(0.0, min(4.0, float(1.0 if raw_vol is None or raw_vol == '' else raw_vol)))
             _bindings[hk_id] = {'samples': samples, 'rate': rate, 'duration': len(base64.b64decode(audio)) / 2 / max(1, rate), 'device': device,
-                                'vol': float(it.get('volume') or 1.0), 'combo': combo, 'ok': None,
+                                'vol': vol, 'combo': combo, 'ok': None,
                                 'vid': str(it.get('voiceId') or '') or None,
                                 'mods': mods, 'vk': vk}  # mods/vk kept so bypass can re-arm
         if not _bypassed[0]:
