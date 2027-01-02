@@ -30,9 +30,9 @@ test('audioflix_spotify_browser_hook guards origin/path, tracks media hooks, see
     const doc = new FakeDoc();
     doc.querySelectorAll = () => domMedia;
     const win = { Audio: function FakeAudio() { return new FakeMedia('AUDIO'); } };
-    const ctx = { window: win, location: { hostname, pathname }, document: doc, Document: FakeDoc, HTMLMediaElement: FakeMedia, Date, Math, Number, String, Boolean, Object, RegExp, Array };
-    vm.createContext(ctx);
-    vm.runInContext(`(${browserInit.toString()})(${JSON.stringify(payload)});`, ctx, { filename: path.join(ROOT, 'server_modules/audioflix_spotify_browser_hook.js') });
+    const ctx = { window: win, location: { hostname, pathname }, document: doc, Document: FakeDoc, HTMLMediaElement: FakeMedia, module: { exports: {} }, Date, Math, Number, String, Boolean, Object, RegExp, Array };
+    runScriptInVm('server_modules/audioflix_spotify_browser_hook.js', ctx);
+    ctx.module.exports.browserInit(payload);
     return { ctx, win, doc, domMedia, FakeMedia };
   }
 
@@ -42,7 +42,7 @@ test('audioflix_spotify_browser_hook guards origin/path, tracks media hooks, see
   const env = runInit('open.spotify.com', '/embed/track/abc', { maxRefs: 4, initialVolume: 0.4 });
   const ctrl = env.win.__eveSpotifyManagedControl;
   assert.equal(ctrl.version, 2);
-  vm.runInContext(`(${browserInit.toString()})({ initialVolume: 0.9 });`, env.ctx);
+  env.ctx.module.exports.browserInit({ initialVolume: 0.9 });
   assert.equal(ctrl.snapshot().desiredVolume, 0.4);
 
   const a1 = new env.win.Audio();

@@ -12,6 +12,7 @@ from http import HTTPStatus
 
 from server_modules import proxy
 from server_modules.outbound_http import build_public_opener, validate_public_http_target
+from server_modules.popup_viewer_rewrite import _CONTENT_TYPE_CHARSET_RE
 
 logger = logging.getLogger("FandomDiscoveryServer")
 
