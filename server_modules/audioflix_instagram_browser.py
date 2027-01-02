@@ -71,7 +71,8 @@ def _instagram_cookie_entries(target_url: str) -> list[dict]:
             if not name:
                 continue
             normalized_domain = domain.strip() or hostname
-            if not normalized_domain.startswith(".") and normalized_domain != hostname and not hostname.endswith("." + normalized_domain):
+            stripped_domain = normalized_domain.lstrip(".")
+            if not stripped_domain or (hostname != stripped_domain and not hostname.endswith("." + stripped_domain)):
                 continue
             try:
                 expiry = int(float(expires)) if expires else None
