@@ -357,7 +357,6 @@ test('server_modules/audioflix_spotify_browser.js: full loopback HTTP route cont
     ctx.require.main = ctx.module;
     try {
         vm.runInContext(src, ctx, { filename: abs });
-        await new Promise((r) => setTimeout(r, 120));
         const call = async (p, method = 'GET', body = null, tok = token) => {
             const res = await fetch(`http://127.0.0.1:${helperPort}${p}`, {
                 method,
@@ -366,7 +365,18 @@ test('server_modules/audioflix_spotify_browser.js: full loopback HTTP route cont
             });
             return { status: res.status, json: await res.json() };
         };
-        assert.equal((await call('/status', 'GET', null, 'wrong')).status, 403);
+        const deadline = Date.now() + 4000;
+        let authCheck = null;
+        while (Date.now() < deadline) {
+            try {
+                authCheck = await call('/status', 'GET', null, 'wrong');
+                break;
+            } catch (err) {
+                if (Date.now() >= deadline) throw err;
+                await new Promise((r) => setTimeout(r, 25));
+            }
+        }
+        assert.equal(authCheck.status, 403);
         const st = await call('/status');
         assert.equal(st.status, 200);
         assert.equal(st.json.ok, true);
