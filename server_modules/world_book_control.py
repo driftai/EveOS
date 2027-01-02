@@ -128,13 +128,15 @@ def _listener_pids() -> list[int]:
             ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        marker = f":{WORLD_BOOK_PORT}"
+        suffix = f":{WORLD_BOOK_PORT}"
         pids = set()
         for line in (result.stdout or "").splitlines():
-            if marker not in line or "LISTENING" not in line.upper():
-                continue
             fields = line.split()
-            if fields and fields[-1].isdigit():
+            if len(fields) < 5 or fields[3].upper() != "LISTENING":
+                continue
+            if not fields[1].endswith(suffix):
+                continue
+            if fields[-1].isdigit():
                 pids.add(int(fields[-1]))
         return sorted(pids)
 
