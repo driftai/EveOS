@@ -81,12 +81,12 @@
             }
             var nodeName = String(node.name || 'Workspace');
             var safeName = esc(nodeName);
-            var safeId = escJs(node.id);
-            var nodeIcon = node.icon || '📁';
+            var safeId = esc(escJs(node.id));
+            var safeIcon = esc(node.icon || '📁');
             
             html += '<button class="path-segment" title="Go to ' + safeName + '" ' +
                     'onclick="event.preventDefault(); event.stopPropagation(); window.switchWorkspace(\'' + safeId + '\'); window.hidePathPeek(true);">' +
-                    nodeIcon + ' ' + safeName + '</button>';
+                    safeIcon + ' ' + safeName + '</button>';
         }
 
         peek.innerHTML = html;

@@ -13,6 +13,7 @@ window.DashboardCategories = window.DashboardCategories || {};
     }
 
     function normalizeNumber(value) {
+        if (value === null || value === undefined || value === '') return null;
         var numberValue = Number(value);
         return Number.isFinite(numberValue) ? numberValue : null;
     }
