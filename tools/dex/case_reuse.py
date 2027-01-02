@@ -125,14 +125,19 @@ def install():
             break
         if type(locations) not in (list, tuple):
             raise ValueError('unsupported import search locations')
-        reads, local = cases[current[0]]['reads'], False
+        reads, local, external_verified, unknown_entry = cases[current[0]]['reads'], False, 0, False
         home = os.path.normcase(os.path.abspath(root))
         for location in locations:
             if type(location) is not str:
-                continue  # Standard path-based import ignores non-string entries.
+                unknown_entry = True
+                continue  # Non-string search entry cannot be proven outside the repository.
             path = os.path.abspath(location)
             normalized = os.path.normcase(path)
             if normalized != home and not normalized.startswith(home + os.sep):
+                resolved = os.path.normcase(os.path.realpath(path))
+                if resolved == home or resolved.startswith(home + os.sep):
+                    raise ValueError('redirected import search location')
+                external_verified += 1
                 continue
             # A nonexistent search entry can become a package/directory/zip.
             # Its nearest existing ancestor's listing observes that creation.
@@ -154,8 +159,8 @@ def install():
                 raise ValueError('unsupported import search location')
             reads.add('dir:' + relative if stat.S_ISDIR(mode) else relative)
             local = True
-        if not local:
-            reads.add('git:')  # Known search context, no repository-local location.
+        if not local and (unknown_entry or external_verified == 0):
+            reads.add('git:')  # Empty or unverified search context falls back fail-closed to git:.
 
     def observe_failed_lookup(error):
         try:

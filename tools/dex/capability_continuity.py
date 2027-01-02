@@ -229,15 +229,28 @@ def tracked_continuity(snap, area_stats=None):
 
     if 'tools/qualification/eveos_publication_scope.py' in paths:
         pub_src = text.get('tools/qualification/eveos_publication_scope.py', '')
+        exp_src = text.get('tools/qualification/eveos_scope_expand.py', '')
         exp_present = 'tools/qualification/eveos_scope_expand.py' in paths
         missing_pub = [m for m in ('expand_test_leaf', 'carried_cases_for') if m not in pub_src]
-        ok_exp = exp_present and not missing_pub
+        has_script_split = 'expand_unittest_script' in exp_src
+        ok_exp = exp_present and not missing_pub and has_script_split
         checks.append(_check(
             'qualification:per-file-leaf-expansion', 'qualification', 'ACTIVE' if ok_exp else 'DRIFTED',
             'tools/qualification/eveos_publication_scope.py',
-            'Publication scope expands unittest/node test globs per file with per-case carry.'
-            if ok_exp else f'Per-file leaf expansion drifted (helper={exp_present}, missing={", ".join(missing_pub) or "none"}).',
-            'Keep eveos_scope_expand.py wired into tools/qualification/eveos_publication_scope.py.',
+            'Publication scope expands unittest/node test globs and multi-class timed-qual scripts per leaf with per-case carry.'
+            if ok_exp else f'Per-file/per-class leaf expansion drifted (helper={exp_present}, scriptSplit={has_script_split}, missing={", ".join(missing_pub) or "none"}).',
+            'Keep eveos_scope_expand.py (including expand_unittest_script) wired into tools/qualification/eveos_publication_scope.py.',
+            criticality='HIGH'))
+
+    if 'tools/dex/case_reuse.py' in paths:
+        cr_src = text.get('tools/dex/case_reuse.py', '')
+        ok_ext = 'external_verified' in cr_src and 'redirected import search location' in cr_src
+        checks.append(_check(
+            'dex:case-reuse-external-import-precision', 'dex-tooling', 'ACTIVE' if ok_ext else 'DRIFTED',
+            'tools/dex/case_reuse.py',
+            'External site-packages/stdlib failed lookups stay verified outside-repo without poisoning footprints with git:.'
+            if ok_ext else 'External-import precision guard drifted in tools/dex/case_reuse.py.',
+            'Preserve external_verified outside-repo filtering and redirected symlink fail-closed checks in tools/dex/case_reuse.py.',
             criticality='HIGH'))
 
     if 'tools/dex/usefulness_fast.py' in paths and 'tools/dex/observe_batch.py' in paths:

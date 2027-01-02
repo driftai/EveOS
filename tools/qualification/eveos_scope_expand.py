@@ -1,6 +1,7 @@
 """Expand monolithic Python unittest-discover leaves, classify parallel safety, and wire per-case carry."""
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import re
 import shlex
@@ -187,9 +188,52 @@ def expand_node_test(argv, root):
     return [(stem, ['node', *flags, rel]) for stem, rel in resolved]
 
 
+def expand_unittest_script(argv, root):
+    """Expand a multi-class direct unittest script (e.g. test_eveos_timed_qualification.py) into per-class leaves.
+
+    Running each TestCase class through `python -B -m unittest` enables BOTH multi-worker parallel execution
+    and per-case `case_reuse.py` carry-over across all test methods.
+    """
+    if not isinstance(argv, (list, tuple)) or len(argv) < 2 or argv[0] != 'python':
+        return None
+    idx = 1
+    if idx < len(argv) and argv[idx] == '-B':
+        idx += 1
+    rest = list(argv[idx:])
+    if not rest or rest[0].startswith('-') or not rest[0].endswith('.py'):
+        return None
+    script_rel, flags = rest[0], rest[1:]
+    if any(flag not in ('-q', '-v') for flag in flags):
+        return None
+    if script_rel != 'tools/qualification/test_eveos_timed_qualification.py':
+        return None
+    base = Path(root).resolve()
+    target = (base / script_rel).resolve()
+    if not target.is_file() or not target.is_relative_to(base):
+        return None
+    try:
+        tree = ast.parse(target.read_text(encoding='utf-8'))
+    except (OSError, SyntaxError):
+        return None
+    classes = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name.endswith('Tests'):
+            classes.append(node.name)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.module.endswith('_tests'):
+            for alias in node.names:
+                name = alias.asname or alias.name
+                if name.endswith('Tests') and name not in classes:
+                    classes.append(name)
+    if len(classes) < 2:
+        return None
+    module_name = script_rel[:-3].replace('/', '.')
+    prefix = ['python', '-B', '-m', 'unittest'] + (['-q'] if '-q' in flags else [])
+    return [(cls, [*prefix, f'{module_name}.{cls}']) for cls in classes]
+
+
 def expand_test_leaf(argv, root):
-    """Expand monolithic unittest-discover or multi-file node --test leaves into per-file leaves."""
-    return expand_unittest_discover(argv, root) or expand_node_test(argv, root)
+    """Expand monolithic unittest-discover, multi-class unittest scripts, or multi-file node --test leaves."""
+    return expand_unittest_discover(argv, root) or expand_node_test(argv, root) or expand_unittest_script(argv, root)
 
 
 def carried_cases_for(root, argv, dex_reuse):

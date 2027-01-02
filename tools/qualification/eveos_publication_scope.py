@@ -107,6 +107,9 @@ def _can_reuse(fresh):
 
 
 SLOW_HINTS = {
+    'smoke:timed-qualification-contract:TimedExecutionEvidenceTests': 22.0,
+    'smoke:timed-qualification-contract:DexGatePassesTests': 17.0,
+    'smoke:timed-qualification-contract:TimedQualificationTests': 14.0,
     'smoke:timed-qualification-contract#2': 30.0,
     'test:domain-contracts:test_fixtures_storage_py_wave33_contracts': 22.0,
     'test:publication-hooks': 15.0,
