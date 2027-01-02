@@ -168,13 +168,25 @@ function failureContext(value) {
     .join('\n');
 }
 
-function runScript(name, verbose) {
+function canExpandFreshGuards() {
+  if (process.env.EVEOS_SERIAL_PROFILE === '1' || process.env.DEX_FULL === '1'
+      || process.env.DEX_OBSERVE === '0' || process.env.DEX_OBSERVE_ROOT || process.env.EVEOS_DEX_CAPTURE_DIR
+      || !fs.existsSync(path.join(ROOT, 'tools/qualification/eveos_publication_scope.py'))) return false;
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  return scripts['dex:guardrails'] === 'python -B tools/qualification/eveos_publication_scope.py --guardrails'
+    && !['pre', 'post'].some(p => scripts[p + 'test:guardrails'] || scripts[p + 'dex:guardrails']);
+}
+
+function runScript(name, verbose, freshGuards) {
   const windows = process.platform === 'win32';
   const prefix = observePrefix();
   const perCheckGuardrails = name === 'test:guardrails' && prefix && prefix.includes('--reuse')
     && process.env.DEX_FULL !== '1'
     && fs.existsSync(path.join(ROOT, 'tools/qualification/eveos_publication_scope.py'));
-  const npm = perCheckGuardrails
+  // Keep the owned npm stage fresh. Only its independent checks may overlap.
+  const npm = freshGuards && name === 'test:guardrails' && canExpandFreshGuards()
+    ? ['npm', 'run', '--silent', 'dex:guardrails', '--', '--full']
+    : perCheckGuardrails
     ? [prefix[0], '-B', 'tools/qualification/eveos_publication_scope.py', '--guardrails']
     : [...(prefix || []), 'npm', 'run', '--silent', name];
   const command = windows ? (process.env.ComSpec || 'cmd.exe') : npm[0];
@@ -313,7 +325,7 @@ function main() {
 
   const results = [];
   for (const script of scripts) {
-    const result = runScript(script, verbose);
+    const result = runScript(script, verbose, ownedFresh && scoped && profile === 'fast' && !additional);
     results.push(result);
     if (!result.ok) break;
   }

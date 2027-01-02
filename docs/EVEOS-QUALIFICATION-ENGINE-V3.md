@@ -123,6 +123,21 @@ Audioflix structural checks, and falls back to full guardrails for a broad or un
 It writes its logs under `data/runtime/smoke-results/publication/`. Set
 `EVEOS_PUSH_FULL_GUARDRAILS=1` for a push that requires all structural guardrails.
 
+On Windows, run `npm run publish:lane` from a visible terminal. The publication
+runner enables live fixture output when a console is available and makes
+Playwright's default Windows browser path explicit before checking DEX receipts.
+Explicit console settings and custom browser paths, including npm overrides,
+take precedence. A different execution environment still requires a new pass.
+The publication log directory contains `reuse.json` with the number of checks
+carried and scheduled, plus counts by reason. Context differences are reported
+by field name only. No environment values are stored in that summary.
+
+The timed, scoped fast profile runs its mandatory guardrails through
+`npm run --silent dex:guardrails -- --full` when the standard runner is available.
+This expands the checks for parallel execution without carrying passes. All
+guardrails must pass before the next smoke starts. Explicit serial runs retain
+the original npm chain.
+
 For a clean candidate and a handoff receipt, preview with `npm run --silent test:handoff -- --plan`
 and run `npm run --silent test:handoff`. The affected default supports `main` and the active
 publication branch. Its origin tip must be an ancestor of the candidate after fetching. An explicit

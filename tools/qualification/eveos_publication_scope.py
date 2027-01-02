@@ -1,10 +1,11 @@
 """Select structural checks for the exact range admitted by pre-push, reusing unchanged DEX footprints."""
 
 import argparse
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -16,6 +17,26 @@ from eveos_scope_expand import (
     _direct_parts, carried_cases_for, expand_test_leaf, is_parallel_safe_leaf as _is_parallel_safe_leaf
 )
 from eveos_timed_qualification import affected_plan
+
+
+def _windows_defaults(env):
+    """Give the check and its footprint the same effective settings across launchers."""
+    if 'EVEOS_VISIBLE_TEST_CONSOLE' not in env:
+        try:
+            os.close(os.open('CONOUT$', os.O_WRONLY))
+        except OSError:
+            pass  # Detached clients cannot use the live fixture console.
+        else:
+            env['EVEOS_VISIBLE_TEST_CONSOLE'] = '1'
+    key = 'PLAYWRIGHT_BROWSERS_PATH'
+    if key not in env:
+        # Playwright checks both npm overrides before its Windows cache directory.
+        for prefix in ('NPM_CONFIG_', 'NPM_PACKAGE_CONFIG_'):
+            if prefix + key in env:
+                env[key] = env[prefix + key]
+                return
+        if env.get('LOCALAPPDATA'):
+            env[key] = ntpath.join(env['LOCALAPPDATA'], 'ms-playwright')
 
 
 def is_parallel_safe_leaf(argv):
@@ -146,18 +167,27 @@ def run_publication(scripts, *, fresh=False):
             whole_checks = dex_reuse.load(ROOT, include_cases=False)['checks']
         except Exception:
             dex_reuse = observe_batch = None
-    reused, pending, blob_cache = 0, [], {}
+    reused, pending, blob_cache, misses = 0, [], {}, Counter()
     for label, argv in commands:
+        reason = 'fresh' if fresh else 'reuse unavailable'
         if dex_reuse is not None:
             key = ' '.join(argv)
             prior = whole_checks.get(key)
             if prior is not None and prior.get('caseImportPolicy') != dex_reuse.CASE_IMPORT_POLICY:
                 prior = dex_reuse.entry(ROOT, argv)
-            carry, _, _ = dex_reuse.decide(ROOT, argv, prior=prior, cache=blob_cache)
+            carry, _, changes = dex_reuse.decide(ROOT, argv, prior=prior, cache=blob_cache)
             if carry:
                 reused += 1
                 continue
+            reason = 'no receipt' if not prior else 'input or policy'
+            if prior and 'scripts or runtime' in changes:
+                now = dex_reuse.context(ROOT, argv, dex_reuse.touches_dex(prior['files']), cache=blob_cache)
+                reason = 'context: ' + ', '.join(sorted(k for k in now if now[k] != prior['context'].get(k)))
+        misses[reason] += 1
         pending.append((label, argv))
+    # Keep only counts and known context field names. Values and input paths stay private.
+    (evidence / 'reuse.json').write_text(json.dumps(dict(
+        total=len(commands), reused=reused, pending=len(pending), reasons=misses)), encoding='utf-8')
     # Longest Processing Time first minimizes parallel makespan across workers.
     pending.sort(key=lambda item: (-_lpt_weight(item, whole_checks), item[0]))
     child_env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', **({'DEX_SKIP_WHOLE_DECIDE': '1'} if dex_reuse is not None else {})}
@@ -359,6 +389,8 @@ def main():
     parser.add_argument('--plan', action='store_true')
     parser.add_argument('--full', action='store_true')
     args = parser.parse_args()
+    if sys.platform == 'win32' and not args.plan:
+        _windows_defaults(os.environ)
     full = args.full or os.environ.get('EVEOS_PUSH_FULL_GUARDRAILS') == '1' or os.environ.get('DEX_FULL') == '1'
     if args.scripts:
         if args.plan:

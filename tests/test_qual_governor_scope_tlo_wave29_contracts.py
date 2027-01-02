@@ -162,6 +162,93 @@ class AgentGovernorContracts(unittest.TestCase):
 
 
 class PublicationScopeContracts(unittest.TestCase):
+    def test_publication_keeps_custom_browser_identity_and_redacts_misses(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, 'path', [str(ROOT/'tools/dex'), *sys.path]):
+            import check_reuse
+            import observe_batch
+            root = Path(tmp)
+            argv = ['node', 'check.js']
+            (root/'check.js').write_text('process.exit(0)')
+            (root/'package.json').write_text(json.dumps({'scripts': {'suite': 'node check.js'}}))
+            env = {'PLAYWRIGHT_BROWSERS_PATH': 'private-install', 'PATH': os.environ['PATH']}
+            def execute(_, command, *, log_path, **kwargs):
+                self.assertEqual(command, argv)
+                log_path.touch()
+                return {'code': 0}
+            with mock.patch.object(pub_scope, 'ROOT', root), mock.patch.object(os, 'environ', env), \
+                 mock.patch.object(pub_scope, '_can_reuse', return_value=True), \
+                 mock.patch.object(check_reuse, 'source_witness', return_value=None), \
+                 mock.patch.object(observe_batch, 'run_isolated', side_effect=execute) as run, \
+                 mock.patch.object(observe_batch, 'persist_batch'), redirect_stdout(io.StringIO()):
+                check_reuse.record(root, argv, 0, {'check.js': 1}, source_stable=True,
+                                   caseImportPolicy=check_reuse.CASE_IMPORT_POLICY)
+                self.assertEqual(pub_scope.run_publication(['suite']), 0)
+                run.assert_not_called()
+                env['PLAYWRIGHT_BROWSERS_PATH'] = 'other-private-install'
+                self.assertEqual(pub_scope.run_publication(['suite']), 0)
+                run.assert_called_once()
+            reports = sorted((root/'data/runtime/smoke-results/publication').glob('*/reuse.json'))
+            self.assertEqual([json.loads(p.read_text())['reused'] for p in reports], [1, 0])
+            self.assertEqual(json.loads(reports[-1].read_text())['reasons'], {'context: browser': 1})
+            self.assertNotIn('private-install', reports[-1].read_text())
+
+    def test_owned_fast_guardrails_use_fresh_leaves_and_block_after_failure(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('tools/smoke/eveos_profile_runner.mjs', 'tools/smoke/helpers/quiet_child_suite.js'):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            owner = root / 'tools/qualification/eveos_publication_scope.py'
+            owner.parent.mkdir()
+            owner.write_text("import sys; print('guard arguments', *sys.argv[1:]); sys.exit(7)")
+            (root / 'package.json').write_text(json.dumps({'scripts': {
+                'dex:guardrails': 'python -B tools/qualification/eveos_publication_scope.py --guardrails',
+                'test:guardrails': 'node -e "console.log(123456); process.exit(2)"',
+                'smoke:regressions': 'node -e "console.log(654321)"'}}))
+            env = dict(os.environ, EVEOS_EVENT_BUS_OWNED_RUN='fixture', EVEOS_REQUIRE_FRESH_SMOKES='1',
+                       EVEOS_VISIBLE_TEST_CONSOLE='0', EVEOS_SERIAL_PROFILE='0', DEX_OBSERVE='1', DEX_FULL='0')
+            for key in ('DEX_OBSERVE_ROOT', 'EVEOS_DEX_CAPTURE_DIR'):
+                env.pop(key, None)
+            env.pop('EVEOS_TIMED_CHILD_REPORT_DIR', None)
+            def fail_guard(**overrides):
+                result = subprocess.run(['node', 'tools/smoke/eveos_profile_runner.mjs', '--profile', 'fast',
+                                         '--scoped', '--verbose'], cwd=root, env={**env, **overrides},
+                                        text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('654321', result.stdout)
+                return result.stdout
+            self.assertIn('guard arguments --guardrails --full', fail_guard())
+            self.assertIn('123456', fail_guard(EVEOS_SERIAL_PROFILE='1'))
+
+    def test_windows_publication_matches_explicit_console_and_browser_settings(self):
+        import ntpath
+        def launch(env, console=True, extra=()):
+            seen = []
+            def capture(scripts, *, fresh):
+                seen.append((dict(os.environ), fresh))
+                return 0
+            with mock.patch.object(os, 'environ', env.copy()), mock.patch.object(sys, 'platform', 'win32'), \
+                 mock.patch.object(sys, 'argv', ['publish', '--guardrails', *extra]), \
+                 mock.patch.object(os, 'open', return_value=27, side_effect=None if console else OSError()), \
+                 mock.patch.object(os, 'close'), mock.patch.object(pub_scope, 'run_publication', capture):
+                self.assertEqual(pub_scope.main(), 0)
+            return seen[0]
+
+        base = {'LOCALAPPDATA': r'C:\Fixture User\Local'}
+        explicit = dict(base, EVEOS_VISIBLE_TEST_CONSOLE='1',
+                        PLAYWRIGHT_BROWSERS_PATH=ntpath.join(base['LOCALAPPDATA'], 'ms-playwright'))
+        self.assertEqual(launch(base), (explicit, False))
+        self.assertEqual(launch(explicit), (explicit, False))
+        override = dict(base, EVEOS_VISIBLE_TEST_CONSOLE='0', PLAYWRIGHT_BROWSERS_PATH='0')
+        self.assertEqual(launch(override, extra=['--full']), (override, True))
+        for key in ('NPM_CONFIG_PLAYWRIGHT_BROWSERS_PATH', 'NPM_PACKAGE_CONFIG_PLAYWRIGHT_BROWSERS_PATH'):
+            custom = {**base, key: 'custom'}
+            detached, _ = launch(custom, console=False)
+            self.assertEqual(detached['PLAYWRIGHT_BROWSERS_PATH'], 'custom')
+            self.assertNotIn('EVEOS_VISIBLE_TEST_CONSOLE', detached)
+        self.assertEqual(launch({}, console=False), ({}, False))
+
     def test_direct_parts_parallel_safety_lpt_and_plan_cli(self):
         self.assertEqual(pub_scope.publication_scripts([{"label": "other"}]), ["test:guardrails"])
         self.assertEqual(
