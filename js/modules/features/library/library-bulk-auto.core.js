@@ -66,12 +66,12 @@
                 row.style.padding = '6px 8px';
                 row.style.borderBottom = '1px solid #333';
                 row.innerHTML = `
-                    <input type="checkbox" class="bulk-library-auto-check" data-id="${link.id}" style="margin-right:10px;" checked>
+                    <input type="checkbox" class="bulk-library-auto-check" data-id="${Utils.escapeHtml(link.id)}" style="margin-right:10px;" checked>
                     <div style="flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">
                         <div style="font-weight:bold; font-size:0.9rem;">${Utils.escapeHtml(link.title || 'Untitled')}</div>
                         <div style="color:#666; font-size:0.8rem;">${Utils.escapeHtml(link.url || '')}</div>
                     </div>
-                    <span id="bulk-lib-status-${link.id}" style="font-size:0.8rem; color:#999;">-</span>
+                    <span id="bulk-lib-status-${Utils.escapeHtml(link.id)}" style="font-size:0.8rem; color:#999;">-</span>
                 `;
                 list.appendChild(row);
             });

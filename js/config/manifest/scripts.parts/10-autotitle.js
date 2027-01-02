@@ -29,6 +29,6 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/library/library-bulk-auto-components/lba-utils.js?v=cfd75e44fa90",
     "js/modules/features/library/library-bulk-auto-components/lba-api.js?v=d23a61a08f9a",
     "js/modules/features/library/library-bulk-auto-components/lba-patch.js?v=5e3d168d4543",
-    "js/modules/features/library/library-bulk-auto.core.js?v=db251252b539",
+    "js/modules/features/library/library-bulk-auto.core.js?v=d14d31eded35",
     "js/modules/features/library/library-bulk-auto.js?v=1a78dc65b665"
 ]);

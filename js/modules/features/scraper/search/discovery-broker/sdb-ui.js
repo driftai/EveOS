@@ -97,6 +97,10 @@
         return itemDiv;
     };
 
+    const escHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+
     /**
      * Show/Hide loading state
      */
@@ -108,7 +112,7 @@
                 if (statusText.textContent) statusText.textContent = text;
             }
         } else if (container && show) {
-            container.innerHTML = `<div class="loading-indicator"><div class="spinner"></div> ${text}</div>`;
+            container.innerHTML = `<div class="loading-indicator"><div class="spinner"></div> ${escHtml(text)}</div>`;
         }
     };
 
@@ -117,7 +121,7 @@
      */
     SDBUI.displayError = function (container, message) {
         if (container) {
-            container.innerHTML = `<p class="error">${message}</p>`;
+            container.innerHTML = `<p class="error">${escHtml(message)}</p>`;
         }
     };
 

@@ -86,6 +86,7 @@
             ?? derived.apiAverage10
             ?? entry?.unifiedRating
             ?? entry?.ratingUnified;
+        if (value === null || value === undefined || value === '') return '';
         const number = Number(value);
         if (!Number.isFinite(number)) return '';
         const text = number >= 10 ? number.toFixed(0) : number.toFixed(2).replace(/\.00$/, '');

@@ -125,7 +125,7 @@ window.EveModuleManifestScriptChunks.push([
     "js/modules/features/scraper/discovery/google-search-scraper-components/gss-connectivity.js?v=7d8fc037f6e8",
     "js/modules/features/scraper/discovery/google-components/google-search-scraper.js?v=59393ee0b793",
     "js/modules/features/scraper/search/discovery-broker/sdb-core.js?v=e32f840e2084",
-    "js/modules/features/scraper/search/discovery-broker/sdb-ui.js?v=0ebb5cf323d8",
+    "js/modules/features/scraper/search/discovery-broker/sdb-ui.js?v=f8d52f168bfe",
     "js/modules/features/scraper/search/discovery-broker/sdb-fandom.js?v=cdd701046ee4",
     "js/modules/features/scraper/search/discovery-broker/sdb-wikipedia.js?v=3d679489a43d",
     "js/modules/features/scraper/search/search-discovery-broker.js?v=089832b50023",
