@@ -125,16 +125,22 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     let activeBrowserRouteLabel = '';
     const musicCapture = window.EveAudioflixAudioCapture?.createController?.(
         { getWaveform: () => waveformController, getPlayer: () => audio }) || null;
-    async function playUrlItem(item, playOptions = {}) {
+    async function playUrlItem(item, playOptions = {}, request = playbackRequest) {
+        if (request !== playbackRequest) return false;
         if (!urlPlayback?.canHandle?.(item)) throw new Error('This linked track needs the EveOS resolver server.');
         await musicCapture?.stop?.().catch(() => false);
+        if (request !== playbackRequest) return false;
         if (audio) {
             audio.pause();
             window.EveAudioflixLocalPlayback?.clearMediaSource?.(audio, item?.url);
         }
         await stopNativePlayback(false);
+        if (request !== playbackRequest) return false;
+        return startUrl(item, playOptions, request);
+    }
+    async function startUrl(item, playOptions, request) {
         currentItem = item;
-        await urlPlayback.play(item, playOptions);
+        if (await urlPlayback.play(item, playOptions) === false || request !== playbackRequest) return false;
         window.EveAudioflixState?.recordPlay?.(item);
         return true;
     }
@@ -145,9 +151,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             prepared = await window.EveAudioflixLocalPlayback?.prepare?.(decision.item)
                 || { item: decision.item, localPath: '', status: '' };
             if (prepared?.item && decision.policy) prepared.item._effectivePlaybackPolicy = decision.policy;
-            // Spotify playback-source ownership is an Audioflix invariant. Invoke the source
-            // mapper explicitly after local-file preparation so a script/DOMContentLoaded race
-            // cannot silently route an ordinary library play back into Spotify's iframe.
+            // Map after local preparation so startup races cannot send ordinary tracks to Spotify's iframe.
             prepared = await window.EveAudioflixNativeSpotify?.preparePlaybackSource?.(decision.item, prepared, decision.policy) || prepared;
         } catch (error) {
             lastStatus = error?.message || 'The local audio source is unavailable.';
@@ -158,10 +162,11 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
     }
 
     async function openInternalView(item) {
-        playbackRequest++;
+        const request = ++playbackRequest;
         const prior = getPlaybackState();
         const sameItem = String(prior?.item?.id || '') === String(item?.id || '');
         resumeMusicCapture = false; const prepared = await preparePlaybackItem(item);
+        if (request !== playbackRequest) return false;
         const requestedItem = prepared?.item || (item && typeof item === 'object' ? { ...item } : {});
         if (prepared?.localPath) { const started = await playItem(item); if (started) urlPlayback?.presentExternal?.(requestedItem, getPlaybackState()); return started; }
         if (!requestedItem.url) throw new Error(requestedItem.sourceIsLocal ? 'This Spotify local file has no linked file in EveOS yet.' : 'Audioflix item is missing a URL.');
@@ -170,31 +175,26 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             try { playableItem = await window.EveAudioflixAudioSource.resolveItem(requestedItem); }
             catch { /* Provider playback remains available when the resolver is offline. */ }
         }
-        const opened = await playUrlItem(playableItem, { internalView: true });
+        const opened = await playUrlItem(playableItem, { internalView: true }, request);
+        if (!opened || request !== playbackRequest) return false;
         if (sameItem && Number(prior.currentTime) > 0) {
             await urlPlayback?.seek?.(prior.currentTime);
-            if (prior.paused) await urlPlayback?.pause?.();
+            if (prior.paused && request === playbackRequest) await urlPlayback?.pause?.();
         }
         return opened;
     }
     async function playItem(item) {
         const request = ++playbackRequest;
         // Resume protected provider controllers before async work consumes the click gesture.
-        if (urlPlayback?.isActive?.()
-            && urlPlayback.matches(item)
-            && urlPlayback.shouldPreferBrowser?.(item)) {
-            currentItem = item;
-            await urlPlayback.play(item);
-            window.EveAudioflixState?.recordPlay?.(item);
-            return true;
-        }
+        if (urlPlayback?.isActive?.() && urlPlayback.matches(item) && urlPlayback.shouldPreferBrowser?.(item))
+            return startUrl(item, {}, request);
         resumeMusicCapture = false; const prepared = await preparePlaybackItem(item);
+        if (request !== playbackRequest) return false;
         const requestedItem = prepared?.item || (item && typeof item === 'object' ? { ...item } : {});
         if (!requestedItem.url) throw new Error(requestedItem.sourceIsLocal ? 'This Spotify local file has no linked file in EveOS yet.' : 'Audioflix item is missing a URL.');
         const needsResolution = window.EveAudioflixAudioSource?.needsResolution?.(requestedItem.url);
         if (urlPlayback?.shouldPreferBrowser?.(requestedItem) && !needsResolution) {
-            // Provider page URLs are not media streams. Never fall through to the generic
-            // <audio> path just because the native bridge happens to be online.
+            // Provider page URLs still require their own player when the native bridge is online.
             return await playUrlItem(requestedItem);
         }
         if (activeNativeMode && activeNativeBuffer && nativePausedAt > 0
@@ -207,6 +207,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             return true;
         }
         await stopNativePlayback(false);
+        if (request !== playbackRequest) return false;
         let safeItem = requestedItem;
         if (needsResolution) {
             lastStatus = `Resolving audio stream for ${safeItem.title || 'link'}...`;
@@ -214,7 +215,7 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
             try {
                 safeItem = await window.EveAudioflixAudioSource.resolveItem(safeItem);
             } catch (error) {
-                try { return await playUrlItem(safeItem); }
+                try { return await playUrlItem(safeItem, {}, request); }
                 catch (fallbackError) {
                     lastStatus = `Could not play ${safeItem.title || 'audio link'}: ${fallbackError.message || error.message}`;
                     dispatch('eve:audioflix-playback', { status: lastStatus, item: safeItem, error: true });
@@ -222,16 +223,13 @@ window.EveAudioflixAudio = window.EveAudioflixAudio || {};
                 }
             }
         }
+        if (request !== playbackRequest) return false;
         const resolvedProvider = window.EveAudioflixUrlProviders?.providerFor?.(safeItem.url);
-        if (resolvedProvider && resolvedProvider !== 'direct'
-            && urlPlayback?.shouldPreferBrowser?.(safeItem)) {
+        if (resolvedProvider && resolvedProvider !== 'direct' && urlPlayback?.shouldPreferBrowser?.(safeItem)) {
             return await playUrlItem(safeItem);
         }
 
-        // Keep the currently authorized provider alive until the replacement transport is known.
-        // Consecutive Spotify-derived YouTube matches can then reuse one YouTube player in the
-        // background instead of destroying it before resolution and asking Chrome to autoplay a
-        // brand-new iframe. Direct/native replacements still stop the old provider here.
+        // Keep the authorized iframe for consecutive matches until a direct/native replacement is known.
         if (urlPlayback?.isActive?.() && !urlPlayback.matches(safeItem)) {
             await urlPlayback.stop();
         }

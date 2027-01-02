@@ -59,18 +59,26 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
         function resetPlayback(item, provider) {
             Object.assign(playback, { item, currentTime: 0, duration: Number(item.resolvedDuration || 0) || 0, paused: true, provider });
         }
+        function release(session) {
+            session?.cancel?.();
+            if (session?.kind === 'direct') {
+                session.player.pause?.();
+                window.EveAudioflixLocalPlayback?.clearMediaSource?.(session.player);
+            } else if (session?.kind === 'youtube') session.player.destroy?.();
+            else if (session?.kind === 'soundcloud') session.player.pause?.();
+            else if (['vimeo', 'spotify', 'instagram'].includes(session?.kind)) return session.player.destroy?.();
+        }
         async function stop(options = {}) {
-            generation++;
+            const request = ++generation;
             clearTimer();
             const session = active;
             active = null;
             if (!independentLayer) window.EveAudioflixAudio?.getMusicCapture?.()?.stop?.();
             try {
-                if (session?.kind === 'direct') { session.player.pause(); window.EveAudioflixLocalPlayback?.clearMediaSource?.(session.player); }
-                else if (session?.kind === 'youtube') { session.cancel?.(); session.player.destroy?.(); }
-                else if (session?.kind === 'soundcloud') session.player.pause?.();
-                else if (['vimeo', 'spotify', 'instagram'].includes(session?.kind)) await session.player.destroy?.();
+                const pending = release(session);
+                if (pending) await pending;
             } catch { }
+            if (request !== generation) return;
             playback.paused = true;
             emitProgress();
             if (options?.closeView || !requestedInternalView) {
@@ -170,7 +178,6 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                     events: {
                         onReady(event) {
                             if (retired() || active?.player !== event.target) return;
-                            active = { kind: 'youtube', player: event.target };
                             event.target.setVolume(Math.round(Math.max(0, Math.min(1, Number(item.volume ?? 1))) * 100));
                             event.target.playVideo();
                             playback.duration = Number(event.target.getDuration?.() || 0) || 0;
@@ -204,7 +211,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                         }
                     }
                 });
-                active = { kind: 'youtube', player, cancel: () => finish() };
+                active = { kind: 'youtube', player, pending: true, cancel: () => finish() };
             });
             if (retired() || active?.kind !== 'youtube') return;
             clearTimer();
@@ -234,7 +241,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
             const provider = providerFor(item?.url);
             if (!provider) throw new Error('This URL cannot be played directly by the browser.');
             requestedInternalView = playOptions.internalView === true;
-            if (active && itemKey(playback.item) === itemKey(item)) {
+            if (active && !active.pending && itemKey(playback.item) === itemKey(item)) {
                 if (requestedInternalView && provider === 'direct') {
                     ensureStage(item, 'Direct audio', false);
                     setStageStatus('Playing this linked audio inside EveOS.');
@@ -244,7 +251,7 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                 if (playback.paused) await resume();
                 return true;
             }
-            if (active?.kind === 'youtube' && provider === 'youtube' && typeof active.player?.loadVideoById === 'function') {
+            if (active?.kind === 'youtube' && !active.pending && provider === 'youtube' && typeof active.player?.loadVideoById === 'function') {
                 const nextId = youtubeId(item.url);
                 if (!nextId) throw new Error('This YouTube URL does not contain a playable video ID.');
                 resetPlayback(item, provider);
@@ -271,11 +278,12 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                 if (provider === 'youtube') await playYouTube(item, request);
                 else if (provider === 'spotify') await playSpotify(item);
                 else if (provider === 'instagram') await playInstagram(item);
-                else if (provider === 'soundcloud') await playSoundCloud(item);
-                else if (provider === 'vimeo') await playVimeo(item);
+                else if (provider === 'soundcloud') await playSoundCloud(item, () => request === generation);
+                else if (provider === 'vimeo') await playVimeo(item, () => request === generation);
                 else await playDirect(item);
                 if (request !== generation) return false;
                 setVolume(item.volume ?? 1);
+                if (active?.pending) active.pending = false;
                 return true;
             } catch (error) {
                 if (request !== generation) return false;
@@ -283,14 +291,10 @@ window.EveAudioflixUrlPlayback = window.EveAudioflixUrlPlayback || {};
                 const session = active;
                 active = null;
                 try {
-                    if (session?.kind === 'direct') {
-                        session.player.pause?.();
-                        window.EveAudioflixLocalPlayback?.clearMediaSource?.(session.player);
-                    }
-                    else if (session?.kind === 'youtube') session.player.destroy?.();
-                    else if (session?.kind === 'soundcloud') session.player.pause?.();
-                    else if (['vimeo', 'spotify', 'instagram'].includes(session?.kind)) await session.player.destroy?.();
+                    const pending = release(session);
+                    if (pending) await pending;
                 } catch { }
+                if (request !== generation) return false;
                 playback.paused = true;
                 emitProgress();
                 if (provider === 'direct') {
