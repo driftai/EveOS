@@ -366,7 +366,8 @@ if __name__ == '__main__':
         self.assertNotIn('test:guardrails', labels)
         self.assertNotIn('test:guardrails:shared', labels)
         self.assertIn('smoke:timed-qualification-contract', labels)
-        self.assertIn('smoke:timed-qualification-contract#2', labels)
+        for cls in ('TimedQualificationTests', 'TimedExecutionEvidenceTests', 'DexGatePassesTests'):
+            self.assertIn(f'smoke:timed-qualification-contract:{cls}', labels)
         # Direct leaf unwrapping eliminates npm.cmd spawn overhead and splits && chains cleanly.
         self.assertTrue(all(argv[0] in ('node', 'python') for _, argv in expanded))
         self.assertIsNone(pub._direct_parts('node a.js | grep ok'))
