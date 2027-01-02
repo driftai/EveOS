@@ -110,7 +110,7 @@ class TimedQualificationPerClassExpansionContracts(unittest.TestCase):
         stems = [stem for stem, _cmd in leaves]
         self.assertEqual(
             set(stems),
-            {"TimedQualificationTests", "TimedExecutionEvidenceTests", "DexGatePassesTests"},
+            {"TimedQualificationTests", "TimedExecutionEvidenceTests", "DexGatePassesTests", "GuardrailsExpansionContractTests"},
         )
         for stem, cmd in leaves:
             self.assertEqual(cmd[:4], ["python", "-B", "-m", "unittest"])

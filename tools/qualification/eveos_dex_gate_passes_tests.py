@@ -358,6 +358,11 @@ if __name__ == '__main__':
             self.assertFalse(passes.enabled('verify', False))
             self.assertFalse(passes.enabled('nexus', False))
 
+
+class GuardrailsExpansionContractTests(unittest.TestCase):
+    """Isolated from DexGatePassesTests so dir:tests changes never re-run the 14 heavy subprocess pass tests."""
+    setUp, tearDown = DexGatePassesTests.setUp, DexGatePassesTests.tearDown
+
     def test_guardrails_reuse_and_killed_fixture_isolation_stay_locked(self):
         import eveos_publication_scope as pub
         expanded = pub.expand_guardrail_commands(['test:guardrails'])
@@ -366,7 +371,8 @@ if __name__ == '__main__':
         self.assertNotIn('test:guardrails', labels)
         self.assertNotIn('test:guardrails:shared', labels)
         self.assertIn('smoke:timed-qualification-contract', labels)
-        for cls in ('TimedQualificationTests', 'TimedExecutionEvidenceTests', 'DexGatePassesTests'):
+        for cls in ('TimedQualificationTests', 'TimedExecutionEvidenceTests',
+                    'DexGatePassesTests', 'GuardrailsExpansionContractTests'):
             self.assertIn(f'smoke:timed-qualification-contract:{cls}', labels)
         # Direct leaf unwrapping eliminates npm.cmd spawn overhead and splits && chains cleanly.
         self.assertTrue(all(argv[0] in ('node', 'python') for _, argv in expanded))

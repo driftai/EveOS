@@ -18,7 +18,7 @@ spec.loader.exec_module(runner)
 from eveos_affected_passes import AffectedPasses, RULE_INPUTS
 from eveos_affected_selection import WORLD_BOOK_CLIENT, WORLD_BOOK_CLIENT_INPUTS
 from eveos_publication_scope import publication_scripts
-from eveos_timed_qualification_evidence_tests import TimedExecutionEvidenceTests, DexGatePassesTests
+from eveos_timed_qualification_evidence_tests import TimedExecutionEvidenceTests, DexGatePassesTests, GuardrailsExpansionContractTests
 
 class TimedQualificationTests(unittest.TestCase):
     def test_time_display(self):
