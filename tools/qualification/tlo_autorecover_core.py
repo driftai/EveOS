@@ -178,12 +178,12 @@ def decode(path: Path) -> tuple[str, bool, bool]:
     if bom:
         raw = raw[len(codecs.BOM_UTF8):]
 
-    crlf = b"\r\r\n" in raw
+    crlf = b"\r\n" in raw
 
     text = (
         raw.decode("utf-8")
-        .replace("\r\r\n", "\r\n")
-        .replace("\r", "\r\n")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
     )
 
     return text, crlf, bom
@@ -196,7 +196,7 @@ def encode(
     bom: bool,
 ) -> None:
     if crlf:
-        text = text.replace("\r\n", "\r\r\n")
+        text = text.replace("\n", "\r\n")
 
     raw = text.encode("utf-8")
 
@@ -204,6 +204,8 @@ def encode(
         raw = codecs.BOM_UTF8 + raw
 
     path.write_bytes(raw)
+
+
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(
         parents=True,
@@ -215,6 +217,7 @@ def write_json(path: Path, payload: dict) -> None:
             payload,
             indent=2,
             ensure_ascii=False,
-        ) + "\r\n",
+        ) + "\n",
         encoding="utf-8",
+        newline="\n",
     )

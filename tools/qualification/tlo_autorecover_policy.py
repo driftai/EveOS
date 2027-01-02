@@ -77,13 +77,13 @@ def validate_plan(
             )
 
         old = (
-            old.replace("\r\r\n", "\r\n")
-            .replace("\r", "\r\n")
+            old.replace("\r\n", "\n")
+            .replace("\r", "\n")
         )
 
         new = (
-            new.replace("\r\r\n", "\r\n")
-            .replace("\r", "\r\n")
+            new.replace("\r\n", "\n")
+            .replace("\r", "\n")
         )
 
         total += len(old) + len(new)
