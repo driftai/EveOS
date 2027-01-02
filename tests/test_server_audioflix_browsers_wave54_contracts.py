@@ -154,7 +154,7 @@ class InstagramBrowserWave54Contracts(unittest.TestCase):
                 "other.com\tFALSE\t/\tTRUE\t1999999999\tbad\tno\n",
                 encoding="utf-8",
             )
-            with mock.patch.dict(os.environ, {"EVEOS_INSTAGRAM_COOKIES": str(env_file)}, clear=False):
+            with mock.patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_COOKIES": str(env_file)}):
                 self.assertEqual(ig._explicit_instagram_cookie_file(), env_file)
                 entries = ig._instagram_cookie_entries("https://www.instagram.com/reel/abc/")
             names = [e["name"] for e in entries]
@@ -167,7 +167,7 @@ class InstagramBrowserWave54Contracts(unittest.TestCase):
             appdata_cookie = root / "EveOS" / "instagram-cookies.txt"
             appdata_cookie.parent.mkdir(parents=True)
             appdata_cookie.write_text("", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"EVEOS_INSTAGRAM_COOKIES": "", "LOCALAPPDATA": str(root)}, clear=False):
+            with mock.patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_COOKIES": "", "LOCALAPPDATA": str(root)}):
                 self.assertEqual(ig._explicit_instagram_cookie_file(), appdata_cookie)
 
         # _request_json

@@ -60,7 +60,7 @@ class InstagramBrowserAuthTests(unittest.TestCase):
                 "EVEOS_CAMOFOX_SERVER_ENTRY": str(Path(tmp) / "server.js"),
                 "EVEOS_CAMOFOX_NODE_BIN": "node",
             }
-            with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch.object(os, "environ", os.environ | env):
                 self.assertEqual(ig_auth._state_read(), {})
                 ig_auth._state_write({"userId": ig_auth.auth_user_id()})
                 self.assertEqual(ig_auth._state_read()["userId"], ig_auth.auth_user_id())

@@ -19,11 +19,11 @@ class TestSpotifyEdgeManagerWave27(unittest.TestCase):
             exe = Path(tmp) / "Microsoft" / "Edge Beta" / "Application" / "msedge.exe"
             exe.parent.mkdir(parents=True)
             exe.write_bytes(b"")
-            with mock.patch.dict(os.environ, {"LOCALAPPDATA": tmp, "PROGRAMFILES": "", "PROGRAMFILES(X86)": ""}, clear=False):
+            with mock.patch.object(os, "environ", os.environ | {"LOCALAPPDATA": tmp, "PROGRAMFILES": "", "PROGRAMFILES(X86)": ""}):
                 self.assertEqual(edge_mod._edge_executable(), str(exe))
                 self.assertEqual(edge_mod._profile(), Path(tmp) / "EveOS" / edge_mod.PROFILE_NAME)
 
-            with mock.patch.dict(os.environ, {"LOCALAPPDATA": "", "PROGRAMFILES": "", "PROGRAMFILES(X86)": ""}, clear=False):
+            with mock.patch.object(os, "environ", os.environ | {"LOCALAPPDATA": "", "PROGRAMFILES": "", "PROGRAMFILES(X86)": ""}):
                 with self.assertRaises(RuntimeError):
                     edge_mod._edge_executable()
                 with self.assertRaises(RuntimeError):

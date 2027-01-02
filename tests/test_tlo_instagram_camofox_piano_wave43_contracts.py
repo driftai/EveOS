@@ -91,7 +91,7 @@ class TloAutorecoverAndInfraWave43Contracts(unittest.TestCase):
                 'other.com\tFALSE\t/\tFALSE\t0\tskip\tx\n',
                 encoding='utf-8',
             )
-            with patch.dict(os.environ, {'EVEOS_INSTAGRAM_COOKIES': str(cf)}):
+            with patch.object(os, "environ", os.environ | {'EVEOS_INSTAGRAM_COOKIES': str(cf)}):
                 entries = ig._instagram_cookie_entries('https://www.instagram.com/reel/1/')
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0]['name'], 'sessionid')

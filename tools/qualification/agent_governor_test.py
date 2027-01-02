@@ -1,4 +1,5 @@
 from __future__ import annotations
+from contextlib import contextmanager
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from agent_governor_policy import choose, quota_decision, burn_observation, load_history
+from eveos_named_unittest import _native_git_guard
 import agent_governor as coordinator
 
 
@@ -21,13 +23,44 @@ def quota(five=80, weekly=90, reset=None, at=None):
                 weekly=dict(remainingPercent=weekly, resetAt=reset))
 
 
+@contextmanager
 def isolated_git_environment():
     # Git hooks export repository selectors that take precedence over cwd.
     local = subprocess.check_output(['git', 'rev-parse', '--local-env-vars'], text=True).splitlines()
-    return patch.dict(os.environ, {k: v for k, v in os.environ.items() if k.upper() not in local}, clear=True)
+    restore = _native_git_guard()
+    try:
+        with patch.dict(os.environ, {k: v for k, v in os.environ.items() if k.upper() not in local}, clear=True):
+            yield
+    finally:
+        if restore:
+            restore()
 
 
 class Tests(unittest.TestCase):
+    def test_git_fixture_restores_native_empty_config_after_failure(self):
+        env = os.environ.copy()
+        index = int(env.get('GIT_CONFIG_COUNT', 0))
+        env.update({'GIT_CONFIG_COUNT': str(index + 1), f'GIT_CONFIG_KEY_{index}': 'fixture.blank',
+                    f'GIT_CONFIG_VALUE_{index}': ''})
+        # A real child process exposes the Python/native environment mismatch on Windows.
+        probe = """
+import subprocess
+from agent_governor_test import isolated_git_environment
+class FixtureFailure(Exception): pass
+def read():
+    return subprocess.check_output(['git', 'config', '--get', 'fixture.blank'])
+before = read()
+try:
+    with isolated_git_environment():
+        subprocess.run(['git', 'rev-parse', '--local-env-vars'], check=True, stdout=subprocess.DEVNULL)
+        raise FixtureFailure()
+except FixtureFailure:
+    pass
+if before.strip() or read() != before:
+    raise AssertionError('empty Git value was not restored')
+"""
+        subprocess.run([sys.executable, '-B', '-c', probe], cwd=Path(__file__).parent, env=env, check=True)
+
     def test_safe_default_progression(self):
         self.assertEqual(choose('small')['model'], 'gpt-5.6-luna')
         self.assertEqual(choose('medium')['effort'], 'medium')

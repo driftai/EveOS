@@ -143,11 +143,11 @@ class GeminiConfigAndParserContracts(unittest.TestCase):
             return (url, proxy, kw)
 
         kw = {}
-        with mock.patch.dict(os.environ, {"EVEOS_GEMINI_DIRECT_EGRESS": "1"}):
+        with mock.patch.object(os, "environ", os.environ | {"EVEOS_GEMINI_DIRECT_EGRESS": "1"}):
             gc._disable_automatic_websocket_proxy(conn_with_proxy, kw)
         self.assertIsNone(kw["proxy"])
         kw2 = {}
-        with mock.patch.dict(os.environ, {"EVEOS_GEMINI_DIRECT_EGRESS": "0"}):
+        with mock.patch.object(os, "environ", os.environ | {"EVEOS_GEMINI_DIRECT_EGRESS": "0"}):
             gc._disable_automatic_websocket_proxy(conn_with_proxy, kw2)
         self.assertNotIn("proxy", kw2)
         gc._disable_automatic_websocket_proxy(123, {})

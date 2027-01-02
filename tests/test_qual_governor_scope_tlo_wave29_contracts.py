@@ -202,7 +202,7 @@ class PublicationScopeContracts(unittest.TestCase):
                  mock.patch.object(pub_scope, "_can_reuse", return_value=False), \
                  mock.patch.object(pub_scope.subprocess, "run", return_value=mock.Mock(returncode=0)):
                 self.assertEqual(pub_scope.run_publication(["s1", "s2"], fresh=True), 0)
-                with mock.patch.dict(os.environ, {"DEX_OBSERVE": "0"}):
+                with mock.patch.object(os, "environ", os.environ | {"DEX_OBSERVE": "0"}):
                     self.assertEqual(pub_scope.run_profile_leaves(["s1", "s2"], fresh=True), 0)
 
             with mock.patch.object(pub_scope, "ROOT", fake_root), \

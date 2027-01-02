@@ -76,9 +76,9 @@ class _FakeHandler:
 class ControlPlaneAndInstagramImportTests(unittest.TestCase):
     def test_require_eveos_control_plane_port_and_health_checks(self):
         mod = _load_control_plane_audit()
-        with mock.patch.dict(os.environ, {'GEMINI_CONTROL_PORT': '9123'}):
+        with mock.patch.object(os, "environ", os.environ | {'GEMINI_CONTROL_PORT': '9123'}):
             self.assertEqual(mod.resolve_port(), 9123)
-        with mock.patch.dict(os.environ, {'GEMINI_CONTROL_PORT': ''}):
+        with mock.patch.object(os, "environ", os.environ | {'GEMINI_CONTROL_PORT': ''}):
             self.assertIsInstance(mod.resolve_port(), int)
 
         class _Resp:
@@ -131,9 +131,9 @@ class ControlPlaneAndInstagramImportTests(unittest.TestCase):
 
 class InstagramPublicResolverTests(unittest.TestCase):
     def test_public_resolver_helpers_polaris_graphql_embed_and_proxy_fallbacks(self):
-        with mock.patch.dict(os.environ, {'EVEOS_INSTAGRAM_GRAPHQL_DOC_ID': '99999'}):
+        with mock.patch.object(os, "environ", os.environ | {'EVEOS_INSTAGRAM_GRAPHQL_DOC_ID': '99999'}):
             self.assertEqual(ig_public._doc_ids(), ['99999'])
-        with mock.patch.dict(os.environ, {'EVEOS_INSTAGRAM_GRAPHQL_DOC_ID': ''}):
+        with mock.patch.object(os, "environ", os.environ | {'EVEOS_INSTAGRAM_GRAPHQL_DOC_ID': ''}):
             self.assertEqual(len(ig_public._doc_ids()), 2)
 
         self.assertGreater(ig_public.shortcode_to_pk('ABC'), 0)

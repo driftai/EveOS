@@ -94,7 +94,7 @@ class AdmissionWave57Contracts(unittest.TestCase):
             self.assertEqual(len(n_app), 1)
 
         # staged_duplicate_notes: env bypass, reviewed pair skip, and cap at 4 notes
-        with mock.patch.dict(adm.os.environ, {"DEX_ADMIT_NO_DUP": "1"}):
+        with mock.patch.object(adm.os, "environ", adm.os.environ | {"DEX_ADMIT_NO_DUP": "1"}):
             self.assertEqual(adm.staged_duplicate_notes(ROOT, [("A", "a.py", "a.py")]), [])
         import dex_blob_cache
         dup_reviews = json.dumps({"reviews": [{"sources": ["a.py"], "replacement": "b.py"}]})

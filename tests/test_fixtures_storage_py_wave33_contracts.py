@@ -49,7 +49,10 @@ def _isolated_storage_env(case: Path):
         for k in list(os.environ):
             if k not in orig_env:
                 os.environ.pop(k, None)
-        os.environ.update(orig_env)
+        # Rewriting unchanged empty values unsets them for Windows children, including Git.
+        for key, value in orig_env.items():
+            if os.environ.get(key) != value:
+                os.environ[key] = value
         sys.path[:] = orig_path
         for k in list(sys.modules):
             if _is_isolated_mod(k):

@@ -113,7 +113,7 @@ class InstagramBrowserContracts(unittest.TestCase):
                 "short\tline\n",
                 encoding="utf-8",
             )
-            with mock.patch.dict(os.environ, {"EVEOS_INSTAGRAM_COOKIES": str(cookie_path)}, clear=False):
+            with mock.patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_COOKIES": str(cookie_path)}):
                 self.assertEqual(ig._explicit_instagram_cookie_file(), cookie_path)
                 entries = ig._instagram_cookie_entries("https://www.instagram.com/reel/abc/")
                 self.assertEqual(len(entries), 1)

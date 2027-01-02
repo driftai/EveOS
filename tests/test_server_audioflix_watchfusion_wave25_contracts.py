@@ -152,7 +152,7 @@ class InstagramPublicProxyWave25Tests(unittest.TestCase):
         music_page = '"clips_music_attribution_info": {"artist_name": "Band", "song_name": "Hit", "audio_id": "77"},'
 
         # 1. Custom proxy returning direct video content-type
-        with patch.dict(os.environ, {"EVEOS_INSTAGRAM_PUBLIC_PROXY_URL": "https://proxy.invalid/?u={url}"}), \
+        with patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_PUBLIC_PROXY_URL": "https://proxy.invalid/?u={url}"}), \
              patch.object(ig_proxy, "urlopen", side_effect=[
                  _FakeResponse("", url="https://cdn.example.invalid/direct.mp4", content_type="video/mp4"),
                  _FakeResponse(music_page),
@@ -163,7 +163,7 @@ class InstagramPublicProxyWave25Tests(unittest.TestCase):
             self.assertEqual(res["artist"], "Band")
 
         # 2. Custom proxy HTML body extraction
-        with patch.dict(os.environ, {"EVEOS_INSTAGRAM_PUBLIC_PROXY_URL": "https://proxy.invalid/?u={url}"}), \
+        with patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_PUBLIC_PROXY_URL": "https://proxy.invalid/?u={url}"}), \
              patch.object(ig_proxy, "urlopen", side_effect=[
                  _FakeResponse(dl_page, url="https://proxy.invalid/page", content_type="text/html"),
                  OSError("enrich offline"),
@@ -184,7 +184,7 @@ class InstagramPublicProxyWave25Tests(unittest.TestCase):
                     return _FakeResponse('<input name="_token" value="tok123">')
                 return _FakeResponse(dl_page)
 
-        with patch.dict(os.environ, {"EVEOS_INSTAGRAM_PUBLIC_PROXY_URL": ""}), \
+        with patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_PUBLIC_PROXY_URL": ""}), \
              patch.object(ig_proxy, "build_opener", return_value=FakeOpener()), \
              patch.object(ig_proxy, "urlopen", side_effect=OSError("skip")):
             res3 = ig_proxy.resolve_public("https://www.instagram.com/reel/xyz/")

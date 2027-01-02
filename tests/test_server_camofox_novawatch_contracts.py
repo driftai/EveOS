@@ -47,9 +47,9 @@ class FakeHandler:
 
 class CamofoxServerContracts(unittest.TestCase):
     def test_ports_disconnects_safe_send_env_and_json_request(self):
-        with mock.patch.dict(os.environ, {"EVEOS_CAMOFOX_SERVER_PORT": "9410"}, clear=False):
+        with mock.patch.object(os, "environ", os.environ | {"EVEOS_CAMOFOX_SERVER_PORT": "9410"}):
             self.assertEqual(cs._candidate_camofox_server_ports(), [9410])
-        with mock.patch.dict(os.environ, {"EVEOS_CAMOFOX_SERVER_PORT": ""}, clear=False), \
+        with mock.patch.object(os, "environ", os.environ | {"EVEOS_CAMOFOX_SERVER_PORT": ""}), \
              mock.patch.object(cs, "_camofox_server_port", return_value=9377):
             self.assertEqual(cs._candidate_camofox_server_ports(), [9377, 9378, 9379, 9380, 9381, 9382])
 

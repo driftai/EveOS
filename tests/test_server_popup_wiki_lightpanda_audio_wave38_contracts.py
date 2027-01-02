@@ -272,14 +272,14 @@ class WikipediaAndLightpandaHandlersContractsTest(unittest.TestCase):
         lp_handlers.handle_lightpanda_fetch(h_miss, {})
         self.assertEqual(h_miss.status, HTTPStatus.BAD_REQUEST)
 
-        with patch.dict(os.environ, {"EVEOS_LIGHTPANDA_DISABLED": "1"}):
+        with patch.object(os, "environ", os.environ | {"EVEOS_LIGHTPANDA_DISABLED": "1"}):
             h_dis = _FakeHttpHandler()
             lp_handlers.handle_lightpanda_fetch(h_dis, {"url": ["https://example.com"]})
             self.assertEqual(h_dis.status, HTTPStatus.SERVICE_UNAVAILABLE)
 
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "bin").mkdir()
-            with patch.dict(os.environ, {"EVEOS_LIGHTPANDA_DISABLED": "0"}), \
+            with patch.object(os, "environ", os.environ | {"EVEOS_LIGHTPANDA_DISABLED": "0"}), \
                  patch.object(lp_handlers, "_project_root", return_value=tmp), \
                  patch.object(lp_handlers, "_cookie_diagnostics_for_target", return_value={"hasCookies": False}):
                 ok_res = (types.SimpleNamespace(returncode=0, stderr=""), "<html>hi</html>", {"title": "Hi"}, True, False, True)

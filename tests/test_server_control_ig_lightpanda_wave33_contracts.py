@@ -191,7 +191,7 @@ class ServerControlLightpandaInstagramContracts(unittest.TestCase):
                 "EVEOS_LIGHTPANDA_LOCAL_EXTRACTOR": str(ext_mod),
                 "EVEOS_LIGHTPANDA_WSL_DISTRO": "Ubuntu",
             }
-            with patch.dict(os.environ, env_patch):
+            with patch.object(os, "environ", os.environ | env_patch):
                 self.assertTrue(lp.is_lightpanda_available())
                 cmd = lp._build_lightpanda_command("https://example.com/a", include_frames=True, http_timeout_ms=5000)
                 self.assertIn("--with_frames", cmd[-1])
@@ -217,7 +217,7 @@ class ServerControlLightpandaInstagramContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="w33-ig-") as tmp:
             cf = Path(tmp) / "ig-cookies.txt"
             cf.write_text("# comment\n.instagram.com\tTRUE\t/\tTRUE\t1999999999\tsessionid\tval123\nother.com\tFALSE\t/\tFALSE\t0\tx\ty\n", encoding="utf-8")
-            with patch.dict(os.environ, {"EVEOS_INSTAGRAM_COOKIES": str(cf)}):
+            with patch.object(os, "environ", os.environ | {"EVEOS_INSTAGRAM_COOKIES": str(cf)}):
                 entries = ig._instagram_cookie_entries("https://www.instagram.com/reel/abc/")
                 self.assertEqual(len(entries), 1)
                 self.assertEqual(entries[0]["name"], "sessionid")

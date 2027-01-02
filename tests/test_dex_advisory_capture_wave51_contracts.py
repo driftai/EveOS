@@ -184,16 +184,16 @@ class QualificationCaptureTests(unittest.TestCase):
         catalog = json.loads((ROOT / qcap.CATALOG).read_bytes())['fixtures']
         node_name, node_pol = next((k, v) for k, v in catalog.items() if v.get('collector') == 'node')
         browser_name, browser_pol = next((k, v) for k, v in catalog.items() if v.get('collector') == 'browser')
-        with mock.patch.dict(os.environ, {'EVEOS_DEX_CAPTURE_DIR': ''}), \
+        with mock.patch.object(os, "environ", os.environ | {'EVEOS_DEX_CAPTURE_DIR': ''}), \
                 mock.patch.object(sys, 'argv', ['qcap.py', node_name, node_pol['entry'], '--observe']), \
                 mock.patch.object(qcap, 'observe_local') as m_obs:
             qcap.main()
             m_obs.assert_called_once()
-        with mock.patch.dict(os.environ, {'EVEOS_DEX_CAPTURE_DIR': ''}), \
+        with mock.patch.object(os, "environ", os.environ | {'EVEOS_DEX_CAPTURE_DIR': ''}), \
                 mock.patch.object(sys, 'argv', ['qcap.py', browser_name, browser_pol['entry']]):
             with self.assertRaisesRegex(ValueError, '--observe'):
                 qcap.main()
-        with mock.patch.dict(os.environ, {'EVEOS_DEX_CAPTURE_DIR': ''}), \
+        with mock.patch.object(os, "environ", os.environ | {'EVEOS_DEX_CAPTURE_DIR': ''}), \
                 mock.patch.object(sys, 'argv', ['qcap.py', node_name, node_pol['entry'], '--custom-flag']), \
                 mock.patch.object(qcap.subprocess, 'run', return_value=mock.Mock(returncode=0)) as m_sub:
             with self.assertRaises(SystemExit) as ctx:

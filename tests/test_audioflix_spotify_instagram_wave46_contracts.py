@@ -171,7 +171,7 @@ class SpotifyPlaylistAndPlaybackHighTests(unittest.TestCase):
         # _playback_failure_reason, timeout wrapper, and session_action dispatch.
         self.assertIn("bot check", sp._playback_failure_reason({"reason": "Sign in to confirm you're not a bot"}))
         self.assertEqual(sp._playback_failure_reason({"failureKind": "timeout", "reason": "timed out bot check"}), "timed out bot check")
-        with mock.patch.dict(os.environ, {"EVEOS_SPOTIFY_PLAYBACK_TIMEOUT_S": "5"}):
+        with mock.patch.object(os, "environ", os.environ | {"EVEOS_SPOTIFY_PLAYBACK_TIMEOUT_S": "5"}):
             self.assertEqual(sp._playback_resolver_timeout_seconds(), 5.0)
         with mock.patch.object(sp, "ThreadPoolExecutor") as ex_cls:
             ex = ex_cls.return_value
