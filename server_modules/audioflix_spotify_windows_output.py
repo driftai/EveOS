@@ -174,7 +174,6 @@ class OwnedWindowsRoute:
         if self.pid and self.pid != pid:
             raise RuntimeError("This route is already owned by another process.")
         target = self.backend.resolve(sd_id)
-        self.target = target.id
         failures = []
         successful = []
         for candidate in self._candidate_pids(pid):
@@ -187,6 +186,7 @@ class OwnedWindowsRoute:
             detail = failures[0] if failures else "no live Electron process candidates"
             raise RuntimeError(f"Windows did not confirm any Electron app-output assignment ({detail}).")
         self.pid = pid
+        self.target = target.id
         return {"ok": True, "status": "assigned", "deviceId": sd_id,
                 "windowsDevice": target.name, "changed": self.changed,
                 "assignedPids": sorted(self.assigned_pids)}

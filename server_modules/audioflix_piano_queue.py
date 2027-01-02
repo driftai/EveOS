@@ -221,13 +221,15 @@ def arm(payload: dict) -> dict:
         if mode not in {"ordered", "manual", "shuffle"}:
             raise RuntimeError("Invalid native Piano queue mode.")
         options = payload.get("options") if isinstance(payload.get("options"), dict) else {}
+        raw_vol = payload.get("volumePercent")
+        volume_pct = 100.0 if raw_vol in (None, "") else float(raw_vol)
         q = {"queueId": f"native-queue:{entry['sessionId']}", "initialAuth": {key: payload[key] for key in ("sessionId", "sessionToken", "ownerId", "generation")},
              "currentAuth": {key: receipt[key] for key in ("sessionId", "ownerId", "generation")},
              "entries": items, "currentQueueId": current, "cursor": index,
              "playingQueueId": current, "playingSongId": items[index]["songId"],
              "ownerId": entry["ownerId"], "deviceId": entry["deviceId"],
              "soundId": entry["soundId"], "sampleRate": entry["sampleRate"],
-             "volumePercent": max(0, min(100, float(payload.get("volumePercent") or 100))),
+             "volumePercent": max(0.0, min(100.0, volume_pct)),
              "options": dict(options), "mode": mode, "loop": bool(payload.get("loop")),
              "transitionMs": max(250, min(1500, int(payload.get("transitionMs") or 750))),
              "cycle": 0, "active": True, "cancel": threading.Event(), "error": ""}

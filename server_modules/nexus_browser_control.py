@@ -253,7 +253,8 @@ def start_server() -> dict:
         current = _status()
         if current["running"]:
             return {**current, "message": "Nexus Browser is already online."}
-        if current["state"] == "blocked" or not current["installed"] or not current["dependenciesReady"]:
+        if (current["state"] == "blocked" or not current["installed"]
+                or not current["nodeReady"] or not current["dependenciesReady"]):
             return {**current, "ok": False}
         environment = os.environ.copy()
         environment.update({
