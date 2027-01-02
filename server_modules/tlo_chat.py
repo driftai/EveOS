@@ -358,7 +358,7 @@ def _stream_chat(handler, payload: dict) -> None:
             chunk = response.read1(8192)
             if not chunk:
                 break
-            seen_done = b"data: [DONE]" in tail + chunk
+            seen_done = seen_done or (b"data: [DONE]" in tail + chunk)
             tail = (tail + chunk)[-64:]
             handler.wfile.write(chunk)
             handler.wfile.flush()
