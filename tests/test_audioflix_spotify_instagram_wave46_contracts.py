@@ -243,14 +243,11 @@ class InstagramMetadataHighTests(unittest.TestCase):
             self.assertEqual(oe["metadataSource"], "instagram-oembed")
 
         # _render_authenticated_instagram_html creates tab when none exist and evaluates outerHTML.
-        fake_browser = types.SimpleNamespace(
-            _browser_target=lambda: (9382, "u1", True),
-            _request_json=mock.Mock(side_effect=[{"tabs": []}, {"tabId": "tab9"}, {}, {}, {"result": "<html>@authed</html>"}]),
-        )
-        with mock.patch.dict(sys.modules, {"server_modules.audioflix_instagram_browser": fake_browser}):
-            with mock.patch("server_modules.audioflix_instagram_browser._browser_target", fake_browser._browser_target, create=True):
-                html_out = ig_meta._render_authenticated_instagram_html("https://www.instagram.com/p/xyz/")
-                self.assertIn("@authed", html_out)
+        from server_modules import audioflix_instagram_browser as ig_browser
+        with (mock.patch.object(ig_browser, "_browser_target", return_value=(9382, "u1", True)),
+              mock.patch.object(ig_browser, "_request_json", side_effect=[{"tabs": []}, {"tabId": "tab9"}, {}, {}, {"result": "<html>@authed</html>"}])):
+            html_out = ig_meta._render_authenticated_instagram_html("https://www.instagram.com/p/xyz/")
+            self.assertIn("@authed", html_out)
 
         # resolve_metadata cascade: empty shortcode, graphql hit, fallback to oEmbed, and total failure.
         self.assertFalse(ig_meta.resolve_metadata("")["ok"])
